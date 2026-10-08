@@ -22,7 +22,11 @@ results/**
 *.flac
 *.ogg
 *.m4a
+*.aac
+*.aiff
+*.wma
 *.mp4
+*.m4v
 *.mkv
 *.mov
 *.webm
@@ -32,6 +36,11 @@ results/**
 *.bin
 *.safetensors
 *.onnx
+*.ckpt
+*.gguf
+*.h5
+*.npz
+*.npy
 *.sqlite*
 *.db
 *.pem
@@ -41,4 +50,3 @@ results/**
 *.docx
 *.pdf
 *.zip
-

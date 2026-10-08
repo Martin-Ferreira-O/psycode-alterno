@@ -60,5 +60,6 @@ Los niveles 1–3 son una agrupación **experimental configurable**, no una esca
 - [Pruebas y comparaciones](docs/PRUEBAS.md).
 - [Agregar una propuesta del equipo](docs/PROPUESTAS.md).
 - [Cobertura de la tarea Jira](docs/JIRA.md).
+- [Verificación de la entrega y límites](docs/VERIFICACION.md).
 
 Las pruebas verifican software y contratos, no precisión clínica. No se versionan pesos, grabaciones, informes de conversaciones, documentos ajenos a ejecución ni credenciales. La propuesta API requiere habilitación explícita de envíos externos y claves de servidor. El repositorio conserva su visibilidad privada.
