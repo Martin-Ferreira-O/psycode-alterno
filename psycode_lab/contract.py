@@ -14,10 +14,14 @@ def number(value):
 
 
 def normalize(raw):
+    if not isinstance(raw, dict):
+        raise ValueError("La exportación debe ser un objeto JSON")
     mapping_bytes = (ROOT / "config/risk_mapping.json").read_bytes()
     mapping = json.loads(mapping_bytes)
-    analysis = raw.get("analysis", {})
-    configuration = raw.get("configuration", {})
+    analysis = raw.get("analysis") or {}
+    configuration = raw.get("configuration") or {}
+    if not isinstance(analysis, dict) or not isinstance(configuration, dict):
+        raise ValueError("Configuración o análisis inválido")
     backend = configuration.get("backend") or configuration.get("provider") or "local"
     proposal = "api" if backend in {"speechmatics", "speechmatics-jev"} else "local"
     chunks = raw.get("results", {}).get("large", [])
@@ -94,6 +98,8 @@ def compare(reports):
             raise ValueError("Usa el mismo video; no mezcles reclasificación de texto")
         if report["configuration"]["mapping_sha256"] != first["configuration"]["mapping_sha256"]:
             raise ValueError("Las conversiones de niveles deben ser idénticas")
+        if report["configuration"]["analysis"].get("matrix_sha256") != first["configuration"]["analysis"].get("matrix_sha256"):
+            raise ValueError("Las matrices deben ser idénticas")
         if abs(report["input"]["duration_seconds"] - first["input"]["duration_seconds"]) > .01:
             raise ValueError("Las duraciones de audio no coinciden")
     return {"schema_version": "1.0", "input_sha256": digest, "runs": [

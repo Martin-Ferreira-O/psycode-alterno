@@ -59,6 +59,20 @@ def test_silence_is_not_evaluable():
     assert report["state"] == "not_evaluable" and report["result"] == "indeterminado"
 
 
+def test_upload_failed_before_analysis_stays_indeterminate():
+    source = raw()
+    source["state"] = "partial"
+    source["analysis"] = None
+    report = normalize(source)
+    assert report["state"] == "partial" and report["result"] == "indeterminado"
+
+
+def test_malformed_analysis_is_rejected():
+    source = raw()
+    source["analysis"] = ["invalid"]
+    with pytest.raises(ValueError): normalize(source)
+
+
 def test_fragment_matches_interval_instead_of_entire_chunk():
     source = raw()
     source["results"]["large"][0]["words"] = [{"start": 0, "end": .4, "text": " pregunta"}, {"start": .5, "end": 1, "text": " respuesta"}]
@@ -66,11 +80,12 @@ def test_fragment_matches_interval_instead_of_entire_chunk():
     assert normalize(source)["signals"][0]["transcription_fragment"] == "respuesta"
 
 
-@pytest.mark.parametrize("change", ["hash", "mapping", "mode", "partial", "duration"])
+@pytest.mark.parametrize("change", ["hash", "mapping", "matrix", "mode", "partial", "duration"])
 def test_comparison_rejects_unmatched_or_failed_runs(change):
     a, b = normalize(raw()), normalize(raw())
     if change == "hash": b["input"]["sha256"] = "b" * 64
     if change == "mapping": b["configuration"]["mapping_sha256"] = "b" * 64
+    if change == "matrix": b["configuration"]["analysis"]["matrix_sha256"] = "b" * 64
     if change == "mode": b["input"]["mode"] = "text_replay"
     if change == "partial": b["state"] = "partial"
     if change == "duration": b["input"]["duration_seconds"] = 2

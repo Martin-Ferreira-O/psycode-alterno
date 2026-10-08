@@ -8,7 +8,7 @@ La API de carga es idéntica en ambas ramas:
 
 1. `POST /api/models/prepare` y `POST /api/analysis/prepare`. Consulta `GET /api/status` hasta preparación completa. En API esto valida configuración, no saldo ni credenciales remotas.
 2. `POST /api/sessions` con `{"source":"video","analysis_enabled":true,"video_suffix":".mp4","video_size":12345,"video_name":"caso.mp4"}`. Tamaño debe coincidir con archivo; devuelve `id`.
-3. `PUT /api/sessions/{id}/video`, `Content-Type: application/octet-stream`, cuerpo binario del archivo completo. Admite MP4, MOV, MKV, WebM y AVI, hasta 2 GB y 90 minutos.
+3. `PUT /api/sessions/{id}/video`, `Content-Type: application/octet-stream`, cuerpo binario del archivo completo. Admite MP4, MOV, M4V, MKV, WebM y AVI, hasta 2 GB y 90 minutos.
 4. `GET /api/sessions/{id}` y `GET /api/sessions/{id}/analysis`. Espera estado final de transcripción **y** análisis. `GET /api/sessions/{id}/benchmark` devuelve JSON común; `GET /api/sessions/{id}/export/json` devuelve exportación original.
 5. `DELETE /api/sessions/{id}` descarta la sesión y sus medios temporales.
 
@@ -37,7 +37,7 @@ El resultado global solo es `sin_riesgo_detectado` si hay intervalos evaluados, 
 
 ## Niveles 1–3
 
-`config/risk_mapping.json` agrupa 1–2 originales en 1, 3–4 en 2 y 5–7 en 3. Es una convención de comparación provisional; no define urgencia clínica, notificaciones ni umbrales validados. La matriz original contiene 0–7 y sus fuentes; la categoría 0 no es una señal. La agrupación debe acordarse con la clínica antes de cualquier uso asistencial. Cada salida registra versión y SHA-256 de la conversión para impedir comparar escalas distintas inadvertidamente.
+`config/risk_mapping.json` agrupa 1–2 originales en 1, 3–4 en 2 y 5–7 en 3. Es una convención de comparación provisional; no define urgencia clínica, notificaciones ni umbrales validados. La matriz original contiene 0–7 y sus fuentes; la categoría 0 no es una señal. La agrupación debe acordarse con la clínica antes de cualquier uso asistencial. Cada salida registra versión y SHA-256 de la conversión para impedir comparar escalas distintas inadvertidamente. El comparador también exige la misma huella de matriz si las ejecuciones la incluyen.
 
 ## Tiempos
 
