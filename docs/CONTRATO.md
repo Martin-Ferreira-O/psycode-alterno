@@ -37,7 +37,7 @@ El resultado global solo es `sin_riesgo_detectado` si hay intervalos evaluados, 
 
 ## Niveles 1–3
 
-`config/risk_mapping.json` agrupa 1–2 originales en 1, 3–4 en 2 y 5–7 en 3. Es una convención de comparación provisional; no define urgencia clínica, notificaciones ni umbrales validados. La matriz original contiene 0–7 y sus fuentes; la categoría 0 no es una señal. La agrupación debe acordarse con la clínica antes de cualquier uso asistencial. Cada salida registra versión y SHA-256 de la conversión para impedir comparar escalas distintas inadvertidamente.
+`config/risk_mapping.json` agrupa 1–2 originales en 1, 3–4 en 2 y 5–7 en 3. Es una convención de comparación provisional; no define urgencia clínica, notificaciones ni umbrales validados. La matriz original contiene 0–7 y sus fuentes; la categoría 0 no es una señal. La agrupación debe acordarse con la clínica antes de cualquier uso asistencial. Cada salida registra versión y SHA-256 de la conversión para impedir comparar escalas distintas inadvertidamente. El comparador también exige la misma huella de matriz si las ejecuciones la incluyen.
 
 ## Tiempos
 
