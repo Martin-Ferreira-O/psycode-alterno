@@ -1,0 +1,320 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Psycode alterno output 1.0",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "proposal",
+    "state",
+    "result",
+    "input",
+    "transcription",
+    "signals",
+    "timings",
+    "errors",
+    "configuration",
+    "experimental",
+    "clinical_validation",
+    "interpretation"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "proposal": {
+      "enum": [
+        "local",
+        "api"
+      ]
+    },
+    "state": {
+      "enum": [
+        "complete",
+        "partial",
+        "not_evaluable"
+      ]
+    },
+    "result": {
+      "enum": [
+        "riesgo_detectado",
+        "sin_riesgo_detectado",
+        "indeterminado"
+      ]
+    },
+    "input": {
+      "type": "object",
+      "required": [
+        "mode",
+        "sha256",
+        "duration_seconds"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "video_file",
+            "text_replay"
+          ]
+        },
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "duration_seconds": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "transcription": {
+      "type": "string"
+    },
+    "signals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "status",
+          "risk_type",
+          "level",
+          "transcription_fragment",
+          "chunk_id",
+          "start_seconds",
+          "end_seconds",
+          "processing_seconds",
+          "processing_scope",
+          "speaker",
+          "role",
+          "context_flags"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "flagged",
+              "no_risk",
+              "error"
+            ]
+          },
+          "risk_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "level": {
+            "enum": [
+              1,
+              2,
+              3,
+              null
+            ]
+          },
+          "original_level": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 7
+          },
+          "transcription_fragment": {
+            "type": "string"
+          },
+          "chunk_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "start_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "end_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "processing_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "processing_scope": {
+            "type": "string"
+          },
+          "speaker": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "enum": [
+              "unknown",
+              "patient",
+              "therapist",
+              "mixed"
+            ]
+          },
+          "context_flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "flagged"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "original_level"
+              ],
+              "properties": {
+                "level": {
+                  "enum": [
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                "risk_type": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "no_risk"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "level": {
+                  "type": "null"
+                },
+                "risk_type": {
+                  "const": "sin_riesgo_detectado"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "error"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "level": {
+                  "type": "null"
+                },
+                "risk_type": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "timings": {
+      "type": "object",
+      "required": [
+        "processing_seconds",
+        "transcription_seconds",
+        "analysis_seconds",
+        "total_elapsed_seconds",
+        "scope"
+      ],
+      "properties": {
+        "processing_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "transcription_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "analysis_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "total_elapsed_seconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "scope": {
+          "type": "string"
+        }
+      }
+    },
+    "configuration": {
+      "type": "object",
+      "required": [
+        "mapping_version",
+        "mapping_sha256",
+        "transcription",
+        "analysis"
+      ]
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "experimental": {
+      "const": true
+    },
+    "clinical_validation": {
+      "const": false
+    },
+    "interpretation": {
+      "type": "string"
+    },
+    "usage": {
+      "type": "object"
+    },
+    "metrics": {
+      "type": [
+        "object",
+        "null"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "enum": [
+              "partial",
+              "not_evaluable"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "const": "indeterminado"
+          }
+        }
+      }
+    }
+  ]
+}

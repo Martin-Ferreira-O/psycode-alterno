@@ -1,0 +1,13 @@
+{
+  "version": "experimental-1",
+  "clinical_validation": false,
+  "categories": {
+    "1": {"risk_type": "deseo_de_muerte", "level": 1},
+    "2": {"risk_type": "ideacion_suicida", "level": 1},
+    "3": {"risk_type": "referencia_a_metodo", "level": 2},
+    "4": {"risk_type": "referencia_a_intencion", "level": 2},
+    "5": {"risk_type": "referencia_a_plan", "level": 3},
+    "6": {"risk_type": "referencia_a_preparativos", "level": 3},
+    "7": {"risk_type": "referencia_a_intento", "level": 3}
+  }
+}
