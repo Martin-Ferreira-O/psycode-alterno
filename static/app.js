@@ -710,7 +710,7 @@ function renderSelected() {
   renderErrors(job);
   const saved = job?.snapshot?.history;
   $("history-status").textContent = saved?.saved
-    ? `Guardado en SQLite · SHA-256 ${saved.sha256.slice(0, 12)}… · Clasificar solo envía texto a JEV.`
+    ? `Guardado en SQLite · SHA-256 ${saved.sha256.slice(0, 12)}… · ${remoteBackend ? "Clasificar solo envía texto a JEV." : "Para repetir el análisis local, vuelve a subir el video."}`
     : saved?.enabled && saved.sha256
       ? "Guardando transcripción en SQLite…"
       : "";
