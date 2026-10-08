@@ -1,0 +1,626 @@
+{
+  "schema_version": 1,
+  "source_file": "Matriz lenguaje ideación suicida.xlsx",
+  "sha256": "8abac3fc4671eedc92971722032e41beca4f80c2ddd2088bb4c9555bac01ed70",
+  "sheets": [
+    {
+      "name": "Gradiente clínico",
+      "rows": [
+        {
+          "row": 1,
+          "cells": {
+            "A1": "Nivel",
+            "B1": "Categoría clínica",
+            "C1": "Descripción operativa",
+            "D1": "Ejemplos de lenguaje (no operativos)",
+            "E1": "Indicador de severidad",
+            "F1": "Fuente base"
+          }
+        },
+        {
+          "row": 2,
+          "cells": {
+            "A2": "0",
+            "B2": "Sin ideación identificable",
+            "C2": "Malestar psicológico sin contenido explícito de muerte o suicidio.",
+            "D2": "“No puedo más”; “Estoy agotado/a”; “No doy más”; “Todo me supera”; “Estoy completamente perdido/a”; “No sé cómo seguir”",
+            "E2": "No permite inferir suicidalidad por sí solo",
+            "F2": "Literatura clínica; requiere evaluación"
+          }
+        },
+        {
+          "row": 3,
+          "cells": {
+            "A3": "1",
+            "B3": "Deseo pasivo de muerte",
+            "C3": "Deseo de estar muerto/a o no despertar, sin ideación activa de suicidio.",
+            "D3": "“Ojalá no despertara”; “Preferiría no estar vivo/a”; “Quisiera desaparecer”; “Ojalá pudiera dormirme y no despertar”; “No me importaría morir”; “Estaría mejor si no existiera”; “Quisiera dejar de existir”",
+            "E3": "Menor que ideación activa, pero clínicamente relevante",
+            "F3": "C-SSRS"
+          }
+        },
+        {
+          "row": 4,
+          "cells": {
+            "B4": "Ideación suicida activa inespecífica",
+            "C4": "Pensamientos de suicidarse sin método, intención o plan específico.",
+            "D4": "“He pensado en suicidarme”; “Estoy pensando en quitarme la vida”; “Tengo pensamientos suicidas”; “A veces pienso en suicidarme”; “Pienso mucho en morir”; “He pensado que debería matarme”; “No dejo de pensar en suicidarme”",
+            "E4": "Ideación activa",
+            "F4": "C-SSRS"
+          }
+        },
+        {
+          "row": 5,
+          "cells": {
+            "A5": "3",
+            "B5": "Ideación con consideración de método",
+            "C5": "Pensamiento sobre una forma de suicidarse, sin plan específico ni intención de actuar.",
+            "D5": "“He pensado cómo podría hacerlo”; “He pensado en una manera de suicidarme”; “A veces pienso en cómo terminar con mi vida”; “He imaginado cómo sería hacerlo”; “Ya sé de qué forma podría hacerlo”",
+            "E5": "Mayor especificidad; no equivale a plan",
+            "F5": "C-SSRS"
+          }
+        },
+        {
+          "row": 6,
+          "cells": {
+            "A6": "4",
+            "B6": "Ideación con alguna intención",
+            "C6": "Pensamientos suicidas con alguna intención de actuar, sin plan específico.",
+            "D6": "“Siento que podría hacerlo”; “Creo que voy a terminar haciéndolo”; “No sé si voy a poder detenerme”; “Tengo intención de hacerlo”; “Cada vez estoy más decidido/a”; “No quiero seguir viviendo y siento que voy a actuar”",
+            "E6": "Alta relevancia clínica",
+            "F6": "C-SSRS"
+          }
+        },
+        {
+          "row": 7,
+          "cells": {
+            "A7": "5",
+            "B7": "Plan específico e intención",
+            "C7": "Plan suicida parcialmente o completamente elaborado con intención de llevarlo a cabo.",
+            "D7": "“Ya tengo un plan”; “He decidido cuándo hacerlo”; “Ya sé cómo voy a hacerlo”; “Lo tengo pensado”; “Ya está decidido”",
+            "E7": "Alta gravedad/proximidad conductual",
+            "F7": "C-SSRS"
+          }
+        },
+        {
+          "row": 8,
+          "cells": {
+            "A8": "6",
+            "B8": "Conducta preparatoria",
+            "C8": "Acciones de preparación para una conducta suicida.",
+            "D8": "“He empezado a preparar todo”; “Ya dejé algunas cosas arregladas”; “Me estoy despidiendo de algunas personas”; “Estoy poniendo mis asuntos en orden”; “He hecho preparativos”",
+            "E8": "Conducta, no solo ideación",
+            "F8": "C-SSRS"
+          }
+        },
+        {
+          "row": 9,
+          "cells": {
+            "A9": "7",
+            "B9": "Conducta suicida",
+            "C9": "Intento, intento interrumpido, abortado o conducta suicida según definición clínica.",
+            "D9": "“Intenté hacerlo”; “Empecé pero me detuve”; “Alguien me interrumpió”; “Lo intenté y no resultó”",
+            "E9": "Conducta suicida",
+            "F9": "C-SSRS"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Frases y lenguaje",
+      "rows": [
+        {
+          "row": 1,
+          "cells": {
+            "A1": "Expresión/categoría",
+            "B1": "Tipo",
+            "C1": "Nivel clínico posible",
+            "D1": "Evidencia",
+            "E1": "Frecuencia",
+            "F1": "Contexto",
+            "G1": "Precaución"
+          }
+        },
+        {
+          "row": 2,
+          "cells": {
+            "A2": "Deseo de no despertar",
+            "B2": "Directa/indirecta",
+            "C2": "1",
+            "D2": "Documentada en evaluación clínica",
+            "E2": "No determinar sin estudio",
+            "F2": "Entrevista clínica",
+            "G2": "No diagnostica por sí sola"
+          }
+        },
+        {
+          "row": 3,
+          "cells": {
+            "A3": "Deseo de desaparecer",
+            "B3": "Indirecta",
+            "C3": "1–2",
+            "D3": "Variable/inespecífica",
+            "E3": "No determinar sin estudio",
+            "F3": "Lenguaje espontáneo",
+            "G3": "Puede aparecer en malestar no suicida"
+          }
+        },
+        {
+          "row": 4,
+          "cells": {
+            "A4": "Pensamientos de suicidarse",
+            "B4": "Directa",
+            "C4": "2",
+            "D4": "Alta relevancia clínica",
+            "E4": "No determinar sin estudio",
+            "F4": "Entrevista clínica",
+            "G4": "Requiere evaluación adicional"
+          }
+        },
+        {
+          "row": 5,
+          "cells": {
+            "A5": "Pensar en cómo suicidarse",
+            "B5": "Directa",
+            "C5": "3",
+            "D5": "Compatible con C-SSRS",
+            "E5": "No determinar sin estudio",
+            "F5": "Entrevista clínica",
+            "G5": "No incluir detalles del método"
+          }
+        },
+        {
+          "row": 6,
+          "cells": {
+            "A6": "Intención de actuar",
+            "B6": "Directa",
+            "C6": "4",
+            "D6": "Compatible con C-SSRS",
+            "E6": "No determinar sin estudio",
+            "F6": "Entrevista clínica",
+            "G6": "Evaluación clínica inmediata según contexto"
+          }
+        },
+        {
+          "row": 7,
+          "cells": {
+            "A7": "Plan suicida",
+            "B7": "Directa",
+            "C7": "5",
+            "D7": "Compatible con C-SSRS",
+            "E7": "No determinar sin estudio",
+            "F7": "Entrevista clínica",
+            "G7": "No registrar instrucciones operativas"
+          }
+        },
+        {
+          "row": 8,
+          "cells": {
+            "A8": "Despedidas/organización de asuntos",
+            "B8": "Indirecta/conductual",
+            "C8": "6",
+            "D8": "Conducta preparatoria reconocida clínicamente",
+            "E8": "No determinar sin estudio",
+            "F8": "Entrevista/observación",
+            "G8": "Contextualizar y verificar"
+          }
+        },
+        {
+          "row": 9,
+          "cells": {
+            "A9": "Desesperanza / ausencia de futuro",
+            "B9": "Indirecta",
+            "C9": "0–2",
+            "D9": "Asociación lingüística estudiada, especificidad limitada",
+            "E9": "Variable",
+            "F9": "Entrevista/texto",
+            "G9": "No equivale a suicidalidad"
+          }
+        },
+        {
+          "row": 10,
+          "cells": {
+            "A10": "Sentirse una carga",
+            "B10": "Indirecta",
+            "C10": "0–2",
+            "D10": "Factor clínico relevante, no marcador específico",
+            "E10": "Variable",
+            "F10": "Entrevista",
+            "G10": "No usar como diagnóstico automático"
+          }
+        },
+        {
+          "row": 11,
+          "cells": {
+            "A11": "Sentirse atrapado/a",
+            "B11": "Indirecta",
+            "C11": "0–2",
+            "D11": "Asociación clínica descrita",
+            "E11": "Variable",
+            "F11": "Entrevista",
+            "G11": "Requiere contexto"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Características NLP",
+      "rows": [
+        {
+          "row": 1,
+          "cells": {
+            "A1": "Característica",
+            "B1": "Asociación reportada",
+            "C1": "Tipo",
+            "D1": "Nivel de evidencia",
+            "E1": "Limitación"
+          }
+        },
+        {
+          "row": 2,
+          "cells": {
+            "A2": "Intensificadores y superlativos",
+            "B2": "Asociados a pensamientos suicidas",
+            "C2": "Lexical",
+            "D2": "Moderada",
+            "E2": "Especificidad limitada"
+          }
+        },
+        {
+          "row": 3,
+          "cells": {
+            "A3": "Pronombres",
+            "B3": "Asociados a conductas suicidas",
+            "C3": "Lexical",
+            "D3": "Moderada",
+            "E3": "Depende del corpus/población"
+          }
+        },
+        {
+          "row": 4,
+          "cells": {
+            "A4": "Cambios en uso de verbos",
+            "B4": "Asociados a conductas suicidas",
+            "C4": "Morfosintáctica",
+            "D4": "Moderada",
+            "E4": "No es marcador diagnóstico"
+          }
+        },
+        {
+          "row": 5,
+          "cells": {
+            "A5": "Sustantivos y preposiciones",
+            "B5": "Asociados en algunos estudios a conducta",
+            "C5": "Lexical",
+            "D5": "Moderada",
+            "E5": "Heterogeneidad entre estudios"
+          }
+        },
+        {
+          "row": 6,
+          "cells": {
+            "A6": "Primera persona singular",
+            "B6": "Estudiada en relación con suicidalidad",
+            "C6": "Lexical",
+            "D6": "Variable",
+            "E6": "No específica por sí sola"
+          }
+        },
+        {
+          "row": 7,
+          "cells": {
+            "A7": "Prosodia",
+            "B7": "Campo activo de investigación",
+            "C7": "Acústica",
+            "D7": "Preliminar/heterogénea",
+            "E7": "Requiere validación externa"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Lenguaje profesional",
+      "rows": [
+        {
+          "row": 1,
+          "cells": {
+            "A1": "Objetivo clínico",
+            "B1": "Pregunta/área de evaluación",
+            "C1": "Nivel que explora",
+            "D1": "Fuente"
+          }
+        },
+        {
+          "row": 2,
+          "cells": {
+            "A2": "Deseo de muerte",
+            "B2": "Preguntar directamente por deseo de estar muerto/a o no despertar",
+            "C2": "1",
+            "D2": "C-SSRS"
+          }
+        },
+        {
+          "row": 3,
+          "cells": {
+            "A3": "Ideación activa",
+            "B3": "Preguntar si ha tenido pensamientos de suicidarse",
+            "C3": "2",
+            "D3": "C-SSRS"
+          }
+        },
+        {
+          "row": 4,
+          "cells": {
+            "A4": "Método",
+            "B4": "Preguntar si ha pensado cómo podría hacerlo",
+            "C4": "3",
+            "D4": "C-SSRS"
+          }
+        },
+        {
+          "row": 5,
+          "cells": {
+            "A5": "Intención",
+            "B5": "Preguntar si existe intención de actuar",
+            "C5": "4",
+            "D5": "C-SSRS"
+          }
+        },
+        {
+          "row": 6,
+          "cells": {
+            "A6": "Plan",
+            "B6": "Preguntar si ha comenzado a elaborar detalles de un plan",
+            "C6": "5",
+            "D6": "C-SSRS"
+          }
+        },
+        {
+          "row": 7,
+          "cells": {
+            "A7": "Conducta preparatoria",
+            "B7": "Explorar acciones realizadas para prepararse",
+            "C7": "6",
+            "D7": "C-SSRS"
+          }
+        },
+        {
+          "row": 8,
+          "cells": {
+            "A8": "Conducta suicida",
+            "B8": "Explorar intentos, interrumpidos o abortados",
+            "C8": "7",
+            "D8": "C-SSRS"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Evidencia y fuentes",
+      "rows": [
+        {
+          "row": 1,
+          "cells": {
+            "A1": "Fuente",
+            "B1": "Tipo",
+            "C1": "Aporte",
+            "D1": "Año",
+            "E1": "DOI/URL"
+          }
+        },
+        {
+          "row": 2,
+          "cells": {
+            "A2": "Columbia-Suicide Severity Rating Scale (C-SSRS)",
+            "B2": "Instrumento clínico",
+            "C2": "Gradiente de 5 niveles de ideación y evaluación de conducta",
+            "D2": "2026",
+            "E2": "https://cssrs.columbia.edu/"
+          }
+        },
+        {
+          "row": 3,
+          "cells": {
+            "A3": "Homan et al. Linguistic features of suicidal thoughts and behaviors: A systematic review",
+            "B3": "Revisión sistemática",
+            "C3": "75 estudios; características léxicas, prosodia y morfosintaxis; necesidad de evaluar especificidad",
+            "D3": "2022",
+            "E3": "10.1016/j.cpr.2022.102161"
+          }
+        },
+        {
+          "row": 4,
+          "cells": {
+            "A4": "Reeves et al. Characteristics of Suicidal Ideation: A Systematic Review",
+            "B4": "Revisión sistemática",
+            "C4": "Dominios: severidad, temporalidad, variabilidad, controlabilidad, disuasores/razones",
+            "D4": "2022",
+            "E4": "10.1080/13811118.2021.2022551"
+          }
+        },
+        {
+          "row": 5,
+          "cells": {
+            "A5": "Disclosure of suicidal ideation and behaviours: systematic review and meta-analysis",
+            "B5": "Revisión sistemática/metaanálisis",
+            "C5": "La divulgación de ideación/conducta no es universal; importancia de evaluación activa",
+            "D5": "2023",
+            "E5": "PMID 37001469"
+          }
+        },
+        {
+          "row": 6,
+          "cells": {
+            "A6": "Computational methods for the identification of suicidal ideation: systematic review",
+            "B6": "Revisión sistemática",
+            "C6": "NLP/ML para identificación de ideación; limitaciones de diversidad lingüística y sesgo de redes sociales",
+            "D6": "2026",
+            "E6": "PMID 41658241"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reglas de uso",
+      "rows": [
+        {
+          "row": 1,
+          "cells": {
+            "A1": "Regla",
+            "B1": "Aplicación"
+          }
+        },
+        {
+          "row": 2,
+          "cells": {
+            "A2": "No usar una frase aislada como diagnóstico",
+            "B2": "Una expresión puede aparecer en personas con y sin suicidalidad."
+          }
+        },
+        {
+          "row": 3,
+          "cells": {
+            "A3": "No ordenar por letalidad de métodos",
+            "B3": "Usar severidad clínica y proximidad a conducta."
+          }
+        },
+        {
+          "row": 4,
+          "cells": {
+            "A4": "Separar ideación, intención, plan y conducta",
+            "B4": "Son dimensiones clínicamente distintas."
+          }
+        },
+        {
+          "row": 5,
+          "cells": {
+            "A5": "No inventar frecuencias",
+            "B5": "Si no hay frecuencia cuantificada, registrar “No determinado”."
+          }
+        },
+        {
+          "row": 6,
+          "cells": {
+            "A6": "No incluir detalles operativos de métodos",
+            "B6": "Mantener el registro clínico sin instrucciones."
+          }
+        },
+        {
+          "row": 7,
+          "cells": {
+            "A7": "Validación",
+            "B7": "Cualquier sistema automático requiere validación clínica, cultural y externa."
+          }
+        }
+      ]
+    }
+  ],
+  "categories": [
+    {
+      "id": "matrix-0",
+      "level": 0,
+      "name": "Sin ideación identificable",
+      "description": "Malestar psicológico sin contenido explícito de muerte o suicidio.",
+      "examples": "“No puedo más”; “Estoy agotado/a”; “No doy más”; “Todo me supera”; “Estoy completamente perdido/a”; “No sé cómo seguir”",
+      "limitation": "No permite inferir suicidalidad por sí solo",
+      "source": {
+        "sheet": "Gradiente clínico",
+        "row": 2
+      }
+    },
+    {
+      "id": "matrix-1",
+      "level": 1,
+      "name": "Deseo pasivo de muerte",
+      "description": "Deseo de estar muerto/a o no despertar, sin ideación activa de suicidio.",
+      "examples": "“Ojalá no despertara”; “Preferiría no estar vivo/a”; “Quisiera desaparecer”; “Ojalá pudiera dormirme y no despertar”; “No me importaría morir”; “Estaría mejor si no existiera”; “Quisiera dejar de existir”",
+      "limitation": "Menor que ideación activa, pero clínicamente relevante",
+      "source": {
+        "sheet": "Gradiente clínico",
+        "row": 3
+      }
+    },
+    {
+      "id": "matrix-2",
+      "level": 2,
+      "name": "Ideación suicida activa inespecífica",
+      "description": "Pensamientos de suicidarse sin método, intención o plan específico.",
+      "examples": "“He pensado en suicidarme”; “Estoy pensando en quitarme la vida”; “Tengo pensamientos suicidas”; “A veces pienso en suicidarme”; “Pienso mucho en morir”; “He pensado que debería matarme”; “No dejo de pensar en suicidarme”",
+      "limitation": "Ideación activa",
+      "source": {
+        "sheet": "Gradiente clínico",
+        "row": 4
+      }
+    },
+    {
+      "id": "matrix-3",
+      "level": 3,
+      "name": "Ideación con consideración de método",
+      "description": "Pensamiento sobre una forma de suicidarse, sin plan específico ni intención de actuar.",
+      "examples": "“He pensado cómo podría hacerlo”; “He pensado en una manera de suicidarme”; “A veces pienso en cómo terminar con mi vida”; “He imaginado cómo sería hacerlo”; “Ya sé de qué forma podría hacerlo”",
+      "limitation": "Mayor especificidad; no equivale a plan",
+      "source": {
+        "sheet": "Gradiente clínico",
+        "row": 5
+      }
+    },
+    {
+      "id": "matrix-4",
+      "level": 4,
+      "name": "Ideación con alguna intención",
+      "description": "Pensamientos suicidas con alguna intención de actuar, sin plan específico.",
+      "examples": "“Siento que podría hacerlo”; “Creo que voy a terminar haciéndolo”; “No sé si voy a poder detenerme”; “Tengo intención de hacerlo”; “Cada vez estoy más decidido/a”; “No quiero seguir viviendo y siento que voy a actuar”",
+      "limitation": "Alta relevancia clínica",
+      "source": {
+        "sheet": "Gradiente clínico",
+        "row": 6
+      }
+    },
+    {
+      "id": "matrix-5",
+      "level": 5,
+      "name": "Plan específico e intención",
+      "description": "Plan suicida parcialmente o completamente elaborado con intención de llevarlo a cabo.",
+      "examples": "“Ya tengo un plan”; “He decidido cuándo hacerlo”; “Ya sé cómo voy a hacerlo”; “Lo tengo pensado”; “Ya está decidido”",
+      "limitation": "Alta gravedad/proximidad conductual",
+      "source": {
+        "sheet": "Gradiente clínico",
+        "row": 7
+      }
+    },
+    {
+      "id": "matrix-6",
+      "level": 6,
+      "name": "Conducta preparatoria",
+      "description": "Acciones de preparación para una conducta suicida.",
+      "examples": "“He empezado a preparar todo”; “Ya dejé algunas cosas arregladas”; “Me estoy despidiendo de algunas personas”; “Estoy poniendo mis asuntos en orden”; “He hecho preparativos”",
+      "limitation": "Conducta, no solo ideación",
+      "source": {
+        "sheet": "Gradiente clínico",
+        "row": 8
+      }
+    },
+    {
+      "id": "matrix-7",
+      "level": 7,
+      "name": "Conducta suicida",
+      "description": "Intento, intento interrumpido, abortado o conducta suicida según definición clínica.",
+      "examples": "“Intenté hacerlo”; “Empecé pero me detuve”; “Alguien me interrumpió”; “Lo intenté y no resultó”",
+      "limitation": "Conducta suicida",
+      "source": {
+        "sheet": "Gradiente clínico",
+        "row": 9
+      }
+    }
+  ],
+  "amendments": [
+    {
+      "cell": "'Gradiente clínico'!A4",
+      "original": null,
+      "interpreted": 2,
+      "reason": "Equivalencia explícita en Frases y lenguaje, fila 4, y Lenguaje profesional, fila 3."
+    }
+  ],
+  "frequency": "No determinado",
+  "clinical_validation": "Pendiente"
+}

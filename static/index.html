@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#163b34" />
+    <title>Habla · Análisis de videos</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23163b34'/%3E%3Cpath d='M18 28v8m9-17v26m10-32v38m9-25v12' stroke='%23fff' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="Habla, inicio"
+        ><span class="brand-symbol" aria-hidden="true">▥</span> habla<span
+          >.</span
+        ></a
+      >
+      <div class="workspace-label">ESPACIO DE PRUEBAS</div>
+      <div class="nav-item">
+        <span aria-hidden="true">▣</span> Análisis de videos
+        <span class="nav-dot"></span>
+      </div>
+      <div class="sidebar-bottom">
+        <span class="sidebar-icon" aria-hidden="true">↗</span>
+        <p>De la conversación<br />a la revisión.</p>
+        <small>Prototipo de apoyo profesional</small>
+      </div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <span>Laboratorio <span class="separator">/</span> Videos grabados</span
+        ><span id="connection-status" class="connection"
+          ><i></i> Conectando…</span
+        >
+      </header>
+      <main>
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">ESCUCHAR · IDENTIFICAR · REVISAR</div>
+            <h1>Análisis de videos</h1>
+            <p>
+              Sube una grabación y sigue sus resultados, fragmento a fragmento.
+            </p>
+          </div>
+          <span class="workspace-badge">ESPAÑOL <span>ES</span></span>
+        </div>
+        <div id="notice" class="notice" role="status" hidden></div>
+        <section class="upload-card" aria-label="Carga de videos">
+          <div id="dropzone" class="dropzone">
+            <span class="upload-icon" aria-hidden="true">↥</span>
+            <div>
+              <h2>Arrastra tus videos aquí</h2>
+              <p>
+                MP4, MOV, M4V, WebM, MKV o AVI · Hasta 2 GB y 90 min por video
+              </p>
+            </div>
+            <button id="choose-files" class="button secondary">
+              Seleccionar videos <span aria-hidden="true">＋</span></button
+            ><input
+              id="video-files"
+              type="file"
+              accept=".mp4,.mov,.m4v,.webm,.mkv,.avi"
+              multiple
+              hidden
+            />
+          </div>
+          <div class="upload-bottom">
+            <span id="privacy-note"
+              >El procesamiento depende de la propuesta seleccionada; consulta la
+              configuración del servidor.</span
+            ><button id="analyze" class="button primary" disabled>
+              Analizar videos <span aria-hidden="true">→</span>
+            </button>
+          </div>
+        </section>
+        <details class="configuration">
+          <summary>
+            <span id="configuration-status">Configuración del análisis</span
+            ><span>Ver detalles</span>
+          </summary>
+          <div class="configuration-body">
+            <p id="provider-details"></p>
+            <p id="model-status">Comprobando servicios…</p>
+            <button id="prepare" class="button secondary">
+              Preparar / reintentar servicios
+            </button>
+            <p class="subtle">
+              La preparación comprueba la configuración. Las credenciales y la
+              disponibilidad se verifican al usar los servicios.
+            </p>
+          </div>
+        </details>
+        <div class="review-grid">
+          <aside class="library card">
+            <div class="card-heading">
+              <h2>Videos</h2>
+              <span id="queue-count" class="count">0</span>
+            </div>
+            <div id="video-list" class="video-list">
+              <div class="library-empty">
+                <span aria-hidden="true">▤</span>
+                <p>Tu lista de pruebas<br />empieza con un video.</p>
+              </div>
+            </div>
+            <div class="library-footer">
+              Procesamiento secuencial<br /><span
+                >Una sesión activa a la vez</span
+              >
+            </div>
+            <section class="history-library" aria-label="Registro SQLite">
+              <div class="card-heading">
+                <h2>Guardados</h2>
+                <span id="history-count" class="count">0</span>
+              </div>
+              <p id="history-note" class="subtle">
+                Cargando el registro SQLite…
+              </p>
+              <div id="saved-video-list" class="saved-video-list"></div>
+              <button id="refresh-history" class="button secondary">
+                Actualizar registro
+              </button>
+            </section>
+          </aside>
+          <section class="review card" aria-label="Revisión del video">
+            <div class="review-heading">
+              <div>
+                <span class="eyebrow">VIDEO SELECCIONADO</span>
+                <h2 id="selected-name">Sin video seleccionado</h2>
+              </div>
+              <span id="job-state" class="state-badge">En espera</span>
+            </div>
+            <div class="preview-grid">
+              <div class="preview">
+                <video
+                  id="video-player"
+                  controls
+                  preload="metadata"
+                  hidden
+                ></video>
+                <div id="preview-empty" class="preview-empty">
+                  <span class="play-glyph" aria-hidden="true">▷</span>
+                  <p>El video aparecerá aquí</p>
+                  <small>Revisa cada resultado en su momento exacto.</small>
+                </div>
+                <p id="preview-note" class="preview-note">
+                  La reproducción es independiente del análisis.
+                </p>
+              </div>
+              <div class="progress-panel">
+                <h3>Progreso del análisis</h3>
+                <div class="stage">
+                  <div>
+                    <span>01</span><strong>Subida del video</strong
+                    ><small id="upload-label">En espera</small>
+                  </div>
+                  <progress
+                    id="upload-progress"
+                    max="100"
+                    value="0"
+                    aria-label="Progreso de subida"
+                  ></progress>
+                </div>
+                <div class="stage">
+                  <div>
+                    <span>02</span><strong>Transcripción y voces</strong
+                    ><small id="transcript-label">En espera</small>
+                  </div>
+                  <progress
+                    id="transcript-progress"
+                    max="100"
+                    value="0"
+                    aria-label="Progreso de transcripción"
+                  ></progress>
+                </div>
+                <div class="stage">
+                  <div>
+                    <span>03</span><strong>Clasificación</strong
+                    ><small id="classification-label">En espera</small>
+                  </div>
+                  <progress
+                    id="classification-progress"
+                    max="100"
+                    value="0"
+                    aria-label="Progreso de clasificación"
+                  ></progress>
+                </div>
+                <p id="processing-note">
+                  Primero se sube el archivo. Después, los resultados se
+                  actualizan mientras se procesa su audio.
+                </p>
+              </div>
+            </div>
+            <div class="history-actions">
+              <button id="classify-saved" class="button secondary" hidden>
+                Clasificar texto guardado
+              </button>
+              <button id="save-history" class="button secondary" hidden>
+                Reintentar guardado
+              </button>
+              <span id="history-status" class="subtle"></span>
+            </div>
+            <div class="result-toolbar">
+              <div class="tabs" role="tablist" aria-label="Resultados">
+                <button
+                  id="tab-transcript"
+                  role="tab"
+                  aria-controls="panel-transcript"
+                  aria-selected="true"
+                  data-tab="transcript"
+                >
+                  Transcripción y hablantes
+                  <span id="transcript-count">0</span></button
+                ><button
+                  id="tab-classification"
+                  role="tab"
+                  aria-controls="panel-classification"
+                  aria-selected="false"
+                  tabindex="-1"
+                  data-tab="classification"
+                >
+                  Clasificación <span id="finding-count">0</span>
+                </button>
+              </div>
+              <label class="follow-label"
+                ><input id="follow-results" type="checkbox" checked /> Seguir
+                resultados</label
+              >
+            </div>
+            <section
+              id="panel-transcript"
+              class="result-panel"
+              role="tabpanel"
+              aria-labelledby="tab-transcript"
+            >
+              <div class="panel-caption">
+                <span>CONVERSACIÓN CON HABLANTES Y MARCAS DE TIEMPO</span
+                ><span id="transcript-provider">Speechmatics Batch</span>
+              </div>
+              <p class="panel-note">
+                Las voces detectadas son estimaciones. Una
+                etiqueta de voz no identifica por sí sola al paciente ni a la
+                misma persona en otro fragmento.
+              </p>
+              <div id="transcript-results" class="result-content"></div>
+            </section>
+            <section
+              id="panel-classification"
+              class="result-panel"
+              role="tabpanel"
+              aria-labelledby="tab-classification"
+              hidden
+            >
+              <div class="panel-caption">
+                <span>SEÑALES PARA REVISIÓN PROFESIONAL</span
+                ><select
+                  id="classification-filter"
+                  aria-label="Filtrar clasificación"
+                >
+                  <option value="all">Todos los intervalos</option>
+                  <option value="signals">Con señales candidatas</option>
+                  <option value="unknown">Rol indeterminado</option>
+                </select>
+              </div>
+              <div id="classification-results" class="result-content"></div>
+            </section>
+            <div id="job-errors" class="job-errors" role="status" hidden></div>
+            <footer class="review-footer">
+              <span id="result-summary"
+                >Los resultados aparecerán durante el procesamiento.</span
+              >
+              <div class="export-actions">
+                <button class="button text-button export" data-format="comparable" disabled>JSON comparable ↓</button>
+                <button
+                  class="button text-button export"
+                  data-format="txt"
+                  disabled
+                >
+                  Texto ↓</button
+                ><button
+                  class="button text-button export"
+                  data-format="json"
+                  disabled
+                >
+                  JSON ↓</button
+                ><button
+                  class="button text-button export"
+                  data-format="csv"
+                  disabled
+                >
+                  Señales CSV ↓
+                </button>
+              </div>
+            </footer>
+          </section>
+        </div>
+        <footer class="page-footer">
+          <p>
+            <span aria-hidden="true">ⓘ</span> Clasificación experimental para
+            revisión profesional. No ofrece diagnósticos; la ausencia de señales
+            no descarta riesgo.
+          </p>
+          <span>HABLA · LABORATORIO</span>
+        </footer>
+      </main>
+    </div>
+  </body>
+</html>

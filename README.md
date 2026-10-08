@@ -1,5 +1,7 @@
 # Psycode alterno · laboratorio experimental
 
+**Rama actual: `propuesta-api`.** [Instalar y ejecutar Speechmatics + JEV](docs/INSTALACION.md).
+
 Repositorio independiente para centralizar propuestas del equipo y comparar su ejecución con los mismos videos y contrato de salida. No integra modelos, dependencias de IA ni procesamiento en el repositorio principal de Psycode.
 
 | Rama | Propuesta |

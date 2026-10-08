@@ -1,0 +1,144 @@
+{
+  "source_repository": "https://github.com/Martin-Ferreira-O/prueba",
+  "source_branch": "feat/speechmatics-jev",
+  "source_head": "c3c6278da7e6bbe547f809f50308756f1e4305d3",
+  "local_baseline_commit": "dc85272c0d3f9eed76a12a8f28cf02a7f41889e1",
+  "note": "Hashes describe source before video-only extraction, comparable export and cache path adaptations. API uses current working tree, including uncommitted updates; local classifier and weights specifications come from original main. No origin Git history, secrets or data copied.",
+  "files": [
+    {
+      "path": "whisper_compare/__init__.py",
+      "sha256": "00f494e237e7f4a96e15eee2e63940bf3f678e070bafead47864d36bfeba961d",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "whisper_compare/app.py",
+      "sha256": "7a95447ee8e6c5b0a063be2ff725a4139bd41e1f5b297697f268e6541748edbb",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "whisper_compare/audio.py",
+      "sha256": "44bb110d9c60b90a06e4f414c2c371d145688d8dbac9d9c00b71a8b37d105f35",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "whisper_compare/engine.py",
+      "sha256": "34ca07b30ee815e6e1e82c8500c77dae651056fa782b554e218239cb47d541e7",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "whisper_compare/analysis.py",
+      "sha256": "6eb5c67d4d57ba5e28c2c6bead8bcdb77dfa2543418fd83f58bff9516baffc7d",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "whisper_compare/matrix.py",
+      "sha256": "8ae6d6ded9a296036709298cb2fe7b5d7f994f448f847c2cc1561e9fd9f797ae",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "whisper_compare/metrics.py",
+      "sha256": "c83d3683a3ac033d4ba1072fb9bfb6cf91355314b480a2e805fceacd075f6b22",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "whisper_compare/video.py",
+      "sha256": "c593fc130f48b6b38ac0d1a19d695b3b7dfa1a26cab714cb3a523cf360658089",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "whisper_compare/video_history.py",
+      "sha256": "a483c0f1b1d1c6403b07154d2a587464787f8a5869e36b5fcc644f14b898eb45",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "whisper_compare/clinical.py",
+      "sha256": "9f94638c4599f7e03bd2964e161ad4a2583c0dbc8998227775f3b284ba3fef8a",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "config/clinical_matrix.json",
+      "sha256": "f53ee9ca10b6e5da9ca550c663739738978493d8417fe48a633b0a7f6c45c11e",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "static/index.html",
+      "sha256": "02ad3d23391ec64bc0ec5137edc43cfaaa6e8558546be7371547f9b53425973d",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "static/app.js",
+      "sha256": "f230c43484ed9f8404f658f40e3371602eedbef2e29bd8973f312d50a9dc2534",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "static/style.css",
+      "sha256": "1928243e4e9a19a5ca3853bbde9fe031abc21830e6e63c671fdc7cfab46b3719",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "run.sh",
+      "sha256": "d9f00adab53f010d160de2db90e16ba65a3f9b7ba4c61aede9dfd5d0f9a6be25",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "tests/test_video_upload.py",
+      "sha256": "afe541e3be5b0cefd72987801cdd07f08359c39ef49c246854515c319963ea70",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "tests/test_video_history.py",
+      "sha256": "00bbbdf92b52589631b3d97d034e5f9fff7bd7aa4c93ca1867e7008a21409de4",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "whisper_compare/providers/__init__.py",
+      "sha256": "4108bd0dafeccea410e1c65127d62a720696605c803cbf9d398e9d2fa5d36611",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "whisper_compare/providers/settings.py",
+      "sha256": "399a8966033fedf2563b58f6f44d2c8c8f3e6dbf269aa9aee85a258c0a8e1485",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "whisper_compare/providers/http.py",
+      "sha256": "d8e3c9410016a0061dbf6e5dbfce3add24290193d42b1a3e6736d8ac994e5467",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "whisper_compare/providers/speechmatics.py",
+      "sha256": "e4af8dc8f75a7149216b588637248daa6e4aa0db87375bac6655fd8f86fd69a1",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "whisper_compare/providers/jev.py",
+      "sha256": "47ea201d78e6b0e63b711871ca21c711238f8ba7cd8ed84b12f6af25eafe1c54",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "whisper_compare/providers/cleanup.py",
+      "sha256": "a2be93705dc5c22d99ccd3670a6b43cb0dce8375597835c4543a7b28c63537c0",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "whisper_compare/remote_analysis_worker.py",
+      "sha256": "459e9f3b9218424311813457b3b19a8c9b0dbbb326e7144e60b387d074eb6302",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "tests/test_remote_providers.py",
+      "sha256": "13f373cd7507b304ec901bf810ccd235e354ce3a3dc102d5294875c2f5c7da05",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "tests/test_jev_gateway.py",
+      "sha256": "1b84fea9335fcaaeda611102bb63201c0d724668ea55280b771fc4561ac7ba03",
+      "origin": "working_tree_feat/speechmatics-jev"
+    },
+    {
+      "path": "whisper_compare/ports.py",
+      "sha256": "83803a38537ae10a3316ba411ee4f3efff9f516d69c920997711545277124394",
+      "origin": "working_tree_feat/speechmatics-jev"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "id": "api",
+  "backend": "speechmatics-jev",
+  "input_modes": [
+    "video_file"
+  ],
+  "audio_streaming": false,
+  "output_schema": "1.0",
+  "experimental": true,
+  "clinical_validation": false,
+  "device": "external_services"
+}
