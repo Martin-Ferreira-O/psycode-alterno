@@ -1,0 +1,35 @@
+{
+  "protocol_version": "comparison-1",
+  "dataset_version": "synthetic-1",
+  "language": "es",
+  "unit_of_analysis": "case_domain_repetition",
+  "minimum_warm_repetitions": 5,
+  "minimum_cold_repetitions": 1,
+  "resource_sampling_interval_seconds": 0.2,
+  "risk_domains": ["suicide", "domestic_violence"],
+  "scope_status": {
+    "suicide": "experimental_matrix_available",
+    "domestic_violence": "pending_severity_matrix_and_detector"
+  },
+  "severity": {
+    "suicide": {
+      "levels": [1, 2, 3],
+      "mapping_file": "config/risk_mapping.json",
+      "status": "experimental_grouping_not_validated_psycode_scale"
+    },
+    "domestic_violence": {
+      "levels": null,
+      "definition_id": null,
+      "status": "pending_by_user_instruction"
+    }
+  },
+  "priority_order": [
+    "positive_cases_without_detection_and_severity_underestimation",
+    "false_negatives_by_domain_and_level",
+    "recall_end_to_end_and_availability",
+    "false_positives_and_precision",
+    "latency_memory_cpu_gpu"
+  ],
+  "clinical_acceptance_thresholds": null,
+  "synthetic_data_only": true
+}

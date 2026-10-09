@@ -1,0 +1,75 @@
+{
+  "schema_version": "evaluation-1",
+  "protocol_version": "comparison-1",
+  "dataset_version": "synthetic-1",
+  "catalog_sha256": "4e097624735aeaa11145965f149cfe07cad22017c4d5b43f0f52f49faff2f40f",
+  "proposal": "REEMPLAZAR_POR_PROPUESTA",
+  "proposal_commit": null,
+  "profile": "warm",
+  "repetitions": 5,
+  "reference_status": "draft_requires_blind_review",
+  "capabilities": {
+    "suicide": "experimental",
+    "domestic_violence": "pending"
+  },
+  "environment": {
+    "os": null,
+    "cpu": null,
+    "logical_cores": null,
+    "ram_gib": null,
+    "gpu": null,
+    "models_and_revisions": null,
+    "provider_region": null,
+    "mapping_sha256": null,
+    "matrix_sha256": null,
+    "order_seed": null,
+    "resource_sampler": null,
+    "resource_interval_seconds": 0.2,
+    "process_scope": null,
+    "remote_resources_status": "unobservable_if_api"
+  },
+  "records": [
+    {
+      "case_id": "S01",
+      "repetition": 1,
+      "media_sha256": null,
+      "source_output": null,
+      "source_output_sha256": null,
+      "predictions": {
+        "suicide": {
+          "status": "not_run",
+          "level": null,
+          "evidence_matches_reference": null,
+          "review_required": null,
+          "unmatched_alert_count": 0
+        },
+        "domestic_violence": {
+          "status": "not_run",
+          "level": null,
+          "evidence_matches_reference": null,
+          "review_required": null,
+          "unmatched_alert_count": 0
+        }
+      },
+      "measurements": {
+        "observer_e2e_seconds": null,
+        "server_pipeline_seconds": null,
+        "first_signal_seconds": null,
+        "rss_peak_mib": null,
+        "cpu_mean_percent_one_core": null,
+        "cpu_peak_percent_one_core": null,
+        "gpu_mean_percent": null,
+        "gpu_peak_percent": null,
+        "gpu_memory_peak_mib": null
+      },
+      "resource_status": {
+        "rss_cpu": "unmeasured",
+        "local_gpu": "not_applicable_current_cpu_backends",
+        "remote_gpu": "unobservable_if_api"
+      },
+      "error_stage": null,
+      "review_notes": null
+    }
+  ],
+  "template_notice": "Estructura ilustrativa sin ejecución: usa evaluation-template para generar todos los casos y repeticiones; no inventar observaciones."
+}
