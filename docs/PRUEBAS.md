@@ -1,5 +1,7 @@
 # Instalación de pruebas y protocolo comparable
 
+Para evaluar detección objetivamente, usar el [protocolo de evaluación](PROTOCOLO-COMPARACION.md): contiene 32 casos con referencias sintéticas propuestas, tratamiento de ambigüedad, plantilla y métricas FP/FN/precisión/recall/recursos. El procedimiento de esta página compara ejecuciones completas de un video; sus conteos no sustituyen las métricas del protocolo nuevo. Violencia doméstica permanece pendiente de matriz y detector, sin niveles asignados.
+
 ## Pruebas sin modelos ni cuentas
 
 Para `main`, con Python 3.11 o posterior:

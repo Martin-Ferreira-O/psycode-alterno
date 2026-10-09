@@ -56,8 +56,12 @@ Los niveles 1–3 son una agrupación **experimental configurable**, no una esca
 
 - [Contrato de entrada/salida](docs/CONTRATO.md).
 - [Pruebas y comparaciones](docs/PRUEBAS.md).
+- [Protocolo de evaluación objetiva, casos y métricas](docs/PROTOCOLO-COMPARACION.md).
+- [Catálogo sintético de 32 casos](protocol/cases.synthetic.json) y [plantilla común](templates/evaluation-notes.md).
 - [Agregar una propuesta del equipo](docs/PROPUESTAS.md).
 - [Cobertura de la tarea Jira](docs/JIRA.md).
 - [Verificación de la entrega y límites](docs/VERIFICACION.md).
 
 Las pruebas verifican software y contratos, no precisión clínica. No se versionan pesos, grabaciones, informes de conversaciones, documentos ajenos a ejecución ni credenciales. La propuesta API requiere habilitación explícita de envíos externos y claves de servidor. El repositorio conserva su visibilidad privada.
+
+El protocolo de evaluación registra precisión, recall, FP/FN, latencia, RSS y CPU/GPU observables, conservando fallos y dando prioridad a omisiones y subestimaciones. **Violencia doméstica y sus niveles quedan pendientes** hasta disponer de matriz y detector; sus casos se reservan sin gravedad asignada. Las referencias sintéticas propuestas requieren revisión antes de medir rendimiento. No hay resultados reales de ese benchmark incluidos.
