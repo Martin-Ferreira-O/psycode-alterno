@@ -114,3 +114,45 @@ def test_synthetic_example_is_current_contract():
     example = json.loads(path.read_text())
     assert example["schema_version"] == "1.0"
     assert example["clinical_validation"] is False
+
+
+def test_case_identity_is_preserved_and_legacy_normalization_is_stable():
+    source = raw()
+    source["case_id"] = "CASE-001"
+    source["id"] = "different-session"
+    assert normalize(source)["case_id"] == "CASE-001"
+    del source["case_id"]
+    assert normalize(source)["case_id"] == "different-session"
+    del source["id"]
+    assert normalize(source)["case_id"] == normalize(source)["case_id"]
+
+
+def test_error_messages_keep_stage_and_do_not_collide():
+    source = raw()
+    source["errors"] = {"worker": "Transcripción fallida"}
+    source["analysis"]["errors"] = {"worker": "Clasificación fallida"}
+    report = normalize(source)
+    assert report["errors"] == ["analysis.worker: Clasificación fallida", "transcription.worker: Transcripción fallida"]
+    assert report["result"] == "indeterminado"
+
+
+def test_missing_error_detail_has_explicit_message():
+    source = raw()
+    source["analysis"]["items"][0]["text_state"] = "unavailable"
+    assert normalize(source)["errors"]
+
+
+def test_failed_work_and_session_elapsed_are_counted():
+    source = raw()
+    source["timings"] = {"failed_transcription_seconds": .5, "total_elapsed_seconds": 2}
+    report = normalize(source)
+    assert report["timings"]["processing_seconds"] == pytest.approx(1.1)
+    assert report["timings"]["total_elapsed_seconds"] == 2
+
+
+@pytest.mark.parametrize("case_id", ["", " ", " leading", "trailing ", 123, "x" * 129])
+def test_normalizer_rejects_invalid_explicit_case_identifier(case_id):
+    source = raw()
+    source["case_id"] = case_id
+    with pytest.raises(ValueError, match="Identificador"):
+        normalize(source)

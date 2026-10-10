@@ -53,3 +53,9 @@ El comparador exige hash, duración y agrupación idénticos; rechaza resultados
 La web procesa solo los videos seleccionados. API envía audio a Speechmatics y texto a JEV; su reemplazo local de identificadores es parcial. Configura región y proveedor explícitamente. No se prueban cuentas de producción ni se envían mensajes a terceros.
 
 El historial SQLite conserva hash, transcripción, voces, tiempos y roles, sin cifrar ni audio/video. Está habilitado por compatibilidad con el flujo de pruebas actual y puede deshabilitarse con `HABLA_VIDEO_HISTORY_ENABLED=0`. Bórralo desde Guardados; las exportaciones descargadas se borran aparte. Temporales en `.runtime/` y pesos en `models/` están excluidos de Git. Un fallo abrupto puede dejar temporales hasta el siguiente arranque. Los metadatos de trabajos Batch con borrado pendiente se conservan para recuperación; ver guía API.
+
+## Salida mínima de la propuesta API
+
+Instala también `requirements-dev.txt` para validar JSON Schema. `tests/test_benchmark_api.py` verifica con videos sintéticos y proveedores simulados: identidad explícita o generada, riesgos de niveles 1–3, fragmento original, ausencia de señales, fallos de video/transcripción/análisis, conservación de mensajes y tiempos, y estabilidad del informe después del término. No llama proveedores externos.
+
+Para repetir un caso del catálogo, pasa su `case_id` al crear cada sesión. Consulta `/api/sessions/{id}/benchmark` para obtener el formato común completo. La compatibilidad de exportaciones antiguas se comprueba en `tests/test_contract.py`.

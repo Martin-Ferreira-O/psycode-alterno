@@ -165,6 +165,7 @@ class SessionAnalysis:
     async def run(self):
         while True:
             result = await self.queue.get()
+            work_started = time.monotonic()
             try:
                 queue_wait = time.monotonic() - self.queued_at.pop(result["id"], time.monotonic())
                 response = await self.pool.request({"op": "analyze", "session": self.session.id,
@@ -187,6 +188,7 @@ class SessionAnalysis:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                self.seconds += time.monotonic() - work_started
                 self.errors["worker"] = f"Análisis parcial ({type(exc).__name__}); la transcripción continúa."
             finally:
                 self.queue.task_done()

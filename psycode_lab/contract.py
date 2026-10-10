@@ -59,14 +59,39 @@ def normalize(raw):
             signals.append({**base, "status": "no_risk", "risk_type": "sin_riesgo_detectado", "level": None})
     transcription_seconds = sum(number(c.get("inference_seconds", 0)) for c in chunks)
     analysis_seconds = number(analysis.get("inference_seconds", 0))
-    errors = sorted(set(raw.get("errors", {})) | set(analysis.get("errors", {})))
+    errors = []
+    for scope, source in (("transcription", raw), ("analysis", analysis)):
+        supplied = source.get("errors") or {}
+        if isinstance(supplied, dict):
+            errors.extend(f"{scope}.{stage}: {message or 'Fallo técnico sin detalle disponible.'}" for stage, message in supplied.items())
+        elif isinstance(supplied, list) and all(isinstance(message, str) for message in supplied):
+            errors.extend(f"{scope}: {message}" for message in supplied)
+        else:
+            raise ValueError("Formato de errores inválido")
+    if any(s["status"] == "error" for s in signals) and not errors:
+        errors.append("analysis: Uno o más fragmentos no pudieron evaluarse.")
+    if not errors and (raw.get("state") in {"partial", "error", "failed"} or analysis.get("state") in {"partial", "error", "failed"}):
+        errors.append("execution: Ejecución incompleta por fallo; detalle técnico no disponible en la exportación original.")
+    errors = sorted(set(errors))
+    transcription_seconds += number(raw.get("timings", {}).get("failed_transcription_seconds", 0))
     incomplete = (raw.get("state") != "complete" or analysis.get("state") != "complete"
                   or bool(errors) or any(s["status"] == "error" for s in signals))
     state = "partial" if incomplete else "complete" if signals else "not_evaluable"
     elapsed = [number(c.get("timings", {}).get("server_elapsed_seconds", 0)) for c in chunks]
     elapsed += [number(i.get("timings", {}).get("analysis_server_elapsed_seconds", 0)) for i in items]
     transcript = " ".join(c.get("text", "") for c in chunks if c.get("text"))
-    return {"schema_version": "1.0", "proposal": proposal, "state": state,
+    case_id = raw.get("case_id")
+    if case_id is None:
+        case_id = raw.get("id")
+    if case_id is None:
+        # Legacy identity is stable across repeated normalization of the same export.
+        digest = hashlib.sha256(json.dumps(raw, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        case_id = f"legacy-{digest}"
+    if not isinstance(case_id, str) or not case_id.strip() or case_id != case_id.strip() or len(case_id) > 128:
+        raise ValueError("Identificador del caso inválido")
+    total_elapsed = raw.get("timings", {}).get("total_elapsed_seconds")
+    total_elapsed = number(total_elapsed) if total_elapsed is not None else max(elapsed) if elapsed else None
+    return {"schema_version": "1.0", "case_id": case_id, "proposal": proposal, "state": state,
             "result": "indeterminado" if incomplete or not signals else "riesgo_detectado" if any(s["status"] == "flagged" for s in signals) else "sin_riesgo_detectado",
             "input": {"mode": "video_file" if raw.get("audio_available", True) else "text_replay",
                       "sha256": raw.get("history", {}).get("sha256"),
@@ -74,7 +99,7 @@ def normalize(raw):
             "transcription": transcript, "signals": signals,
             "timings": {"processing_seconds": transcription_seconds + analysis_seconds,
                         "transcription_seconds": transcription_seconds, "analysis_seconds": analysis_seconds,
-                        "total_elapsed_seconds": max(elapsed) if elapsed else None,
+                        "total_elapsed_seconds": total_elapsed,
                         "scope": "processing=sum of backend work, includes API waits; total=server elapsed since session creation, excludes model preparation and supervisor response"},
             "errors": errors, "configuration": {"transcription": configuration,
                 "analysis": analysis.get("configuration", {}), "mapping_version": mapping["version"],

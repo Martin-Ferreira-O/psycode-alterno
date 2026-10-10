@@ -46,5 +46,6 @@
   "experimental": true,
   "clinical_validation": false,
   "interpretation": "Señales para revisión profesional. Sin riesgo detectado no descarta riesgo clínico.",
-  "example_notice": "Ejemplo sintético inventado: tiempos cero y hash ilustrativo; no es un benchmark."
+  "example_notice": "Ejemplo sintético inventado: tiempos cero y hash ilustrativo; no es un benchmark.",
+  "case_id": "synthetic-example-001"
 }

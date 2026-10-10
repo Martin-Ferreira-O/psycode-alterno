@@ -59,8 +59,11 @@ def preserve_provider_jobs(directory):
 
 
 class Session:
-    def __init__(self, analysis_enabled=False, source="video", video_suffix=None, video_size=0, video_name="Video de prueba"):
+    def __init__(self, analysis_enabled=False, source="video", video_suffix=None, video_size=0, video_name="Video de prueba", case_id=None):
         self.id = uuid.uuid4().hex
+        self.case_id = case_id or f"case-{self.id}"
+        self.completed_elapsed_seconds = None
+        self.failed_transcription_seconds = 0.0
         self.directory = RUNTIME / self.id
         self.directory.mkdir(parents=True, mode=0o700)
         self.path = self.directory / "audio.pcm"
@@ -117,12 +120,19 @@ class Session:
             configuration = {**POOL.settings.public(), "models": {"large": f"speechmatics-{POOL.settings.model}"},
                              "backend": "speechmatics-jev", "segmentation": "prototype-15-30s-overlap-2s"}
         configuration["backend"] = BACKEND
-        return {"id": self.id, "state": self.state, "reason": self.reason, "duration": duration,
+        analysis_snapshot = self.analysis.snapshot()
+        elapsed = time.monotonic() - self.started_at
+        if self.completed_elapsed_seconds is None and self.state in {"complete", "partial"} and analysis_snapshot["state"] in {"complete", "partial", "disabled"}:
+            self.completed_elapsed_seconds = elapsed
+        return {"case_id": self.case_id,
+                "timings": {"total_elapsed_seconds": self.completed_elapsed_seconds if self.completed_elapsed_seconds is not None else elapsed,
+                            "failed_transcription_seconds": self.failed_transcription_seconds},
+                "id": self.id, "state": self.state, "reason": self.reason, "duration": duration,
                 "source": self.source, "name": self.video_name, "errors": dict(self.errors),
                 "audio_available": self.has_audio,
                 "history": {"enabled": history_enabled(), "sha256": self.video_hash, "saved": self.history_saved},
                 "video": {"uploaded_bytes": self.uploaded_bytes, "size_bytes": self.video_size} if self.source == "video" else None,
-                "analysis": self.analysis.snapshot(),
+                "analysis": analysis_snapshot,
                 "models": model_states, "metrics": self.metrics,
                 "configuration": self.saved_configuration or configuration}
 
@@ -137,9 +147,11 @@ class Session:
     async def worker(self, key):
         while True:
             chunk = await self.queues[key].get()
+            work_started = None
             try:
                 if key not in self.errors and not self.closed:
                     queue_wait = time.monotonic() - self.queued_at.pop((key, chunk.id), time.monotonic())
+                    work_started = time.monotonic()
                     result = await asyncio.get_running_loop().run_in_executor(
                         POOL.executors[key], POOL.transcribe, key, self.path, chunk)
                     if not self.closed:
@@ -162,6 +174,8 @@ class Session:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                if work_started is not None:
+                    self.failed_transcription_seconds += time.monotonic() - work_started
                 from .providers.http import ProviderError
                 detail = str(exc) if isinstance(exc, ProviderError) else type(exc).__name__
                 self.errors[key] = f"Transcripción no disponible ({detail}). Revisión manual necesaria."
@@ -379,6 +393,7 @@ async def prepare():
 
 
 class SessionOptions(BaseModel):
+    case_id: str | None = Field(default=None, min_length=1, max_length=128, pattern=r"^\S(?:.*\S)?$")
     analysis_enabled: bool = False
     source: Literal["video"] = "video"
     video_suffix: str | None = None
@@ -420,7 +435,8 @@ async def create_session(options: SessionOptions):
     session = Session(analysis_enabled=enabled, source=source,
                       video_suffix=options.video_suffix if options else None,
                       video_size=options.video_size if options else 0,
-                      video_name=Path(options.video_name).name if options else "Video de prueba")
+                      video_name=Path(options.video_name).name if options else "Video de prueba",
+                      case_id=options.case_id)
     sessions[session.id] = session
     return session.snapshot()
 

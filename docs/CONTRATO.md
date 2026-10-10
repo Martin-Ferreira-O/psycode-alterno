@@ -7,7 +7,7 @@
 La API de carga es idéntica en ambas ramas:
 
 1. `POST /api/models/prepare` y `POST /api/analysis/prepare`. Consulta `GET /api/status` hasta preparación completa. En API esto valida configuración, no saldo ni credenciales remotas.
-2. `POST /api/sessions` con `{"source":"video","analysis_enabled":true,"video_suffix":".mp4","video_size":12345,"video_name":"caso.mp4"}`. Tamaño debe coincidir con archivo; devuelve `id`.
+2. `POST /api/sessions` con `{"case_id":"CASE-001","source":"video","analysis_enabled":true,"video_suffix":".mp4","video_size":12345,"video_name":"caso.mp4"}`. Tamaño debe coincidir con archivo; devuelve `id`.
 3. `PUT /api/sessions/{id}/video`, `Content-Type: application/octet-stream`, cuerpo binario del archivo completo. Admite MP4, MOV, M4V, MKV, WebM y AVI, hasta 2 GB y 90 minutos.
 4. `GET /api/sessions/{id}` y `GET /api/sessions/{id}/analysis`. Espera estado final de transcripción **y** análisis. `GET /api/sessions/{id}/benchmark` devuelve JSON común; `GET /api/sessions/{id}/export/json` devuelve exportación original.
 5. `DELETE /api/sessions/{id}` descarta la sesión y sus medios temporales.
@@ -20,6 +20,8 @@ WebSocket `/api/sessions/{id}/live` publica transcripción/estado y acepta solo 
 
 | Campo | Significado |
 | --- | --- |
+| `case_id` | Identificador del caso, separado de `id` de sesión. Se conserva en consultas y exportaciones. |
+| `errors` | Mensajes técnicos con etapa de origen; lista vacía si no hay errores. |
 | `proposal` | `local` o `api`. |
 | `state` | `complete`, `partial` o `not_evaluable`. |
 | `result` | `riesgo_detectado`, `sin_riesgo_detectado` o `indeterminado`. |
@@ -44,3 +46,13 @@ El resultado global solo es `sin_riesgo_detectado` si hay intervalos evaluados, 
 `processing_seconds` de informe = suma de tiempos de trabajo de todos los fragmentos de transcripción + análisis. Como esas etapas pueden solaparse, **no es tiempo de pared**. En API incluye subida al proveedor, espera Batch, recuperación, borrado y JEV; no es inferencia GPU. `signals[].processing_seconds` corresponde al fragmento de transcripción y puede repetirse en varias señales: no sumarlo para medir la ejecución.
 
 `total_elapsed_seconds` es la última marca desde creación de sesión hasta resultado en servidor; incluye carga, extracción, colas y procesamiento. Excluye preparación de modelos, selección del video, exportación, renderizado del navegador y respuesta del supervisor. Un registro histórico conserva marcas de su ejecución original: repetir clasificación de texto produce `text_replay`, que el comparador rechaza. No equivale a latencia clínica de extremo a extremo.
+
+## Identificación y fallos en la propuesta API
+
+Envía `case_id` en `POST /api/sessions` para vincular una ejecución con el catálogo de pruebas. Admite de 1 a 128 caracteres, sin espacios al comienzo o al final. Si se omite, se genera `case-<id de sesión>`; para repetir el mismo caso, envía siempre el identificador del catálogo. No se infiere el caso desde el nombre del video ni su hash. Una reclasificación histórica crea una nueva identidad; el historial de transcripción no representa un caso de evaluación.
+
+Al normalizar exportaciones antiguas se utiliza su `case_id`, luego su `id` de sesión y, si ambos faltan, una identidad `legacy-<sha256 de la exportación>`. Esta identidad de compatibilidad es estable y no sustituye al identificador del catálogo.
+
+`errors` conserva etapa y mensaje, por ejemplo `transcription.large: Transcripción no disponible (TimeoutError). Revisión manual necesaria.` Fallos sin detalle incluyen un mensaje explícito de indisponibilidad. No se exportan excepciones arbitrarias que puedan incluir texto privado o credenciales.
+
+Las sesiones API registran `timings.total_elapsed_seconds` incluso en fallos anteriores a la transcripción. El valor se fija al observar el término de ambas etapas para que las exportaciones posteriores sean reproducibles. El procesamiento suma también la duración de intentos fallidos de transcripción y análisis; la demora total incluye carga y extracción. Exportaciones antiguas sin medición total pueden conservar `null`; sus tiempos faltantes no se inventan.

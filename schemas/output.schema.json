@@ -15,7 +15,8 @@
     "configuration",
     "experimental",
     "clinical_validation",
-    "interpretation"
+    "interpretation",
+    "case_id"
   ],
   "properties": {
     "schema_version": {
@@ -274,7 +275,8 @@
     "errors": {
       "type": "array",
       "items": {
-        "type": "string"
+        "type": "string",
+        "minLength": 1
       }
     },
     "experimental": {
@@ -294,6 +296,12 @@
         "object",
         "null"
       ]
+    },
+    "case_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(?:.*\\S)?$"
     }
   },
   "allOf": [
