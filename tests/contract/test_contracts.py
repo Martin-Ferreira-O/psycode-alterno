@@ -1,0 +1,28 @@
+import hashlib
+import json
+from pathlib import Path
+from jsonschema import Draft202012Validator, FormatChecker
+from psycode_agent import protocol
+
+ROOT=Path(__file__).resolve().parents[2]/'contracts'
+
+def test_pinned_contracts_and_synthetic_examples():
+    manifest=json.loads((ROOT/'manifest.json').read_text())
+    for name,digest in manifest['sha256'].items():
+        assert hashlib.sha256((ROOT/name).read_bytes()).hexdigest()==digest
+    validator=Draft202012Validator(json.loads((ROOT/'control-v1.schema.json').read_text()),format_checker=FormatChecker())
+    valid=json.loads((ROOT/'control-valid.json').read_text())
+    validator.validate(valid)
+    assert protocol.decode(json.dumps(valid))==valid
+    assert list(validator.iter_errors(json.loads((ROOT/'control-invalid.json').read_text())))
+    Draft202012Validator(json.loads((ROOT/'smile-native-v1.schema.json').read_text()),format_checker=FormatChecker()).validate(
+        json.loads((ROOT/'smile-native-synthetic.json').read_text()))
+
+
+def test_no_forbidden_runtime_imports():
+    import ast
+    import psycode_agent
+    for path in Path(psycode_agent.__file__).parent.rglob('*.py'):
+        for n in ast.walk(ast.parse(path.read_text())):
+            names=([a.name for a in n.names] if isinstance(n,ast.Import) else [n.module or ''] if isinstance(n,ast.ImportFrom) else [])
+            assert not any(name.split('.')[0] in {'backend','django','pymongo','speechmatics'} for name in names)

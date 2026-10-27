@@ -1,0 +1,22 @@
+[project]
+name = "psycode-agent"
+version = "1.0.0"
+description = "Agente autónomo de captura por sala"
+requires-python = ">=3.12,<3.14"
+dependencies = ["httpx>=0.28,<0.29", "python-dotenv>=1.1,<2", "obsws-python==1.8.0", "websockets>=16,<17"]
+
+[project.optional-dependencies]
+smile = ["playwright>=1.49,<2", "tzdata>=2024.1"]
+
+[project.scripts]
+psycode-agent = "psycode_agent.__main__:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[dependency-groups]
+dev = ["pytest>=8,<9", "jsonschema>=4,<5"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit", "tests/contract", "tests/integration"]

@@ -1,0 +1,94 @@
+
+import threading
+from pathlib import Path
+from uuid import UUID
+
+from datetime import datetime
+
+from .audio_chunker import capture_audio
+from .backend_client import BackendClient
+from .config import AgentConfig, state_root
+from .fragment_store import FragmentStore
+from .upload_queue import UploadQueue
+from .upload_worker import UploadWorker
+
+
+class CaptureRunner:
+    """Coordina captura continua y envío HTTP."""
+
+    def __init__(self, config: AgentConfig):
+        self.config = config
+
+        # Debe coincidir con la ruta de audio_chunker.py.
+        self.fragments_root = (
+            state_root(config) / "fragments"
+        )
+
+        self.audio_ready = threading.Event()
+        self.capture_finished = threading.Event()
+        self.authorization_confirmed = threading.Event()
+        self.first_audio_at = None
+        self.authorized_end = None
+        self.cut_at = None
+        self.store = FragmentStore(self.fragments_root)
+        self.client = BackendClient(config)
+        self.queue = UploadQueue(self.store, self.client)
+        original_process = self.queue.process_pending
+        def confirmed_uploads():
+            if not self.authorization_confirmed.is_set():
+                return 0
+            return original_process()
+        self.queue.process_pending = confirmed_uploads
+        self.stop_event = threading.Event()
+        self.worker = UploadWorker(self.queue, on_failure=self.stop)
+
+    def run(
+        self,
+        session_id: UUID,
+        captured_at_start: datetime,
+        seconds: int | None = None,
+    ) -> Path:
+        """Captura audio y envía fragmentos en paralelo."""
+
+        # El audio puede empezar antes del ACK; uploads esperan confirmación.
+        if not getattr(self.config, "autonomous", False):
+            self.authorization_confirmed.set()
+        self.worker.start()
+
+        try:
+            extra = {"runner": self} if getattr(self.config, "autonomous", False) else {}
+            output = capture_audio(
+                **extra,
+                config=self.config,
+                seconds=seconds,
+                session_id=session_id,
+                captured_at_start=captured_at_start,
+                stop_event=self.stop_event,
+                on_fragment_saved=lambda metadata: (
+                    self.worker.notify_new_fragment()
+                ),
+            )
+        finally:
+            self.capture_finished.set()
+            worker_stopped = self.worker.finish(timeout=20)
+
+        if not worker_stopped:
+            raise RuntimeError(
+                "El worker de envío no terminó"
+            )
+
+        if self.worker.failure is not None:
+            raise RuntimeError(
+                f"Fallo técnico del worker: "
+                f"{self.worker.failure}"
+            )
+
+        return output
+
+    def stop(self):
+        """Solicita detener la captura."""
+
+        if self.cut_at is None:
+            from datetime import timezone
+            self.cut_at = datetime.now(timezone.utc)
+        self.stop_event.set()

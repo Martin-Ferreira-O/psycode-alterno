@@ -1,0 +1,16 @@
+# Ejemplo POSIX: requiere que OBS/audio estén accesibles bajo esta cuenta.
+[Unit]
+Description=Psycode room agent
+After=network-online.target
+[Service]
+Type=simple
+User=psycode
+Environment=PSYCODE_ENV_FILE=/etc/psycode-agent/agent.env
+ExecStart=/opt/psycode-agent/.venv/bin/python -m psycode_agent run
+ExecStop=/opt/psycode-agent/.venv/bin/python -m psycode_agent stop
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=90
+UMask=0077
+[Install]
+WantedBy=multi-user.target

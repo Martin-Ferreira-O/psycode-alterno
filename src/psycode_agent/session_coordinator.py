@@ -1,0 +1,698 @@
+
+"""Ejecucion local de ordenes SCRUM-71 dentro del agente SCRUM-72."""
+
+import threading
+import time
+from datetime import datetime, timezone
+
+from psycode_agent.domain import Command
+
+from .capture_runner import CaptureRunner
+from .obs_controller import OBSController
+
+
+class StopCaptureError(RuntimeError):
+    """Una detención fallida puede reintentarse con la misma orden."""
+
+
+class SessionCoordinator:
+    """
+    Coordina OBS y CaptureRunner.
+
+    control: adaptador compatible con BoxAgentControl.
+    En pruebas se utiliza un simulador.
+    El transporte remoto se conectara cuando este disponible.
+    """
+
+    def __init__(
+        self,
+        config,
+        control,
+        controller=None,
+        runner_factory=CaptureRunner,
+        stop_timeout=60,
+        journal=None,
+    ):
+        self.config = config
+        self.control = control
+        self.controller = controller or OBSController(config)
+        self.runner_factory = runner_factory
+        self.stop_timeout = stop_timeout
+        self.journal = journal
+
+        self.session_id = None
+        self.runner = None
+        self.thread = None
+        self.capture_error = None
+        self._interruption_reported = False
+
+        self._start_command_id = None
+        self._stop_confirmation = None
+        self._stop_command_id = None
+        self._stop_failed_at = None
+        self._completed_commands = {}
+        self._pending_start = None
+        self._pending_confirmation = None
+        self._reported_recovered_starts = set()
+        self._deadline = None
+        self._deadline_timer = None
+        self._early_thread = None
+        self._starting_runner = None
+        self._starting_session = None
+
+    @staticmethod
+    def _now():
+        return datetime.now(timezone.utc)
+
+
+    def inspect_recovery(self, command: Command):
+        """Inspecciona una orden persistida y el estado actual de OBS."""
+
+        if not isinstance(command, Command):
+            raise TypeError("Se esperaba un Command de SCRUM-71")
+
+        if command.box != self.config.box_id:
+            raise ValueError("La orden pertenece a otro box")
+
+        if self.journal is None:
+            raise RuntimeError("No existe un registro persistente configurado")
+
+        if self.session_id is not None:
+            raise RuntimeError("No se puede recuperar con una sesion activa")
+
+        saved = self.journal.get(command.command_id)
+
+        if saved is None:
+            return None
+
+        if (
+            saved["session_id"] != str(command.session_id)
+            or saved["box"] != command.box
+            or saved["kind"] != command.kind
+        ):
+            raise ValueError("Los datos de la orden no coinciden")
+
+        if saved["state"] not in ("prepared", "executed", "acknowledged"):
+            raise ValueError("Estado persistido desconocido")
+
+        try:
+            self.controller.connect()
+            obs_status = self.controller.status()
+        finally:
+            self.controller.disconnect()
+
+        return {
+            "command_id": command.command_id,
+            "session_id": command.session_id,
+            "kind": command.kind,
+            "journal_state": saved["state"],
+            "occurred_at": saved["occurred_at"],
+            "last_sequence": saved["last_sequence"],
+            "recording": obs_status["recording"],
+            "streaming": obs_status["streaming"],
+            "requires_reconciliation": True,
+        }
+
+
+    def handle_command(self, command: Command):
+        """Ejecuta una orden previamente recibida del backend."""
+
+        if not isinstance(command, Command):
+            raise TypeError("Se esperaba un Command de SCRUM-71")
+
+        if command.box != self.config.box_id:
+            raise ValueError("La orden pertenece a otro box")
+
+        if command.command_id in self._completed_commands:
+            return self._completed_commands[command.command_id]
+
+        if command.kind == "inicio":
+            if (
+                self.session_id is None
+                and self._pending_start is None
+                and self.journal is not None
+                and self.journal.get(command.command_id) is not None
+            ):
+                return self.recover_start_interruption(command)
+
+            return self._start(command)
+
+        if command.kind == "detencion":
+            if self.session_id is None and self.journal is not None:
+                saved = self.journal.get(command.command_id)
+
+                if saved is not None and saved["state"] in (
+                    "executed",
+                    "acknowledged",
+                ):
+                    # Recuperar la detencion sin volver a ejecutar OBS.
+                    return self.recover_stop_confirmation(command)
+
+            if self.session_id is None:
+                return self._stop_orphan(command)
+            return self._stop(command)
+
+
+        raise ValueError("Tipo de orden desconocido")
+
+    def retry_pending_confirmation(self):
+        """Reintenta el ACK aunque el backend ya no reentregue la orden."""
+        if self._pending_confirmation is not None:
+            self.handle_command(self._pending_confirmation)
+
+    def _start(self, command):
+        """Inicia OBS una sola vez y recupera confirmaciones pendientes."""
+
+        if self.session_id is not None:
+            raise RuntimeError("Ya existe una sesion en el agente")
+
+        # Verificar si OBS ya fue iniciado para esta orden.
+        if self._pending_start is not None:
+            pending_id, pending_session, started_at, runner = (
+                self._pending_start
+            )
+
+            if (
+                pending_id != command.command_id
+                or pending_session != command.session_id
+            ):
+                raise RuntimeError(
+                    "Existe otra orden de inicio pendiente de confirmacion"
+                )
+
+        else:
+            now = self._now()
+
+            if not command.scheduled_start <= now < command.scheduled_end:
+                raise RuntimeError(
+                    "Inicio fuera de la ventana autorizada"
+                )
+
+            # Registrar la orden antes de ejecutar OBS.
+            if self.journal is not None:
+                existing = self.journal.get(command.command_id)
+
+                if existing is not None:
+                    # Evitar repetir una orden recuperada sin verificar OBS.
+                    raise RuntimeError(
+                        "Orden recuperada del disco: requiere "
+                        "reconciliar el estado de OBS antes de continuar"
+                    )
+
+                self.journal.prepare(command)
+
+            self.capture_error = None
+            runner = self.runner_factory(self.config)
+            self._starting_runner, self._starting_session = runner, command.session_id
+            if getattr(self.config, "autonomous", False):
+                runner.authorized_end = command.scheduled_end
+                self._deadline = time.monotonic() + max(0, (command.scheduled_end - now).total_seconds())
+                def expire():
+                    # Independiente del transporte, upload o espera de ACK.
+                    runner.stop()
+                    try:
+                        self.controller.stop_capture()
+                    except Exception:
+                        self.capture_error = RuntimeError("AGENT_STOP_FAILED")
+                self._deadline_timer = threading.Timer(max(0, self._deadline - time.monotonic()), expire)
+                self._deadline_timer.daemon = True
+                self._deadline_timer.start()
+
+            obs_started = False
+
+            try:
+                self.controller.connect()
+                if getattr(self.config, "autonomous", False) and (runner.stop_event.is_set() or time.monotonic() >= self._deadline):
+                    raise RuntimeError("AUTHORIZATION_EXPIRED")
+                self.controller.start_capture()
+                obs_started = True
+
+                # Esperar el audio RTSP antes de confirmar el inicio.
+                self.controller.wait_for_audio_stream()
+                if getattr(self.config, "autonomous", False):
+                    if time.monotonic() >= self._deadline:
+                        raise RuntimeError("AUTHORIZATION_EXPIRED")
+                    def early_capture():
+                        try:
+                            runner.run(command.session_id, self._now())
+                        except Exception as exc:
+                            self.capture_error = exc
+                    self._early_thread = threading.Thread(target=early_capture, name="capture-audio", daemon=True)
+                    self._early_thread.start()
+                    if not runner.audio_ready.wait(timeout=min(15, max(0, self._deadline - time.monotonic()))):
+                        runner.stop()
+                        raise RuntimeError("AGENT_START_FAILED")
+
+            except Exception:
+                stop_failed = False
+
+                if obs_started:
+                    try:
+                        self.controller.stop_capture()
+                    except Exception:
+                        stop_failed = True
+
+                try:
+                    self.control.acknowledge(
+                        self.config.box_id,
+                        command.command_id,
+                        success=False,
+                        error_code="AGENT_START_FAILED",
+                        occurred_at=self._now(),
+                    )
+                finally:
+                    self.controller.disconnect()
+
+                if stop_failed:
+                    raise RuntimeError("AGENT_OBS_STOP_FAILED")
+
+                raise
+
+            started_at = runner.first_audio_at if getattr(self.config, "autonomous", False) else self._now()
+
+            # Conservar el inicio para evitar repetir OBS ante un timeout.
+            self._pending_start = (
+                command.command_id,
+                command.session_id,
+                started_at,
+                runner,
+            )
+
+        # Registrar la ejecucion antes de confirmar al backend.
+        if self.journal is not None:
+            self.journal.mark_executed(
+                command,
+                occurred_at=started_at,
+            )
+
+        # Confirmar el inicio con SCRUM-71.
+        self._pending_confirmation = command
+        self.control.acknowledge(
+            self.config.box_id,
+            command.command_id,
+            success=True,
+            occurred_at=started_at,
+        )
+
+        # Guardar la confirmacion en el registro persistente.
+        if self.journal is not None:
+            self.journal.mark_acknowledged(command)
+
+        self._pending_start = None
+
+        self.session_id = command.session_id
+        self._start_command_id = command.command_id
+        self.runner = runner
+        self._interruption_reported = False
+
+        def capture_task():
+            try:
+                self.runner.run(
+                    session_id=command.session_id,
+                    captured_at_start=started_at,
+                )
+
+            except Exception as exc:
+                self.capture_error = exc
+
+                # Comunicar solamente un codigo tecnico.
+                try:
+                    self.control.interrupted(
+                        self.config.box_id,
+                        command.session_id,
+                        error_code="AGENT_INTERRUPTED",
+                    )
+
+                except Exception:
+                    self._interruption_reported = False
+
+                else:
+                    self._interruption_reported = True
+
+        if getattr(self.config, "autonomous", False):
+            self.thread = self._early_thread
+            runner.authorization_confirmed.set()
+            runner.worker.notify_new_fragment()
+        else:
+            self.thread = threading.Thread(target=capture_task, name=f"capture-{self.config.box_id}")
+            self.thread.start()
+
+        self._completed_commands[command.command_id] = (
+            command.session_id
+        )
+        self._pending_confirmation = None
+
+        return command.session_id
+
+    def _stop(self, command):
+        """Finaliza la captura y persiste la ultima secuencia."""
+
+        if self.session_id != command.session_id:
+            raise RuntimeError(
+                "La orden no corresponde a la sesion activa"
+            )
+
+        if self._stop_confirmation is None:
+
+            # Registrar la orden antes de detener OBS.
+            if self.journal is not None:
+                existing = self.journal.get(command.command_id)
+
+                if existing is not None and self._stop_command_id != command.command_id:
+                    raise RuntimeError(
+                        "Detencion recuperada del disco: requiere "
+                        "reconciliar el estado de OBS antes de continuar"
+                    )
+
+                self.journal.prepare(command)
+
+            self._stop_command_id = command.command_id
+            try:
+                if self.thread is not None:
+                    self.runner.stop()
+                    if getattr(self.config, "autonomous", False):
+                        # El drenaje HTTP no debe mantener la copia completa de OBS activa.
+                        if not self.runner.capture_finished.wait(timeout=5):
+                            self.controller.stop_capture()
+                            raise RuntimeError("AGENT_CAPTURE_STOP_TIMEOUT")
+                        self.controller.stop_capture()
+                    self.thread.join(timeout=self.stop_timeout)
+
+                    if self.thread.is_alive():
+                        raise RuntimeError(
+                            "La captura no finalizo dentro del plazo"
+                        )
+
+                # En modo autónomo OBS ya cerró al finalizar el audio.
+                if not getattr(self.config, "autonomous", False):
+                    self.controller.stop_capture()
+
+                last_sequence = self.runner.store.last_sequence(
+                    command.session_id
+                )
+
+                ended_at = self._now()
+
+            except Exception as exc:
+                if self._stop_failed_at is None:
+                    self._stop_failed_at = self._now()
+                self.control.acknowledge(
+                    self.config.box_id,
+                    command.command_id,
+                    success=False,
+                    error_code="AGENT_STOP_FAILED",
+                    occurred_at=self._stop_failed_at,
+                )
+                raise StopCaptureError("AGENT_STOP_FAILED") from exc
+
+            # Persistir la detencion antes de confirmarla al backend.
+            if self.journal is not None:
+                self.journal.mark_executed(
+                    command,
+                    occurred_at=ended_at,
+                    last_sequence=last_sequence,
+                )
+
+            self._stop_confirmation = (
+                command.command_id,
+                ended_at,
+                last_sequence,
+            )
+
+        saved_command_id, ended_at, last_sequence = (
+            self._stop_confirmation
+        )
+
+        if saved_command_id != command.command_id:
+            raise RuntimeError("Existe otra detencion pendiente")
+
+        # Confirmar la detencion conservando su secuencia final.
+        self._pending_confirmation = command
+        self.control.acknowledge(
+            self.config.box_id,
+            command.command_id,
+            success=True,
+            last_sequence=last_sequence,
+            occurred_at=ended_at,
+        )
+
+        # Guardar la confirmacion recibida de SCRUM-71.
+        if self.journal is not None:
+            self.journal.mark_acknowledged(command)
+
+        if self._deadline_timer is not None:
+            self._deadline_timer.cancel()
+        self.controller.disconnect()
+
+        self._completed_commands[command.command_id] = last_sequence
+
+        self.session_id = None
+        self.runner = None
+        self.thread = None
+        self._start_command_id = None
+        self._stop_confirmation = None
+        self._stop_command_id = None
+        self._stop_failed_at = None
+        self._pending_confirmation = None
+
+        return last_sequence
+
+
+    def _stop_orphan(self, command):
+        """Una orden central de corte permite parar, nunca iniciar, tras reinicio."""
+        if self.journal is None:
+            raise RuntimeError("AGENT_RECOVERY_REQUIRED")
+        from .config import state_root
+        from .fragment_store import FragmentStore
+        self.journal.prepare(command)
+        try:
+            self.controller.connect()
+            self.controller.stop_capture()
+            status = self.controller.status()
+            if status.get("recording") is not False or status.get("streaming") is not False:
+                raise RuntimeError("AGENT_STOP_FAILED")
+        finally:
+            self.controller.disconnect()
+        last = FragmentStore(state_root(self.config) / "fragments").last_sequence(command.session_id)
+        ended = self._now()
+        self.journal.mark_executed(command, ended, last)
+        self.control.acknowledge(self.config.box_id, command.command_id, last_sequence=last, occurred_at=ended)
+        self.journal.mark_acknowledged(command)
+        return last
+
+    def recover_start_interruption(self, command: Command):
+        """Detecta inicios persistidos sin captura activa en el proceso."""
+
+        if not isinstance(command, Command):
+            raise TypeError("Se esperaba un Command de SCRUM-71")
+
+        if command.box != self.config.box_id:
+            raise ValueError("La orden pertenece a otro box")
+
+        if command.kind != "inicio":
+            raise ValueError("Solo se recuperan inicios")
+
+        if self.journal is None:
+            raise RuntimeError("No existe un registro persistente")
+
+        if self.session_id is not None or self._pending_start is not None:
+            raise RuntimeError("Existe una captura activa o pendiente")
+
+        saved = self.journal.get(command.command_id)
+
+        if saved is None:
+            raise RuntimeError("La orden no existe en el registro")
+
+        if (
+            saved["session_id"] != str(command.session_id)
+            or saved["box"] != command.box
+            or saved["kind"] != command.kind
+        ):
+            raise ValueError("Los datos de la orden no coinciden")
+
+        if saved["state"] == "prepared":
+            raise RuntimeError(
+                "Inicio preparado: requiere reconciliacion manual"
+            )
+
+        if saved["state"] not in ("executed", "acknowledged"):
+            raise ValueError("Estado persistido desconocido")
+
+        # El proceso reiniciado no conserva el CaptureRunner anterior.
+        if command.command_id not in self._reported_recovered_starts:
+            self.control.interrupted(
+                self.config.box_id,
+                command.session_id,
+                error_code="AGENT_INTERRUPTED",
+            )
+
+            self._reported_recovered_starts.add(command.command_id)
+
+        # No reiniciar OBS ni confirmar una captura sin verificar.
+        raise RuntimeError(
+            "Inicio recuperado sin CaptureRunner activo: "
+            "requiere reconciliacion manual"
+        )
+
+
+    def recover_stop_confirmation(self, command: Command):
+        """Recupera la confirmacion de una detencion ya ejecutada."""
+
+        if not isinstance(command, Command):
+            raise TypeError("Se esperaba un Command de SCRUM-71")
+
+        if command.box != self.config.box_id:
+            raise ValueError("La orden pertenece a otro box")
+
+        if command.kind != "detencion":
+            raise ValueError("Solo se recuperan detenciones")
+
+        if self.journal is None:
+            raise RuntimeError("No existe un registro persistente")
+
+        if self.session_id is not None:
+            raise RuntimeError("Existe una sesion activa")
+
+        saved = self.journal.get(command.command_id)
+
+        if saved is None:
+            raise RuntimeError("La orden no existe en el registro")
+
+        if (
+            saved["session_id"] != str(command.session_id)
+            or saved["box"] != command.box
+            or saved["kind"] != command.kind
+        ):
+            raise ValueError("Los datos de la orden no coinciden")
+
+        # Verificar el estado antes de validar la secuencia.
+        if saved["state"] not in ("executed", "acknowledged"):
+            raise RuntimeError("La detencion requiere reconciliacion")
+
+        last_sequence = saved["last_sequence"]
+
+        if (
+            not isinstance(last_sequence, int)
+            or isinstance(last_sequence, bool)
+            or last_sequence < -1
+        ):
+            raise ValueError("Ultima secuencia persistida invalida")
+
+        if saved["state"] == "acknowledged":
+            self._completed_commands[command.command_id] = last_sequence
+            return last_sequence
+
+
+        # Verificar OBS antes de reenviar la confirmacion.
+        status = self.inspect_recovery(command)
+
+        if status["recording"] or status["streaming"]:
+            raise RuntimeError(
+                "OBS sigue activo: no se puede confirmar la detencion"
+            )
+
+        occurred_at = datetime.fromisoformat(saved["occurred_at"])
+
+        if occurred_at.tzinfo is None:
+            raise ValueError("La fecha persistida requiere zona horaria")
+
+        # Reutilizar los datos originales de la detencion.
+        self.control.acknowledge(
+            self.config.box_id,
+            command.command_id,
+            success=True,
+            last_sequence=last_sequence,
+            occurred_at=occurred_at,
+        )
+
+        self.journal.mark_acknowledged(command)
+
+        self._completed_commands[command.command_id] = last_sequence
+
+        return last_sequence
+
+
+    def shutdown_after_control_failure(self):
+        """Cierra los recursos locales al terminar el bucle de control."""
+
+        if self.session_id is None and self._pending_start is None:
+            return
+
+        failures = []
+        obs_stopped = False
+        if self._deadline_timer is not None:
+            self._deadline_timer.cancel()
+        if self.runner is None and self._pending_start is not None:
+            self.runner = self._pending_start[3]
+            self.thread = self._early_thread
+
+        # Solicitar el cierre del audio y esperar al worker.
+        if self.runner is not None and self.thread is not None:
+            try:
+                self.runner.stop()
+                if getattr(self.config, "autonomous", False):
+                    self.runner.capture_finished.wait(timeout=5)
+                    self.controller.stop_capture()
+                    obs_stopped = True
+
+                if self.thread.is_alive():
+                    self.thread.join(timeout=self.stop_timeout)
+
+                    if self.thread.is_alive():
+                        failures.append("AGENT_CAPTURE_STOP_TIMEOUT")
+
+            except Exception:
+                failures.append("AGENT_CAPTURE_STOP_FAILED")
+
+        # Intentar detener OBS incluso si el audio no finalizo.
+        try:
+            if not obs_stopped:
+                self.controller.stop_capture()
+        except Exception:
+            failures.append("AGENT_OBS_STOP_FAILED")
+        finally:
+            try:
+                self.controller.disconnect()
+            except Exception:
+                failures.append("AGENT_OBS_DISCONNECT_FAILED")
+
+        if failures:
+            raise RuntimeError(
+                "Cierre de captura incompleto: "
+                + ", ".join(failures)
+            )
+
+        self.session_id = None
+        self.runner = None
+        self.thread = None
+        self._pending_start = None
+        self._pending_confirmation = None
+        self._stop_confirmation = None
+        self._stop_command_id = None
+        self._stop_failed_at = None
+
+
+
+    def heartbeat(self):
+        """Informa actividad mediante el adaptador de SCRUM-71."""
+
+        if self.session_id is None:
+            raise RuntimeError("No existe una sesion activa")
+
+        if self.capture_error is not None:
+            if not self._interruption_reported:
+                self.control.interrupted(
+                    self.config.box_id,
+                    self.session_id,
+                    error_code="AGENT_INTERRUPTED",
+                )
+                self._interruption_reported = True
+
+            raise RuntimeError(
+                "La captura termino con un fallo tecnico"
+            ) from self.capture_error
+
+        return self.control.heartbeat(
+            self.config.box_id,
+            self.session_id,
+        )
