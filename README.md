@@ -1,166 +1,232 @@
-# Psycode Agent 1.0.0
+# Psycode Agents
 
-Repositorio: [Martin-Ferreira-O/psycode-alterno](https://github.com/Martin-Ferreira-O/psycode-alterno), rama `main`.
-El nombre del paquete Python sigue siendo `psycode-agent`.
+Agente local instalado en las computadoras de las salas de psicología. El mismo programa se configura para los boxes 3 a 7: recibe órdenes del servidor central, controla la captura de audio y envía los fragmentos. El equipo designado como colector obtiene también la agenda de Smile desde la red institucional.
 
-Un paquete por sala; cinco configuraciones para box-3 a box-7. Control WebSocket
-saliente y uploads HTTPS. No requiere Django, SQL/MongoDB, checkout del servidor,
-Speechmatics ni JEV. El servidor autoriza; el programa local no inicia capturas
-manuales. No hay interfaz gráfica propia.
+| Nombre | Uso |
+|---|---|
+| Psycode Agents | Proyecto del agente de las salas. |
+| `psycode-agent` | Paquete Python y comando ejecutable. |
+| `psycode_agent` | Módulo Python dentro de `src/`. |
 
-## Instalar y ejecutar
+## Responsabilidades
 
-Requiere Python 3.12/3.13, OBS con WebSocket, FFmpeg/ffprobe y audio publicado por
-MediaMTX. La topología entregada fue OBS SRT → MediaMTX → RTSP/FFmpeg; la ubicación
-institucional de MediaMTX no está acreditada por el código. `STREAM_URL` debe apuntar
-al servidor accesible desde esa PC. La alternativa local está en
-`docs/CAPTURA-LOCAL.md`; requiere validación real y no se activa por cambiar de repo.
+| En esta computadora | En el servidor central |
+|---|---|
+| WebSocket saliente, confirmaciones y estado. | Autorización, agenda consolidada y sesiones persistentes. |
+| Control de OBS, captura con FFmpeg y fragmentación WAV. | Recepción de archivos, cola y análisis. |
+| Journal y cola local que conservan pendientes tras reinicios. | Speechmatics, JEV, resultados, alertas y notificaciones. |
+| Recolección de Smile en el colector designado. | Validación y aplicación de revisiones de agenda. |
+
+El control usa **WSS**; los WAV y reportes se envían por **HTTPS**. El agente inicia las conexiones hacia el servidor. La captura comienza únicamente por una orden central vigente y se limita a su ventana autorizada. No hay un comando de inicio manual de grabación en la CLI operativa.
+
+El paquete funciona sin Django, bases de datos, claves de proveedores ni un checkout del servidor. No tiene interfaz gráfica propia; OBS y el navegador de Smile son dependencias externas con sus propios requisitos de ejecución.
+
+## Requisitos
+
+- Python **3.12 o 3.13** y [uv](https://docs.astral.sh/uv/).
+- OBS con WebSocket habilitado y protegido por contraseña.
+- `ffmpeg` y `ffprobe` disponibles en el `PATH` de la cuenta que ejecuta el agente.
+- Audio RTSP accesible mediante `STREAM_URL`. La topología existente es OBS → SRT → MediaMTX → RTSP → FFmpeg. Consultar [captura y topología](docs/CAPTURA-LOCAL.md).
+- Servidor central con soporte de `/ws/v1/agents`, credencial de máquina y reloj sincronizado.
+- Solo para el colector Smile: extra Python `smile`, navegador compatible y acceso a la red y cuenta de Smile.
+
+La matriz de CI contempla Linux y Windows con Python 3.12/3.13. La existencia del workflow no acredita por sí sola la validación de OBS, audio o red institucional en esos sistemas.
+
+## Instalación en una sala
+
+Desde la raíz de este repositorio:
 
 ```sh
-uv sync --locked --no-editable
+uv sync --locked --no-editable --no-dev
 uv run --no-sync psycode-agent --help
+```
+
+Para la computadora que además consulta Smile, usar en su lugar:
+
+```sh
+uv sync --locked --no-editable --no-dev --extra smile
+uv run --no-sync python -m playwright install chromium
+```
+
+La instalación del navegador es un paso separado de la instalación del paquete Python. No es necesaria para las pruebas ordinarias con simulaciones. También existe la opción de usar Chrome ya instalado, según [la integración Smile](docs/SMILE-ORIGEN.md).
+
+### Configuración por box
+
+1. Copiar el ejemplo correspondiente de `config/box-3.env.example` a `config/box-7.env.example` a un archivo privado **fuera del checkout**. Conservar cualquier configuración existente al actualizar.
+2. Completar identidad del box, credenciales provisionadas, conexión OBS, URL RTSP y direcciones del servidor.
+3. Ajustar `AGENT_STATE_ROOT` a una ruta absoluta persistente de esa computadora. Los ejemplos usan una ruta Windows; cambiarla al instalar en POSIX.
+4. Restringir acceso al archivo a la cuenta operadora y seleccionar su ruta mediante `PSYCODE_ENV_FILE`.
+
+Windows PowerShell:
+
+```powershell
+$env:PSYCODE_ENV_FILE = 'C:\ProgramData\Psycode\box-3\agent.env'
 uv run --no-sync psycode-agent diagnose
 uv run --no-sync psycode-agent run
 ```
 
-Copiar `.env.example` a un directorio privado externo a la instalación. Establecer
-`PSYCODE_ENV_FILE` a su ruta absoluta. Hay ejemplos sin secretos para cada sala en `config/box-3.env.example` a `box-7.env.example`. Cada cuenta/sala tiene `BOX_ID`, token,
-contraseña OBS, RTSP y `AGENT_STATE_ROOT` propios. Nunca versionar secretos o audio.
-En macOS el runtime puede marcar `.pth` como ocultos y Python los ignora; la
-instalación `--no-editable` usa el wheel y evita depender de esos archivos.
-
-`AGENT_STATE_ROOT` debe ser absoluto: por defecto
-`~/.psycode/capture-agent-state`. Puede mantenerse el valor existente. El journal
-continúa en `<root>/<box>/<command_id>.json`, con estados prepared/executed/acknowledged.
-Los manifiestos WAV conservan campos anteriores y se agregan metadatos temporales
-cuando se negocia audio v2. Las carpetas `<root>/fragments`, `<root>/recordings`,
-`<root>/<box>/ack-outbox` y `<root>/<box>/smile` sobreviven actualizaciones.
-El directorio raíz queda protegido con permisos 0700 en POSIX y ACL en Windows.
-Un lock impide dos agentes sobre el mismo estado. No reutilizar una raíz entre PCs.
-
-No cambiar `CHUNK_DURATION`/`CHUNK_OVERLAP` durante una sesión; perfil inicial 10/1 s.
-La configuración se carga al construir la CLI, sin efectos al importar módulos.
-`COMMAND_POLL_INTERVAL` se retira: `CONTROL_TICK_INTERVAL=0.25` drena órdenes WS,
-no consulta un endpoint remoto. Las variables antiguas OBS, HTTP y de estado se
-mantienen. WSS/HTTPS son obligatorios salvo loopback de desarrollo. Desajuste de
-reloj mayor de 30 s impide iniciar. El fin autorizado usa reloj monotónico y un
-watchdog separado de red, uploads y heartbeat. No se extiende al reconectar.
-
-## Parada, diagnóstico y recuperación
+POSIX:
 
 ```sh
-uv run --no-sync psycode-agent status
+export PSYCODE_ENV_FILE=/etc/psycode-agent/box-3.env
 uv run --no-sync psycode-agent diagnose
-uv run --no-sync psycode-agent stop
-uv run --no-sync psycode-agent recover
-uv run --no-sync psycode-agent retry-uploads
-uv run --no-sync psycode-agent retry-smile
-uv run --no-sync psycode-agent inventory-recordings
-uv run --no-sync psycode-agent cleanup-recordings
+uv run --no-sync psycode-agent run
 ```
 
-`stop` pide el cierre mediante un archivo privado; también se aceptan SIGINT/SIGTERM.
-La captura cierra primero y los pendientes se drenan con plazo acotado. No usar
-Stop-ScheduledTask como parada normal. `recover` requiere que el agente esté parado:
-detiene OBS, comunica interrupción y confirma únicamente órdenes centrales de corte;
-nunca inicia una sesión nueva. Un journal inconcluso bloquea el arranque normal y
-mantiene la evidencia hasta reconciliar. ACK perdidos se reenvían con el mismo
-contenido incluso si el servidor ya confirmó y dejó de reentregar la orden.
+Cada proceso necesita su propia configuración. No compartir el token, el box ni el directorio de estado entre computadoras. Los valores de ejemplo no son credenciales utilizables.
 
-Reintentos agotados o rechazos permanentes conservan WAV/manifiestos y requieren
-intervención. `retry-uploads` es una acción explícita después de corregir red,
-credenciales o revisar el rechazo; restablece intentos, sin cambiar bytes, secuencia,
-fecha ni sesión. Si la sesión cerrada ya no acepta audio, conservarlo según la
-política institucional; no renumerar, reasignar ni reabrir para forzar aceptación.
-El borrado automático solo sigue una confirmación completa de archivo aceptado.
+Las variables ya definidas en el entorno prevalecen sobre el archivo seleccionado. Cambiar `PSYCODE_ENV_FILE` no elimina valores exportados antes; revisar esto si el proceso sigue usando otro box o servidor. El lector no interpola expresiones `${...}` dentro de las credenciales.
 
-La vigilancia de disco corre cada 0.25 s y la escritura comprueba espacio antes de
-publicar cada fragmento (reserva inicial 100 MiB). Un problema detiene captura y
-conserva evidencia. Las grabaciones completas de OBS se guardan privadamente en
-`recordings`, se inventarían por CLI y tienen retención configurable de 7 días.
-Solo se limpian copias completas vencidas, al arrancar con OBS detenido o por
-`cleanup-recordings`; los WAV pendientes permanecen en otra carpeta y no se borran.
-Revisar copias antiguas que OBS haya dejado fuera de esa raíz antes de la migración.
+### Variables principales
 
-Para fragmentos de la instalación anterior:
+Los nombres y valores completos están en [.env.example](.env.example); su lectura se implementa en [config.py](src/psycode_agent/config.py).
+
+| Variable | Significado / valor inicial |
+|---|---|
+| `PSYCODE_ENV_FILE` | Ruta del archivo privado; si se omite, se intenta `.env` en el directorio actual. |
+| `BOX_ID` | `box-3`, `box-4`, `box-5`, `box-6` o `box-7`. |
+| `PSYCODE_INTERNAL_BASE_URL` | Base HTTPS del servidor central. |
+| `PSYCODE_WEBSOCKET_URL` | Dirección WSS de control, normalmente terminada en `/ws/v1/agents`. |
+| `PSYCODE_AGENT_TOKEN` | Token de máquina `<agent_id>.<secret>`; no es el hash del servidor ni un JWT profesional. |
+| `OBSW_HOST`, `OBSW_PORT`, `OBSW_PASSWORD` | Conexión OBS; host local y puerto `4455` en los ejemplos. |
+| `STREAM_URL` | Fuente RTSP accesible desde esta cuenta/equipo. |
+| `AGENT_STATE_ROOT` | Raíz absoluta persistente; por defecto `~/.psycode/capture-agent-state`. |
+| `CHUNK_DURATION`, `CHUNK_OVERLAP` | Inicialmente `10` y `1` segundos. No cambiarlos durante una sesión. |
+| `HTTP_TIMEOUT`, `MAX_RETRIES`, `RETRY_BACKOFF` | Timeout HTTP, máximo de intentos por envío y base de espera: `15`, `3`, `2`. |
+| `CONTROL_TICK_INTERVAL` | Revisión local de órdenes WS: `0.25` s. No es polling HTTP. |
+| `HEARTBEAT_INTERVAL` | Actividad de sesión: inicialmente `30` s; el servidor también publica su intervalo en la negociación. |
+| `CONTROL_MAX_FAILURES`, `RECONNECT_MAX` | Límite de fallos consecutivos (`6`) y base máxima de espera de reconexión (`30` s); se aplica jitter. |
+| `MAX_CLOCK_SKEW` | Desajuste máximo aceptado frente al servidor: `30` s. |
+| `MIN_FREE_BYTES` | Reserva de disco: `104857600` bytes. |
+| `RECORDING_RETENTION_DAYS` | Retención de copias completas gestionadas de OBS: `7` días. No autoriza borrar WAV pendientes. |
+| `SMILE_SOURCE` | Fuente asignada al colector; vacío desactiva la recolección. |
+| `SMILE_INTERVAL`, `SMILE_TIMEOUT` | Intervalo de recolección y timeout global del descargador: `300` s cada uno. |
+
+WSS/HTTPS son obligatorios para destinos remotos; WS/HTTP se admiten en loopback para desarrollo. `COMMAND_POLL_INTERVAL` ya no pertenece a la configuración del agente.
+
+## Comandos de operación
+
+Todos usan la configuración seleccionada por `PSYCODE_ENV_FILE`. Ejecutar como `uv run --no-sync psycode-agent <comando>`.
+
+| Comando | Efecto y condiciones |
+|---|---|
+| `run` | Ejecuta el agente autónomo y espera órdenes centrales. |
+| `status` | Muestra box, pendientes y journal inconcluso. Lee estado local; no prueba conexión ni proceso activo. |
+| `diagnose` | Agrega detección de FFmpeg/ffprobe y consulta a OBS. No valida todo el circuito con el servidor o Smile. |
+| `stop` | Solicita cierre con un archivo privado; el proceso debe atenderlo. No significa que ya terminó. |
+| `recover` | Con el agente detenido: detiene OBS, comunica interrupciones y confirma órdenes centrales de corte. No inicia una sesión. |
+| `retry-uploads` | Con el agente detenido y tras corregir la causa: restablece intentos y reenvía sin alterar identidad ni audio. |
+| `retry-smile` | Retira el bloqueo de revisión; el siguiente ciclo podrá intentar de nuevo. Corregir primero la causa. |
+| `inventory-recordings` | Con el agente detenido: lista las copias completas gestionadas de OBS. |
+| `cleanup-recordings` | Con el agente detenido y OBS sin grabar: elimina copias completas vencidas según la retención. |
+
+Para detener normalmente:
 
 ```sh
-uv run --no-sync python scripts/migrate-state.py --old-fragments /ruta/anterior/fragments --state-root /ruta/persistente
+uv run --no-sync psycode-agent stop
 ```
 
-La copia exige un destino vacío y valida manifiestos; conserva el origen. No modifica
-journals existentes. Respaldar antes de actualizar y mantener las mismas rutas.
+Esperar la salida del proceso antes de actualizar o ejecutar recuperación. También se atienden SIGINT/SIGTERM. En Windows, no usar `Stop-ScheduledTask` como parada habitual: termina el proceso sin garantizar el cierre coordinado.
 
-## Inicio automático y OBS
+### Inicio automático
 
-Windows: instalar bajo la cuenta interactiva que ejecuta OBS y tiene acceso al
-micrófono/audio. Con OBS configurado para arrancar en esa sesión:
+En Windows, ejecutar bajo la cuenta interactiva que opera OBS y tiene acceso al audio. Preparar OBS para esa sesión y usar rutas absolutas al instalar el inicio automático:
 
 ```powershell
 .\scripts\install-startup.ps1 -Python C:\Psycode\agent\.venv\Scripts\python.exe -EnvFile C:\ProgramData\Psycode\box-3\agent.env
 Start-ScheduledTask -TaskName PsycodeAgent
 ```
 
-La tarea inicia al iniciar sesión, usa un único proceso y reinicios limitados.
-No es un servicio de captura en Session 0: no se ha demostrado que OBS/audio
-funcionen sin sesión interactiva. El script modifica solo la cuenta elegida al
-ser ejecutado por el operador; no se ejecutó durante esta implementación.
-La ACL usa SID de sistema/administradores para no depender del idioma de Windows;
-validarla bajo la cuenta efectiva de instalación. Para POSIX hay un ejemplo
-`psycode-agent.service`; validar acceso a la sesión OBS/audio antes de instalarlo.
+El script registra una tarea al iniciar sesión y ajusta permisos del directorio de configuración. No equivale a demostrar captura sin sesión interactiva. El ejemplo POSIX está en [scripts/psycode-agent.service](scripts/psycode-agent.service); adaptar usuario, rutas y acceso a OBS/audio antes de instalarlo.
+
+## Grabaciones, reintentos y actualizaciones
+
+El audio enviado es WAV PCM mono, 16 kHz y 16 bits. La secuencia comienza en cero por sesión. Cada archivo conserva `session_id`, secuencia, fecha original y checksum SHA-256 durante todos sus reintentos.
+
+Una confirmación HTTP válida de aceptación durable permite eliminar el WAV local. No significa que el análisis haya terminado. Timeouts y respuestas ambiguas conservan el archivo. Rechazos permanentes o intentos agotados requieren intervención; no renumerar fragmentos ni asignarlos a otra sesión para conseguir aceptación.
+
+```text
+<AGENT_STATE_ROOT>/
+  agent.lock
+  fragments/<session_id>/             WAV pendientes y manifiestos
+  recordings/                        Copias completas gestionadas de OBS
+  <box>/<command_id>.json             Journal de órdenes
+  <box>/ack-outbox/                   Confirmaciones pendientes
+  <box>/smile/                        Recolección y reportes pendientes
+```
+
+El journal usa estados `prepared`, `executed`, `acknowledged`. Un journal inconcluso puede impedir el arranque hasta reconciliar con el servidor e inspeccionar OBS. Un lock impide dos agentes sobre la misma raíz. Se aplican permisos privados con 0700 en POSIX y ACL en Windows.
+
+Para actualizar: solicitar parada, comprobar que terminó, respaldar el estado, instalar la nueva versión y conservar `PSYCODE_ENV_FILE` y `AGENT_STATE_ROOT`. Actualizar el código no debe vaciar esas carpetas. Las copias completas vencidas se limpian al arrancar en condiciones seguras o por el comando explícito; los pendientes de upload tienen otro ciclo de vida.
+
+Para copiar fragmentos de una instalación anterior, con ambos procesos detenidos:
+
+```sh
+uv run --no-sync python scripts/migrate-state.py --old-fragments /ruta/anterior/fragments --state-root /ruta/persistente
+```
+
+El script conserva el origen y exige un destino de fragmentos vacío. No migra ni reescribe journals existentes. Revisar por separado las grabaciones completas que OBS haya dejado fuera de la raíz gestionada.
 
 ## Smile
 
-Solo el colector designado configura `SMILE_SOURCE` y las credenciales Smile.
-La CLI existente de `/Users/martin/Downloads/smile_scraper` está incluida sin
-cambios en `psycode_agent.smile_scraper`; [procedencia](docs/SMILE-ORIGEN.md).
-Instalar sus dependencias y navegador en ese equipo:
+Configurar `SMILE_SOURCE` y credenciales solo en el colector designado por el servidor. La recolección funciona independientemente de la captura y conserva la operación y los bytes si debe repetir un envío.
+
+La configuración incluye `SMILE_USER`, `SMILE_PASSWORD`, `SMILE_URL`, `SMILE_BROWSER`, `SMILE_TIMEOUT_SECONDS` y `SMILE_TIMEZONE`. `SMILE_COMMAND` permite envolver otra instalación del extractor existente; recibe la ruta de salida como último argumento y requiere `SMILE_FORMAT` coherente. El timeout global `SMILE_TIMEOUT` es distinto del timeout interno del navegador.
+
+El extractor existente tiene procedencia y checksum documentados. Se conserva `interpolate=False` al leer el `.env` y la verificación TLS predeterminada. Un error de salida deja un bloqueo de revisión; corregir su causa antes de ejecutar `retry-smile`.
+
+**Contrato actual:** array JSON con `smile_cita_id`, `box`, `smile_box_id`, `fecha`, `hora_inicio`, `duracion_minutos`, `estado`, `codigo_estado`. Esta versión no extrae pacientes, psicólogos ni supervisores. El servidor admite también el Excel anterior como contrato separado. Ver [origen de Smile](docs/SMILE-ORIGEN.md) y [schema nativo](contracts/smile-native-v1.schema.json).
+
+## Desarrollo y pruebas
+
+Leer [AGENTS.md](AGENTS.md) antes de modificar el programa. El entorno de desarrollo incluye las dependencias `dev` y el extra que usa CI:
 
 ```sh
 uv sync --locked --no-editable --extra smile
-uv run --no-sync python -m playwright install chromium
+uv run --no-sync pytest -q
+uv run --no-sync psycode-agent --help
 ```
 
-El programa recibe fecha/boxes asignados, escribe JSON privado y no imprime
-registros en los logs del agente. `PSYCODE_ENV_FILE` selecciona el .env con
-`SMILE_USER`, `SMILE_PASSWORD`, `SMILE_URL` y opciones originales. Se conserva
-`interpolate=False` para contraseñas con `${...}` y TLS verificado por defecto.
-La recolección corre independientemente de captura/control, con timeout global
-configurable de 300 s. Un reintento de upload conserva operación y bytes.
-Un error de salida del descargador bloquea nuevos intentos para evitar repetir
-credenciales rechazadas: corregir el problema y ejecutar `psycode-agent retry-smile`.
-`SMILE_COMMAND` es opcional para envolver otra instalación de la misma integración;
-recibe la ruta de salida como último argumento; declarar `SMILE_FORMAT` acorde.
+**Con `--no-editable`, repetir `uv sync --locked --no-editable --extra smile` después de editar `src/` y antes de probar.** `uv run --no-sync` usa el paquete instalado; por sí solo no incorpora cambios del código fuente. Esta instalación evita problemas observados con archivos `.pth` ocultos en algunos entornos macOS. En un entorno editable compatible puede usarse `uv sync --locked --extra smile`.
 
-El contrato entregado es un array JSON de ocho campos de cita/box. No devuelve
-pacientes, psicólogos ni supervisores; no se inventaron esas relaciones. El
-servidor admite `smile.json.v1` y el Excel anterior como `smile.excel.v1`, conserva
-el reporte completo y deriva la ocupación. El login/red institucional no se
-validaron desde este entorno; no se usaron credenciales ni se abrió Smile.
-
-## Contratos y pruebas
-
-El servidor es la fuente canónica de `contracts/`. Control 1.0, audio v1 compatible
-y v2 negociado. Publicar primero el servidor con v1/v2 y después el agente 1.0.0.
-El servidor central debe soportar `/ws/v1/agents`; una versión anterior que solo
-aceptaba uploads no permite ejecutar este agente autónomo. No hay imports de
-producción entre repositorios. [Origen y extracción](docs/EXTRACCION-AGENTE.json).
+Prueba dirigida y construcción del paquete:
 
 ```sh
-uv sync --locked --no-editable
-uv run --no-sync pytest -q
+uv run --no-sync pytest -q tests/unit/test_runtime_safety.py tests/contract
 uv build --wheel
-# Optativas, requieren FFmpeg y solo usan audio sintético:
+```
+
+Pruebas optativas de FFmpeg con audio sintético:
+
+```sh
 uv run --no-sync pytest -q tests/hardware
 ```
 
-La suite ordinaria incluye contratos, privacidad, locks, journal, fragmentación,
-ACK perdido tras commit, reconexión y watchdog durante ACK bloqueado. OBS y red
-institucional no se ejercen. CI preparada en Linux y Windows, Python 3.12/3.13;
-no afirmar ejecución en esos sistemas desde pruebas locales macOS. La suite cruzada
-del servidor instala un wheel identificado; no asume este directorio hermano.
+La suite predeterminada comprende `tests/unit`, `tests/contract` y `tests/integration`. Usa simulaciones; no requiere abrir Smile institucional, ejecutar OBS real ni consumir créditos de proveedores. La suite cruzada vive en el servidor e instala un wheel explícito de este paquete, sin asumir carpetas hermanas.
 
-Limitaciones: el corte físico de OBS/MediaMTX y el primer PTS deben validarse en
-hardware; los WAV se recortan a la ventana comunicada. Un WAV cerrado antes de
-conocer una revocación tardía puede rechazarse y queda conservado para revisión.
-No se consumen créditos de proveedores en pruebas. Publicar el código no instala ni despliega el agente en equipos institucionales.
+| Ruta | Responsabilidad |
+|---|---|
+| `runtime.py`, `__main__.py`, `config.py` | Ciclo autónomo, CLI y configuración. |
+| `control.py`, `protocol.py`, `domain.py` | WebSocket, mensajes y DTO locales. |
+| `agent_loop.py`, `session_coordinator.py` | Órdenes, confirmaciones y recuperación. |
+| `obs_controller.py`, `audio_chunker.py`, `capture_runner.py` | OBS, disponibilidad de audio y fragmentación. |
+| `backend_client.py`, `upload_queue.py`, `upload_worker.py` | Envío HTTPS y cola local. |
+| `command_journal.py`, `fragment_store.py`, `filesystem.py` | Persistencia, archivos privados y locks. |
+| `smile.py`, `smile_scraper.py` | Colector y extractor existente. |
+| `recordings.py` | Inventario y retención de copias completas. |
+
+Las rutas de la tabla son relativas a `src/psycode_agent/`. No introducir dependencias del servidor para facilitar una prueba local.
+
+## Contratos, límites y pendientes
+
+El servidor mantiene la fuente canónica de contratos; este repositorio conserva la versión soportada en [contracts/](contracts/). Control 1.0, audio v1 compatible y v2 negociado. Una ampliación requiere schemas, fixtures, hashes y compatibilidad coordinados. Actualizar primero el servidor compatible y después los agentes.
+
+- **Hallazgo pendiente de la revisión local:** el subidor global de `runtime.py` puede intentar enviar fragmentos antes de confirmar el inicio, aunque la cola del `CaptureRunner` sí espera esa confirmación. Debe corregirse y probarse con un ACK de inicio demorado o perdido. No considerar resuelto este caso por tener pruebas generales aprobadas.
+- Validar con hardware el corte de OBS/MediaMTX, el primer audio y los permisos de la cuenta Windows. El fin autorizado tiene vigilancia local independiente de red, pero la cota física requiere medición.
+- Un WAV cerrado antes de recibir una revocación tardía puede ser rechazado y conservarse para revisión. Su identidad y bytes no se reescriben.
+- La extracción de Smile no cubre las identidades de pacientes, psicólogos y supervisores esperadas en un alcance más amplio. Ese cambio debe definirse y coordinarse con el servidor.
+- Las evidencias históricas no equivalen a validar login institucional, cinco boxes simultáneos o una nueva versión del programa.
+
+Documentación adicional: [resultado de separación](docs/RESULTADO-SEPARACION.md), [evidencia histórica](docs/VERIFICACION-SEPARACION.json), [manifiesto de extracción](docs/EXTRACCION-AGENTE.json) y [topología de captura](docs/CAPTURA-LOCAL.md).
+
+Referencias de herramientas: [sincronización de entornos con uv](https://docs.astral.sh/uv/concepts/projects/sync/) y [navegadores de Playwright Python](https://playwright.dev/python/docs/browsers).
