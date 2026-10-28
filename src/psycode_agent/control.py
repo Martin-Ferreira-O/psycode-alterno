@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 from websockets.sync.client import connect
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, InvalidStatus
 from .domain import Command
 from .filesystem import private_directory, open_private
 from .protocol import MAX_BYTES, decode, envelope, instant, identifier
@@ -38,6 +38,21 @@ class WebSocketControl:
             raise ValueError("BOX_FORBIDDEN")
 
     def open(self):
+        try:
+            return self._open()
+        except InvalidStatus as exc:
+            self.close()
+            if exc.response.status_code in {500, 502, 503, 504}:
+                raise ConnectionError("CONTROL_SERVER_UNAVAILABLE") from None
+            raise ControlRejected("CONTROL_HANDSHAKE_REJECTED") from None
+        except (ConnectionClosed, EOFError):
+            self.close()
+            raise ConnectionError("CONTROL_DISCONNECTED") from None
+        except BaseException:
+            self.close()
+            raise
+
+    def _open(self):
         self._closed.clear()
         self._error = None
         self.connection = connect(self.config.websocket_url,
@@ -157,14 +172,20 @@ class WebSocketControl:
         if error_code:
             data["error_code"] = error_code
         path = self._outbox / (str(command_id) + ".json")
+        persist = not path.exists()
         if path.exists():
             saved = json.loads(path.read_text())
             if saved != data:
                 if saved["success"] is False and success:
-                    self._request("command_ack", saved, "command_receipt")
+                    result = self._request("command_ack", saved, "command_receipt")
+                    if (result.get("command_id") != str(command_id)
+                            or result.get("session", {}).get("session_id") != saved["session_id"]):
+                        raise ControlRejected("INVALID_RECEIPT")
+                    # El resultado nuevo debe sobrevivir si se pierde su respuesta.
+                    persist = True
                 else:
                     data = saved
-        else:
+        if persist:
             temporary = path.with_suffix(".part")
             with os.fdopen(open_private(temporary, os.O_CREAT | os.O_TRUNC | os.O_WRONLY), "w") as f:
                 json.dump(data, f)

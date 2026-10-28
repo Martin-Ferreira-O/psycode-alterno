@@ -93,22 +93,14 @@ def run(config, stop):
                                 BackendClient(effective)), on_failure=upload_failure)
                             uploader.start()
                             def heartbeats():
-                                while not heartbeat_stop.wait(config.heartbeat_interval):
+                                while not heartbeat_stop.wait(loop.heartbeat_interval):
                                     try:
                                         if loop.coordinator.session_id is not None:
                                             loop.coordinator.heartbeat()
                                     except Exception:
                                         pass
                             threading.Thread(target=heartbeats, name="session-heartbeat", daemon=True).start()
-                            def immediate_stop(command):
-                                coord = loop.coordinator
-                                if coord.session_id == command.session_id and coord.runner is not None:
-                                    coord.runner.authorized_end = min(coord.runner.authorized_end or command.scheduled_end, command.scheduled_end)
-                                    coord.runner.stop()
-                                elif coord._starting_session == command.session_id and coord._starting_runner is not None:
-                                    coord._starting_runner.authorized_end = min(coord._starting_runner.authorized_end or command.scheduled_end, command.scheduled_end)
-                                    coord._starting_runner.stop()
-                            control.on_stop = immediate_stop
+                            control.on_stop = loop.coordinator.request_stop
                     loop.tick()
                     failures = 0
                     pending = len(FragmentStore(state_root(config) / "fragments").pending())

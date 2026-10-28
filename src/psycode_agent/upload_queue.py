@@ -5,6 +5,8 @@ from .filesystem import open_private, lock_file
 
 from .backend_client import BackendClient, FragmentUploadError
 from .fragment_store import FragmentStore, FragmentStoreError
+from .command_journal import CommandJournal
+from .config import state_root
 
 
 class UploadQueue:
@@ -35,6 +37,10 @@ class UploadQueue:
         """Procesa los fragmentos pendientes en orden."""
 
         uploaded = 0
+        confirmed_sessions = {}
+        config = self.client.config
+        journal = (CommandJournal(state_root(config), config.box_id)
+                   if getattr(config, "autonomous", False) is True else None)
 
         for fragment in self.store.pending():
             metadata_path = Path(fragment["metadata_path"])
@@ -61,6 +67,15 @@ class UploadQueue:
                 raise FragmentStoreError(
                     "El fragmento pertenece a otro box"
                 )
+
+            if journal is not None:
+                session_id = metadata["session_id"]
+                if session_id not in confirmed_sessions:
+                    confirmed_sessions[session_id] = journal.start_confirmed(session_id)
+                if not confirmed_sessions[session_id]:
+                    # No consumir intentos ni alterar audio mientras se espera el ACK.
+                    # Rige para el runtime, CaptureRunner y recuperación manual.
+                    continue
 
             limit = getattr(self.client.config, "max_retries", None)
             if metadata.get("operational_status") == "intervention" or (isinstance(limit, int) and metadata.get("attempts", 0) >= limit):

@@ -162,11 +162,18 @@ class OBSController:
 
         if current["streaming"]:
             print("Deteniendo streaming...")
-            self.client.stop_stream()
+            try:
+                self.client.stop_stream()
+            except Exception:
+                # Aun si esta salida falla, intentar cortar la copia completa.
+                pass
 
         if current["recording"]:
             print("Deteniendo grabación...")
-            self.client.stop_record()
+            try:
+                self.client.stop_record()
+            except Exception:
+                pass
 
         # Esperar hasta 10 segundos por la detención
         deadline = time.monotonic() + 10

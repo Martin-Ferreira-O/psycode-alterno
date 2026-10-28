@@ -79,7 +79,7 @@ uv run --no-sync pytest -q
 uv run --no-sync psycode-agent --help
 ```
 
-**La instalación no es editable.** Después de cambiar `src/`, repetir `uv sync --locked --no-editable --extra smile` antes de probar. `uv run --no-sync` no reconstruye el paquete. Una suite aprobada sobre una copia instalada vieja no valida el cambio. Un entorno editable compatible puede usar `uv sync --locked --extra smile`; comprobar de dónde se importa el módulo si hay dudas.
+**La instalación no es editable.** Después de cambiar `src/`, ejecutar `uv sync --locked --no-editable --extra smile --reinstall-package psycode-agent` antes de probar. Repetir solo `uv sync` puede reutilizar una copia vieja: la caché predeterminada no observa todos los cambios dentro de `src/`. `uv run --no-sync` tampoco reconstruye el paquete. Una suite aprobada sobre una copia instalada vieja no valida el cambio. Un entorno editable compatible puede usar `uv sync --locked --extra smile`; comprobar de dónde se importa el módulo si hay dudas.
 
 Ejecutar primero las pruebas afectadas. Ampliar a la suite ordinaria cuando cambien captura, persistencia, transporte, configuración o contratos. No repetir verificaciones sin cambios o dudas nuevos. Para documentación, comprobar comandos, rutas, enlaces y diferencias; no iniciar captura para validar texto.
 
@@ -116,6 +116,6 @@ No hace falta para revisar lógica propia, refactorizar sin cambios de APIs o an
 - En cambios de comportamiento, probar el fallo real o límite relevante: ACK perdido/demorado, duplicados, desconexión, último fragmento, reinicio y disco lleno. No eliminar cobertura para conseguir una suite verde.
 - En la entrega, indicar qué cambió, dónde, qué se comprobó y qué queda sin validar. Diferenciar evidencia propia de histórica y simulaciones de hardware real.
 
-## Hallazgo abierto
+## Regresiones de autorización
 
-La revisión local identificó que el subidor global de `runtime.py` puede omitir la espera de confirmación de inicio que sí aplica `CaptureRunner`. Puede convertir una demora del ACK en rechazo de upload e intervención. Mientras siga ese código, no afirmar que está resuelto. Una corrección debe cubrir el runtime con ACK demorado/perdido y mantener pendientes recuperables. Esta advertencia no autoriza una modificación funcional fuera de la tarea solicitada; retirarla cuando exista una corrección verificada.
+El envío autónomo y la recuperación comprueban en `CommandJournal` el inicio confirmado de cada sesión. Conservar `tests/integration/test_runtime_uploads.py` (ACK demorado/perdido) y `tests/unit/test_upload_authorization.py` (recuperación por sesión). Los WAV sin ese journal permanecen pendientes; no fabricar confirmaciones para habilitarlos. Consultar [la revisión y pendientes de Windows](docs/REVISION-FUNCIONAMIENTO.md).

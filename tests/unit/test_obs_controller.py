@@ -62,6 +62,14 @@ class TestOBSController(unittest.TestCase):
         self.controller.client.stop_stream.assert_not_called()
         self.controller.client.stop_record.assert_not_called()
 
+    def test_fallo_al_parar_streaming_no_impide_parar_grabacion(self):
+        self.controller.status = Mock(return_value={"recording": True, "streaming": True})
+        self.controller.client.stop_stream.side_effect = RuntimeError("synthetic failure")
+        with patch("psycode_agent.obs_controller.time.monotonic", side_effect=[0, 11]):
+            with self.assertRaises(RuntimeError):
+                self.controller.stop_capture()
+        self.controller.client.stop_record.assert_called_once()
+
     def test_stop_capture_solo_streaming(self):
         """
         Si OBS solamente transmite, debe detener

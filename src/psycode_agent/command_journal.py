@@ -176,6 +176,33 @@ class CommandJournal:
         self._write(command.command_id, data)
         return data
 
+    def start_confirmed(self, session_id):
+        """Solo un inicio con ACK durable habilita los envíos de esa sesión."""
+        session_id = str(UUID(str(session_id)))
+        for path in self.root.glob("*.json"):
+            data = self.get(path.stem)
+            if (isinstance(data, dict)
+                    and data.get("command_id") == path.stem
+                    and data.get("box") == self.root.name
+                    and data.get("session_id") == session_id
+                    and data.get("kind") == "inicio"
+                    and data.get("state") == "acknowledged"):
+                return True
+        return False
+
+    def stop_requested(self, session_id):
+        """Una intención central de corte impide reabrir la misma sesión."""
+        session_id = str(UUID(str(session_id)))
+        for path in self.root.glob("*.json"):
+            data = self.get(path.stem)
+            if (isinstance(data, dict)
+                    and data.get("command_id") == path.stem
+                    and data.get("box") == self.root.name
+                    and data.get("session_id") == session_id
+                    and data.get("kind") == "detencion"):
+                return True
+        return False
+
     def unresolved_sessions(self):
         """Identifica sesiones persistidas sin una detencion ejecutada."""
 

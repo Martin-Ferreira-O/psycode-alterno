@@ -115,7 +115,7 @@ Todos usan la configuración seleccionada por `PSYCODE_ENV_FILE`. Ejecutar como 
 | `diagnose` | Agrega detección de FFmpeg/ffprobe y consulta a OBS. No valida todo el circuito con el servidor o Smile. |
 | `stop` | Solicita cierre con un archivo privado; el proceso debe atenderlo. No significa que ya terminó. |
 | `recover` | Con el agente detenido: detiene OBS, comunica interrupciones y confirma órdenes centrales de corte. No inicia una sesión. |
-| `retry-uploads` | Con el agente detenido y tras corregir la causa: restablece intentos y reenvía sin alterar identidad ni audio. |
+| `retry-uploads` | Con el agente detenido y tras corregir la causa: reconecta WSS, reenvía ACK pendientes, negocia audio v2 y restablece intentos. Solo envía sesiones con inicio confirmado en el journal. |
 | `retry-smile` | Retira el bloqueo de revisión; el siguiente ciclo podrá intentar de nuevo. Corregir primero la causa. |
 | `inventory-recordings` | Con el agente detenido: lista las copias completas gestionadas de OBS. |
 | `cleanup-recordings` | Con el agente detenido y OBS sin grabar: elimina copias completas vencidas según la retención. |
@@ -187,7 +187,7 @@ uv run --no-sync pytest -q
 uv run --no-sync psycode-agent --help
 ```
 
-**Con `--no-editable`, repetir `uv sync --locked --no-editable --extra smile` después de editar `src/` y antes de probar.** `uv run --no-sync` usa el paquete instalado; por sí solo no incorpora cambios del código fuente. Esta instalación evita problemas observados con archivos `.pth` ocultos en algunos entornos macOS. En un entorno editable compatible puede usarse `uv sync --locked --extra smile`.
+**Con `--no-editable`, ejecutar `uv sync --locked --no-editable --extra smile --reinstall-package psycode-agent` después de editar `src/` y antes de probar.** Repetir solamente `uv sync` puede conservar la instalación anterior por su caché. `uv run --no-sync` usa el paquete instalado; por sí solo no incorpora cambios del código fuente. Esta instalación evita problemas observados con archivos `.pth` ocultos en algunos entornos macOS. En un entorno editable compatible puede usarse `uv sync --locked --extra smile`.
 
 Prueba dirigida y construcción del paquete:
 
@@ -221,12 +221,14 @@ Las rutas de la tabla son relativas a `src/psycode_agent/`. No introducir depend
 
 El servidor mantiene la fuente canónica de contratos; este repositorio conserva la versión soportada en [contracts/](contracts/). Control 1.0, audio v1 compatible y v2 negociado. Una ampliación requiere schemas, fixtures, hashes y compatibilidad coordinados. Actualizar primero el servidor compatible y después los agentes.
 
-- **Hallazgo pendiente de la revisión local:** el subidor global de `runtime.py` puede intentar enviar fragmentos antes de confirmar el inicio, aunque la cola del `CaptureRunner` sí espera esa confirmación. Debe corregirse y probarse con un ACK de inicio demorado o perdido. No considerar resuelto este caso por tener pruebas generales aprobadas.
+- Los subidores y `retry-uploads` esperan la confirmación durable del inicio de cada sesión. Los fragmentos históricos sin journal confirmado permanecen recuperables y requieren reconciliación; copiar solo los WAV no los habilita para envío.
 - Validar con hardware el corte de OBS/MediaMTX, el primer audio y los permisos de la cuenta Windows. El fin autorizado tiene vigilancia local independiente de red, pero la cota física requiere medición.
 - Un WAV cerrado antes de recibir una revocación tardía puede ser rechazado y conservarse para revisión. Su identidad y bytes no se reescriben.
 - La extracción de Smile no cubre las identidades de pacientes, psicólogos y supervisores esperadas en un alcance más amplio. Ese cambio debe definirse y coordinarse con el servidor.
 - Las evidencias históricas no equivalen a validar login institucional, cinco boxes simultáneos o una nueva versión del programa.
 
 Documentación adicional: [resultado de separación](docs/RESULTADO-SEPARACION.md), [evidencia histórica](docs/VERIFICACION-SEPARACION.json), [manifiesto de extracción](docs/EXTRACCION-AGENTE.json) y [topología de captura](docs/CAPTURA-LOCAL.md).
+
+La [revisión de funcionamiento y lista de validación Windows](docs/REVISION-FUNCIONAMIENTO.md) registra los resultados nuevos, correcciones y pruebas que deben completar los compañeros antes de la instalación institucional.
 
 Referencias de herramientas: [sincronización de entornos con uv](https://docs.astral.sh/uv/concepts/projects/sync/) y [navegadores de Playwright Python](https://playwright.dev/python/docs/browsers).

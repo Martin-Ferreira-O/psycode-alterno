@@ -59,6 +59,40 @@ class SessionCoordinator:
         self._early_thread = None
         self._starting_runner = None
         self._starting_session = None
+        self._capture_state_lock = threading.RLock()
+        self._immediate_stop_thread = None
+        self._stopped_sessions = set()
+
+    def request_stop(self, command):
+        """El lector WS puede cortar incluso durante la espera del ACK de inicio."""
+        with self._capture_state_lock:
+            if self.session_id == command.session_id:
+                runner = self.runner
+            elif self._starting_session == command.session_id:
+                runner = self._starting_runner
+            else:
+                return
+            if runner is not None:
+                runner.authorized_end = min(runner.authorized_end or command.scheduled_end, command.scheduled_end)
+                runner.stop()
+                if self._immediate_stop_thread is None or not self._immediate_stop_thread.is_alive():
+                    def stop_outputs():
+                        try:
+                            self.controller.stop_capture()
+                        except Exception:
+                            with self._capture_state_lock:
+                                self.capture_error = RuntimeError("AGENT_STOP_FAILED")
+                    # El lector WS debe seguir recibiendo respuestas y órdenes.
+                    self._immediate_stop_thread = threading.Thread(target=stop_outputs,
+                        name="obs-immediate-stop", daemon=True)
+                    self._immediate_stop_thread.start()
+
+    def _wait_immediate_stop(self):
+        if self._immediate_stop_thread is not None:
+            self._immediate_stop_thread.join(timeout=self.stop_timeout)
+            if self._immediate_stop_thread.is_alive():
+                raise RuntimeError("AGENT_OBS_STOP_TIMEOUT")
+            self._immediate_stop_thread = None
 
     @staticmethod
     def _now():
@@ -163,6 +197,10 @@ class SessionCoordinator:
     def _start(self, command):
         """Inicia OBS una sola vez y recupera confirmaciones pendientes."""
 
+        if (command.session_id in self._stopped_sessions
+                or (self.journal is not None and self.journal.stop_requested(command.session_id))):
+            raise RuntimeError("AGENT_SESSION_STOPPED")
+
         if self.session_id is not None:
             raise RuntimeError("Ya existe una sesion en el agente")
 
@@ -209,7 +247,8 @@ class SessionCoordinator:
                 self._deadline = time.monotonic() + max(0, (command.scheduled_end - now).total_seconds())
                 def expire():
                     # Independiente del transporte, upload o espera de ACK.
-                    runner.stop()
+                    with self._capture_state_lock:
+                        runner.stop()
                     try:
                         self.controller.stop_capture()
                     except Exception:
@@ -224,8 +263,9 @@ class SessionCoordinator:
                 self.controller.connect()
                 if getattr(self.config, "autonomous", False) and (runner.stop_event.is_set() or time.monotonic() >= self._deadline):
                     raise RuntimeError("AUTHORIZATION_EXPIRED")
-                self.controller.start_capture()
+                # Un fallo de inicio puede ocurrir después de activar una salida.
                 obs_started = True
+                self.controller.start_capture()
 
                 # Esperar el audio RTSP antes de confirmar el inicio.
                 self.controller.wait_for_audio_stream()
@@ -236,7 +276,8 @@ class SessionCoordinator:
                         try:
                             runner.run(command.session_id, self._now())
                         except Exception as exc:
-                            self.capture_error = exc
+                            with self._capture_state_lock:
+                                self.capture_error = exc
                     self._early_thread = threading.Thread(target=early_capture, name="capture-audio", daemon=True)
                     self._early_thread.start()
                     if not runner.audio_ready.wait(timeout=min(15, max(0, self._deadline - time.monotonic()))):
@@ -245,6 +286,10 @@ class SessionCoordinator:
 
             except Exception:
                 stop_failed = False
+                if getattr(self.config, "autonomous", False):
+                    runner.stop()
+                    if self._deadline_timer is not None:
+                        self._deadline_timer.cancel()
 
                 if obs_started:
                     try:
@@ -298,12 +343,19 @@ class SessionCoordinator:
         if self.journal is not None:
             self.journal.mark_acknowledged(command)
 
-        self._pending_start = None
-
-        self.session_id = command.session_id
-        self._start_command_id = command.command_id
-        self.runner = runner
-        self._interruption_reported = False
+        with self._capture_state_lock:
+            if getattr(self.config, "autonomous", False):
+                if (runner.stop_event.is_set() or self.capture_error is not None
+                        or time.monotonic() >= self._deadline):
+                    # El ACK sigue siendo durable, pero nunca reactiva la captura.
+                    # Conservar el pendiente para que el cierre espere su hilo.
+                    raise RuntimeError("AGENT_START_INTERRUPTED")
+                runner.authorization_confirmed.set()
+            self._pending_start = None
+            self.session_id = command.session_id
+            self._start_command_id = command.command_id
+            self.runner = runner
+            self._interruption_reported = False
 
         def capture_task():
             try:
@@ -331,7 +383,6 @@ class SessionCoordinator:
 
         if getattr(self.config, "autonomous", False):
             self.thread = self._early_thread
-            runner.authorization_confirmed.set()
             runner.worker.notify_new_fragment()
         else:
             self.thread = threading.Thread(target=capture_task, name=f"capture-{self.config.box_id}")
@@ -387,6 +438,7 @@ class SessionCoordinator:
                 if not getattr(self.config, "autonomous", False):
                     self.controller.stop_capture()
 
+                self._wait_immediate_stop()
                 last_sequence = self.runner.store.last_sequence(
                     command.session_id
                 )
@@ -418,6 +470,7 @@ class SessionCoordinator:
                 ended_at,
                 last_sequence,
             )
+            self._stopped_sessions.add(command.session_id)
 
         saved_command_id, ended_at, last_sequence = (
             self._stop_confirmation
@@ -454,6 +507,8 @@ class SessionCoordinator:
         self._stop_command_id = None
         self._stop_failed_at = None
         self._pending_confirmation = None
+        self._starting_runner = None
+        self._starting_session = None
 
         return last_sequence
 
@@ -652,6 +707,7 @@ class SessionCoordinator:
             failures.append("AGENT_OBS_STOP_FAILED")
         finally:
             try:
+                self._wait_immediate_stop()
                 self.controller.disconnect()
             except Exception:
                 failures.append("AGENT_OBS_DISCONNECT_FAILED")
@@ -670,6 +726,8 @@ class SessionCoordinator:
         self._stop_confirmation = None
         self._stop_command_id = None
         self._stop_failed_at = None
+        self._starting_runner = None
+        self._starting_session = None
 
 
 

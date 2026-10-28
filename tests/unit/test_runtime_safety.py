@@ -66,6 +66,88 @@ def test_production_urls_require_secure_transport_but_loopback_is_supported():
     with pytest.raises(ValueError):validate_config(cfg)
 
 
+def test_partial_obs_start_failure_still_attempts_both_output_shutdown():
+    cfg = SimpleNamespace(box_id='box-3', autonomous=True)
+    runner = Mock(stop_event=threading.Event())
+    runner.stop.side_effect = runner.stop_event.set
+    controller, control = Mock(), Mock()
+    # OBS puede haber iniciado la grabación antes de fallar el streaming.
+    controller.start_capture.side_effect = RuntimeError('synthetic partial OBS start')
+    coord = SessionCoordinator(cfg, control, controller=controller, runner_factory=lambda cfg: runner)
+    now = datetime.now(timezone.utc)
+    command = Command(uuid4(), uuid4(), 'box-3', 'inicio', now - timedelta(seconds=1), now + timedelta(minutes=1))
+    with pytest.raises(RuntimeError):
+        coord.handle_command(command)
+    controller.stop_capture.assert_called_once()
+    assert runner.stop_event.is_set()
+    assert coord._deadline_timer.finished.is_set()
+
+
+def test_stop_command_cuts_obs_while_start_ack_is_blocked():
+    cfg = SimpleNamespace(box_id='box-3', autonomous=True)
+    now = datetime.now(timezone.utc)
+    start = Command(uuid4(), uuid4(), 'box-3', 'inicio', now - timedelta(seconds=1), now + timedelta(minutes=1))
+    stop = Command(uuid4(), start.session_id, 'box-3', 'detencion', start.scheduled_start, now)
+    runner = Mock(audio_ready=threading.Event(), stop_event=threading.Event(),
+                  authorization_confirmed=threading.Event(), capture_finished=threading.Event())
+    runner.stop.side_effect = runner.stop_event.set
+    def capture(*args):
+        runner.first_audio_at = datetime.now(timezone.utc)
+        runner.audio_ready.set()
+        runner.stop_event.wait(2)
+        runner.capture_finished.set()
+    runner.run.side_effect = capture
+    controller, control = Mock(), Mock()
+    ack_entered, release_ack, obs_stopped = (threading.Event() for _ in range(3))
+    controller.stop_capture.side_effect = obs_stopped.set
+    def ack(*args, **kwargs):
+        ack_entered.set()
+        release_ack.wait(3)
+    control.acknowledge.side_effect = ack
+    coord = SessionCoordinator(cfg, control, controller=controller, runner_factory=lambda cfg: runner)
+    errors = []
+    def begin():
+        try:
+            coord.handle_command(start)
+        except RuntimeError as exc:
+            errors.append(str(exc))
+    thread = threading.Thread(target=begin)
+    thread.start()
+    try:
+        assert ack_entered.wait(1)
+        coord.request_stop(stop)
+        assert runner.stop_event.is_set()
+        assert obs_stopped.wait(.5), 'OBS sigue activo esperando la red de control'
+    finally:
+        release_ack.set()
+        thread.join(3)
+        coord.shutdown_after_control_failure()
+    assert errors == ['AGENT_START_INTERRUPTED']
+
+
+def test_start_delivered_after_stop_cannot_reopen_same_session(tmp_path):
+    from psycode_agent.command_journal import CommandJournal
+    cfg = SimpleNamespace(box_id='box-3', autonomous=False, agent_state_root=str(tmp_path))
+    now = datetime.now(timezone.utc)
+    session = uuid4()
+    start = Command(uuid4(), session, 'box-3', 'inicio', now - timedelta(seconds=1), now + timedelta(minutes=1))
+    stop = Command(uuid4(), session, 'box-3', 'detencion', start.scheduled_start, now)
+    controller, control, factory = Mock(), Mock(), Mock()
+    controller.status.return_value = {'recording': False, 'streaming': False}
+    journal = CommandJournal(tmp_path, cfg.box_id)
+    coordinator = SessionCoordinator(cfg, control, controller=controller, runner_factory=factory, journal=journal)
+    coordinator.handle_command(stop)
+    # Otra instancia reproduce también el límite tras reinicio.
+    restarted = SessionCoordinator(cfg, control, controller=controller, runner_factory=factory, journal=journal)
+    try:
+        with pytest.raises(RuntimeError, match='AGENT_SESSION_STOPPED'):
+            restarted.handle_command(start)
+        controller.start_capture.assert_not_called()
+        factory.assert_not_called()
+    finally:
+        restarted.shutdown_after_control_failure()
+
+
 def test_revocation_keeps_only_authorized_partial_with_new_audio():
     import io
     import json

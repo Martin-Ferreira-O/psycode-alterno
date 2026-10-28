@@ -3,6 +3,7 @@ import argparse
 import json
 import signal
 import threading
+from dataclasses import replace
 from pathlib import Path
 from .config import AgentConfig, state_root
 from .command_journal import CommandJournal
@@ -59,21 +60,43 @@ def main():
     with process_lock(config):
         if args.action in {"inventory-recordings", "cleanup-recordings"}:
             from .recordings import inventory
+            if args.action == "cleanup-recordings":
+                controller = OBSController(config)
+                try:
+                    controller.connect()
+                    status = controller.status()
+                    if (not isinstance(status, dict) or status.get("recording") is not False
+                            or status.get("streaming") is not False):
+                        raise RuntimeError("AGENT_OBS_NOT_IDLE")
+                finally:
+                    controller.disconnect()
             print(json.dumps(inventory(config, cleanup=args.action == "cleanup-recordings")))
             return
         if args.action == "retry-uploads":
             from .backend_client import BackendClient
             from .upload_queue import UploadQueue
-            # Intervención explícita: restablece solo intentos, nunca identidad ni bytes.
-            for item in store.pending():
-                m = item["metadata"]
-                m["attempts"] = 0
-                m.pop("operational_status", None)
-                store._write_metadata(item["metadata_path"], m)
-            print(UploadQueue(store, BackendClient(config)).process_pending())
+            validate_config(config)
+            control = WebSocketControl(config)
+            try:
+                # Reenviar ACK pendientes y negociar antes de tocar los manifiestos.
+                ready = control.open()
+                effective = replace(config, audio_v2="audio.v2" in ready["capabilities"])
+                pending = store.pending()
+                if not effective.audio_v2 and any("temporal" in item["metadata"] for item in pending):
+                    raise RuntimeError("AUDIO_V2_NOT_NEGOTIATED")
+                # Intervención explícita: nunca cambiar identidad ni bytes.
+                for item in pending:
+                    m = item["metadata"]
+                    m["attempts"] = 0
+                    m.pop("operational_status", None)
+                    store._write_metadata(item["metadata_path"], m)
+                print(UploadQueue(store, BackendClient(effective)).process_pending())
+            finally:
+                control.close()
             return
         # Recuperación conservadora: parar OBS, notificar interrupción, recibir
         # la orden real de detención y confirmar la secuencia generada.
+        validate_config(config)
         control = WebSocketControl(config)
         try:
             control.open()
