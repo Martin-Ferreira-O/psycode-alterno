@@ -111,8 +111,8 @@ class UploadQueueTests(unittest.TestCase):
             FragmentUploadError("Error HTTP simulado")
         )
 
-        with self.assertRaises(FragmentUploadError):
-            self.queue.process_pending()
+        self.assertEqual(self.queue.process_pending(), 0)
+        self.assertTrue(self.queue.transient_failure)
 
         self.assertTrue(self.wav_path.exists())
         self.assertEqual(

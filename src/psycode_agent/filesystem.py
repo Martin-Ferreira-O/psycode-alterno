@@ -2,6 +2,9 @@
 import errno
 import os
 import stat
+import threading
+import weakref
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -10,7 +13,16 @@ from pathlib import Path
 def private_directory(path):
     """Restringir también directorios existentes antes de escribir audio."""
     path = Path(path)
+    if path.is_symlink():
+        raise OSError(errno.ELOOP, "No se admite un directorio enlazado.")
+    missing = []
+    current = path
+    while not current.exists():
+        missing.append(current)
+        current = current.parent
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for created in reversed(missing):
+        sync_directory(created.parent)
     if os.name != "nt":
         path.chmod(0o700)
         return
@@ -137,3 +149,79 @@ def publish_file(source, destination):
             os.fsync(directory)
         finally:
             os.close(directory)
+
+
+def sync_directory(path):
+    """Hacer durables altas, reemplazos y bajas en el directorio POSIX."""
+    if os.name == "nt":
+        # MoveFileExW(WRITE_THROUGH) se encarga de la publicación en Windows.
+        return
+    fd = os.open(Path(path), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def durable_replace(source, destination):
+    """Reemplazar estado mutable después de sincronizar sus bytes."""
+    source, destination = Path(source), Path(destination)
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        move = ctypes.WinDLL("kernel32", use_last_error=True).MoveFileExW
+        move.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
+        move.restype = wintypes.BOOL
+        # REPLACE_EXISTING | WRITE_THROUGH.
+        if not move(str(source.absolute()), str(destination.absolute()), 0x1 | 0x8):
+            raise ctypes.WinError(ctypes.get_last_error())
+    else:
+        os.replace(source, destination)
+        sync_directory(destination.parent)
+        if source.parent != destination.parent:
+            sync_directory(source.parent)
+
+
+def durable_unlink(path, *, missing_ok=True):
+    path = Path(path)
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        if not missing_ok:
+            raise
+        return
+    sync_directory(path.parent)
+
+
+_mutation_guard = threading.Lock()
+_mutation_locks = weakref.WeakValueDictionary()
+
+
+@contextmanager
+def file_mutation_lock(path):
+    # Un proceso posee la raíz; varios threads pueden confirmar la misma orden.
+    key = str(Path(path).absolute())
+    with _mutation_guard:
+        lock = _mutation_locks.setdefault(key, threading.RLock())
+    with lock:
+        yield
+
+
+def atomic_write_json(path, data):
+    """Publicar JSON completo; conservar .part recuperable si falla el rename."""
+    import json
+    path = Path(path)
+    private_directory(path.parent)
+    with file_mutation_lock(path):
+        _atomic_write_json(path, data)
+
+
+def _atomic_write_json(path, data):
+    import json
+    temporary = path.with_name(path.name + ".part")
+    with os.fdopen(open_private(temporary, os.O_CREAT | os.O_TRUNC | os.O_WRONLY),
+                   "w", encoding="utf-8") as stream:
+        json.dump(data, stream, ensure_ascii=False, indent=2)
+        stream.flush()
+        os.fsync(stream.fileno())
+    durable_replace(temporary, path)

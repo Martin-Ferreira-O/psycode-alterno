@@ -11,7 +11,7 @@ from uuid import UUID
 from websockets.sync.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 from .domain import Command
-from .filesystem import private_directory, open_private
+from .filesystem import private_directory, open_private, atomic_write_json, durable_unlink, durable_replace
 from .protocol import MAX_BYTES, decode, envelope, instant, identifier
 from .config import state_root
 
@@ -163,18 +163,27 @@ class WebSocketControl:
     def acknowledge(self, box, command_id, *, success=True, last_sequence=None, error_code="", occurred_at=None):
         self._check_box(box)
         # Obtener session_id de la orden durable; no adivinar desde una sesión global.
-        journal = state_root(self.config) / box / (str(command_id) + ".json")
-        record = json.loads(journal.read_text())
+        from .command_journal import CommandJournal
+        record = CommandJournal(state_root(self.config), box).get(command_id)
+        if record is None:
+            raise RuntimeError("AGENT_JOURNAL_INVALID")
         data = dict(command_id=str(command_id), session_id=record["session_id"], success=success,
                     occurred_at=(occurred_at or datetime.now(timezone.utc)).isoformat())
         if last_sequence is not None:
             data["last_sequence"] = last_sequence
         if error_code:
             data["error_code"] = error_code
+        self._validate_ack_record(data, record)
         path = self._outbox / (str(command_id) + ".json")
         persist = not path.exists()
         if path.exists():
-            saved = json.loads(path.read_text())
+            try:
+                saved = self._read_ack(path)
+                self._validate_ack_record(saved, record)
+            except (ValueError, KeyError, TypeError, RuntimeError):
+                self._quarantine_ack(path)
+                saved = data
+                persist = True
             if saved != data:
                 if saved["success"] is False and success:
                     result = self._request("command_ack", saved, "command_receipt")
@@ -186,31 +195,92 @@ class WebSocketControl:
                 else:
                     data = saved
         if persist:
-            temporary = path.with_suffix(".part")
-            with os.fdopen(open_private(temporary, os.O_CREAT | os.O_TRUNC | os.O_WRONLY), "w") as f:
-                json.dump(data, f)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(temporary, path)
+            atomic_write_json(path, data)
         result = self._request("command_ack", data, "command_receipt")
         if result.get("command_id") != str(command_id) or result.get("session", {}).get("session_id") != data["session_id"]:
             raise ControlRejected("INVALID_RECEIPT")
-        path.unlink()
+        self._confirm_local(data)
+        durable_unlink(path)
         return result["session"]
 
-    def replay_acknowledgements(self):
+    @staticmethod
+    def _validate_ack_record(data, record):
+        if record is None or record["session_id"] != data["session_id"]:
+            raise ValueError("AGENT_ACK_INVALID")
+        if data["success"]:
+            if (record["state"] not in {"executed", "acknowledged"}
+                    or instant(record["occurred_at"]) != instant(data["occurred_at"])
+                    or record.get("last_sequence") != data.get("last_sequence")
+                    or data.get("error_code")):
+                raise ValueError("AGENT_ACK_CONFLICT")
+        elif data.get("last_sequence") is not None or data.get("error_code", "") not in {
+                "", "AGENT_START_FAILED", "AGENT_STOP_FAILED", "AGENT_INTERRUPTED",
+                "AGENT_UNAVAILABLE", "SESSION_ABANDONED", "FINAL_SEQUENCE_TIMEOUT"}:
+            raise ValueError("AGENT_ACK_INVALID")
+
+    def _confirm_local(self, data):
         from .command_journal import CommandJournal
         journal = CommandJournal(state_root(self.config), self.config.box_id)
+        record = journal.get(data["command_id"])
+        self._validate_ack_record(data, record)
+        if data["success"] and record["state"] in {"executed", "acknowledged"}:
+            if (instant(record["occurred_at"]) != instant(data["occurred_at"])
+                    or record.get("last_sequence") != data.get("last_sequence")):
+                raise RuntimeError("AGENT_ACK_CONFLICT")
+            # Cerrar la ventana: el ACK local sobrevive ANTES de borrar el outbox.
+            record["state"] = "acknowledged"
+            journal._write(data["command_id"], record)
+
+    def _read_ack(self, path):
+        from .recovery import read_json
+        data = read_json(path)
+        required = {"command_id", "session_id", "success", "occurred_at"}
+        if (not isinstance(data, dict) or not required <= data.keys()
+                or data.keys() - required - {"last_sequence", "error_code"}
+                or type(data["success"]) is not bool
+                or str(identifier(data["command_id"])) != path.stem):
+            raise ValueError("AGENT_ACK_INVALID")
+        identifier(data["session_id"])
+        instant(data["occurred_at"])
+        return data
+
+    def _quarantine_ack(self, path):
+        target = self._outbox / "quarantine"
+        private_directory(target)
+        destination = target / path.name
+        suffix = 0
+        while destination.exists():
+            suffix += 1
+            destination = target / f"{path.name}.{suffix}"
+        durable_replace(path, destination)
+
+    def replay_acknowledgements(self):
+        # Recuperar publicaciones completas de outbox antiguas y actuales.
+        for part in sorted(self._outbox.glob("*.part")):
+            destination = part.with_name(part.name[:-5] if part.name.endswith(".json.part")
+                                          else part.stem + ".json")
+            if not destination.exists():
+                try:
+                    data = json.loads(part.read_text(encoding="utf-8"))
+                    if str(identifier(data["command_id"])) != destination.stem:
+                        raise ValueError("AGENT_ACK_INVALID")
+                    durable_replace(part, destination)
+                except (ValueError, KeyError, TypeError):
+                    self._quarantine_ack(part)
         for path in sorted(self._outbox.glob("*.json")):
-            data = json.loads(path.read_text())
+            try:
+                data = self._read_ack(path)
+                from .command_journal import CommandJournal
+                record = CommandJournal(state_root(self.config), self.config.box_id).get(data["command_id"])
+                self._validate_ack_record(data, record)
+            except (ValueError, KeyError, TypeError, RuntimeError):
+                self._quarantine_ack(path)
+                continue
             result = self._request("command_ack", data, "command_receipt")
             if result.get("command_id") != data["command_id"] or result.get("session", {}).get("session_id") != data["session_id"]:
                 raise ControlRejected("INVALID_RECEIPT")
-            record = journal.get(data["command_id"])
-            if record is not None and record["state"] == "executed" and data["success"]:
-                record["state"] = "acknowledged"
-                journal._write(data["command_id"], record)
-            path.unlink()
+            self._confirm_local(data)
+            durable_unlink(path)
 
     def heartbeat(self, box, session_id):
         self._check_box(box)

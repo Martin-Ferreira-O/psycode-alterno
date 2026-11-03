@@ -232,3 +232,5 @@ Documentación adicional: [resultado de separación](docs/RESULTADO-SEPARACION.m
 La [revisión de funcionamiento y lista de validación Windows](docs/REVISION-FUNCIONAMIENTO.md) registra los resultados nuevos, correcciones y pruebas que deben completar los compañeros antes de la instalación institucional.
 
 Referencias de herramientas: [sincronización de entornos con uv](https://docs.astral.sh/uv/concepts/projects/sync/) y [navegadores de Playwright Python](https://playwright.dev/python/docs/browsers).
+
+La política de autonomía, reserva, recuperación de archivos y eventos offline se describe en [Continuidad de captura](docs/CONTINUIDAD-CAPTURA.md).

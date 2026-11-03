@@ -1,5 +1,6 @@
 
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -11,7 +12,8 @@ from pathlib import Path
 from typing import Callable
 from uuid import UUID
 
-from psycode_agent.filesystem import open_private, private_directory
+from psycode_agent.filesystem import (open_private, private_directory, atomic_write_json,
+                                      durable_unlink, publish_file, lock_file)
 from .config import AgentConfig, state_root
 
 
@@ -39,63 +41,58 @@ def save_fragment(
         raise ValueError("La secuencia no puede ser negativa")
 
     private_directory(folder)
-
+    folder = Path(folder)
     filename = f"{sequence:06d}.wav"
     destination = folder / filename
     temporary = folder / f"{filename}.part"
-
-    with os.fdopen(open_private(temporary, os.O_CREAT | os.O_TRUNC | os.O_RDWR), "w+b") as audio_file:
-        with wave.open(audio_file, "wb") as wav:
-            wav.setnchannels(CHANNELS)
-            wav.setsampwidth(SAMPLE_WIDTH)
-            wav.setframerate(SAMPLE_RATE)
-            wav.writeframes(audio)
-        audio_file.flush()
-        os.fsync(audio_file.fileno())
-
-    os.replace(temporary, destination)
-
-    checksum = hashlib.sha256(
-        destination.read_bytes()
-    ).hexdigest()
-
-    captured_at_utc = captured_at.astimezone(timezone.utc)
-
+    metadata_path = folder / f"{sequence:06d}.json"
+    intent = folder / f"{sequence:06d}.intent"
+    content = io.BytesIO()
+    with wave.open(content, "wb") as wav:
+        wav.setnchannels(CHANNELS)
+        wav.setsampwidth(SAMPLE_WIDTH)
+        wav.setframerate(SAMPLE_RATE)
+        wav.writeframes(audio)
+    wav_bytes = content.getvalue()
     metadata = {
-        "box": box,
-        "session_id": str(session_id),
-        "sequence": sequence,
-        "filename": filename,
-        "checksum_sha256": checksum,
-        "captured_at": captured_at_utc.isoformat(
-            timespec="microseconds"
-        ).replace("+00:00", "Z"),
-        "duration_seconds": len(audio) / (
-            SAMPLE_RATE * SAMPLE_WIDTH
-        ),
-        "status": "pending",
-        "attempts": 0,
+        "box": box, "session_id": str(session_id), "sequence": sequence,
+        "filename": filename, "checksum_sha256": hashlib.sha256(wav_bytes).hexdigest(),
+        "captured_at": captured_at.astimezone(timezone.utc).isoformat(
+            timespec="microseconds").replace("+00:00", "Z"),
+        "duration_seconds": len(audio) / (SAMPLE_RATE * SAMPLE_WIDTH),
+        "status": "pending", "attempts": 0,
     }
-
     if temporal is not None:
         metadata["temporal"] = temporal
-
-    metadata_path = folder / f"{sequence:06d}.json"
-    metadata_temp = folder / f"{sequence:06d}.json.part"
-
-    with os.fdopen(open_private(metadata_temp, os.O_CREAT | os.O_TRUNC | os.O_RDWR),
-                   "w", encoding="utf-8") as file:
-        json.dump(metadata, file, indent=2)
-        file.flush()
-        os.fsync(file.fileno())
-
-    os.replace(metadata_temp, metadata_path)
-
-    print(
-        f"Fragmento {sequence}: "
-        f"{metadata['duration_seconds']:.3f} s"
-    )
-
+    if metadata_path.exists():
+        saved = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if any(saved.get(k) != metadata.get(k) for k in
+               ("box", "session_id", "sequence", "captured_at", "checksum_sha256", "temporal")):
+            raise RuntimeError("LOCAL_PUBLICATION_CONFLICT")
+        if destination.exists() and destination.read_bytes() != wav_bytes:
+            raise RuntimeError("LOCAL_PUBLICATION_CONFLICT")
+        if not destination.exists() and saved.get("status") != "accepted":
+            raise RuntimeError("LOCAL_WAV_MISSING")
+        return saved
+    if intent.exists():
+        saved = json.loads(intent.read_text(encoding="utf-8"))["metadata"]
+        if saved != metadata:
+            raise RuntimeError("LOCAL_PUBLICATION_CONFLICT")
+    # Identidad, fechas y checksum existen antes de publicar el WAV.
+    atomic_write_json(intent, {"version": 1, "metadata": metadata})
+    if destination.exists():
+        if destination.read_bytes() != wav_bytes:
+            raise RuntimeError("LOCAL_PUBLICATION_CONFLICT")
+    else:
+        with os.fdopen(open_private(temporary, os.O_CREAT | os.O_TRUNC | os.O_RDWR), "w+b") as stream:
+            stream.write(wav_bytes)
+            stream.flush()
+            os.fsync(stream.fileno())
+        publish_file(temporary, destination)
+    atomic_write_json(metadata_path, metadata)
+    durable_unlink(intent)
+    durable_unlink(temporary)
+    print(f"Fragmento {sequence}: {metadata['duration_seconds']:.3f} s")
     return metadata
 
 
@@ -185,11 +182,13 @@ def capture_audio(
         "pipe:1",
     ]
 
-    process = subprocess.Popen(
-        command,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
+    lock_stream = os.fdopen(open_private(output / ".capture.lock", os.O_CREAT | os.O_RDWR), "r+b")
+    try:
+        lock_file(lock_stream, blocking=False)
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except BaseException:
+        lock_stream.close()
+        raise
 
     capture_finished = threading.Event()
 
@@ -224,6 +223,14 @@ def capture_audio(
     sequence = 0
     received_bytes = 0
     acquisition_base = captured_at_start
+    checkpoint = None
+
+    def open_checkpoint():
+        from .recovery import CaptureCheckpoint
+        return CaptureCheckpoint(output, config.box_id, session_id, sequence,
+            fragment_timestamp(sequence), chunk_samples=int(duration * SAMPLE_RATE),
+            overlap_samples=int(overlap * SAMPLE_RATE), audio_v2=getattr(config, "audio_v2", False),
+            interval=getattr(config, "checkpoint_interval", 1.0))
 
     def fragment_timestamp(number: int) -> datetime:
         offset = number * (duration - overlap)
@@ -267,7 +274,7 @@ def capture_audio(
 
     try:
         while True:
-            block = process.stdout.read(bytes_per_second)
+            block = process.stdout.read(max(2, int(bytes_per_second * min(1.0, getattr(config, "checkpoint_interval", 1.0))) // 2 * 2))
 
             if not block:
                 break
@@ -283,20 +290,34 @@ def capture_audio(
                     block = block[:max(0, max_bytes - received_bytes)]
             block = block[:len(block) - len(block) % 2]
             received_bytes += len(block)
-            buffer.extend(block)
-
-            while len(buffer) >= chunk_size:
-                audio = bytes(buffer[:chunk_size])
-
-                publish_fragment(audio)
-
-                del buffer[:step_size]
+            offset = 0
+            # Un read puede cruzar el límite del WAV (p.ej. checkpoints de 0,7 s).
+            # Publicar esa frontera antes de persistir muestras de la siguiente secuencia.
+            while offset < len(block):
+                take = min(chunk_size - len(buffer), len(block) - offset)
+                piece = block[offset:offset + take]
+                if checkpoint is None:
+                    checkpoint = open_checkpoint()
+                checkpoint.append(piece)
+                buffer.extend(piece)
+                offset += take
+                if len(buffer) == chunk_size:
+                    publish_fragment(bytes(buffer))
+                    checkpoint.complete()
+                    checkpoint = None
+                    del buffer[:step_size]
+                    if buffer:
+                        checkpoint = open_checkpoint()
+                        checkpoint.append(bytes(buffer))
 
         # Guardar el último fragmento cuando contenga audio nuevo y no solo muestras de solapamiento.
         if buffer and (
             sequence == 0 or len(buffer) > overlap_size
         ):
             publish_fragment(bytes(buffer))
+            if checkpoint is not None:
+                checkpoint.complete()
+                checkpoint = None
 
         return_code = process.wait()
 
@@ -307,6 +328,9 @@ def capture_audio(
 
     finally:
         capture_finished.set()
+        if checkpoint is not None:
+            checkpoint.close()
+        lock_stream.close()
 
         if watcher is not None:
             watcher.join(timeout=2 * FFMPEG_STOP_TIMEOUT + 1)

@@ -3,6 +3,7 @@ import hashlib
 import re
 import time
 from pathlib import Path
+from datetime import datetime
 from uuid import UUID
 
 import httpx
@@ -29,6 +30,32 @@ class BackendClient:
 
         self.config = config
         self.url = config.backend_url.rstrip("/") + self.ENDPOINT
+
+    def confirm_capture_ended(self, session_id, occurred_at, last_sequence=None, reason_code=""):
+        session_id = str(UUID(str(session_id)))
+        stamp = occurred_at.isoformat() if hasattr(occurred_at, "isoformat") else occurred_at
+        response = httpx.post(
+            self.config.backend_url.rstrip("/") + "/api/v1/internal/sessions/" + session_id + "/capture-ended",
+            headers={"Authorization": "Agent " + self.config.agent_token},
+            json={"occurred_at": stamp, "last_sequence": last_sequence, "reason_code": reason_code},
+            timeout=self.config.http_timeout,
+        )
+        if response.status_code in (404, 405):
+            return None
+        if response.status_code not in (200, 201):
+            raise FragmentUploadError("CAPTURE_END_UNCONFIRMED", retryable=response.status_code >= 500)
+        try:
+            result = response.json()
+            receipt = result["data"]
+            if (result.get("success") is not True or receipt["session_id"] != session_id
+                    or receipt["box"] != self.config.box_id
+                    or datetime.fromisoformat(receipt["actual_end"].replace("Z", "+00:00")) != datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+                    or receipt["capture_end_reason"] != reason_code
+                    or (last_sequence is not None and receipt["final_sequence"] != last_sequence)):
+                raise ValueError()
+        except (ValueError, TypeError, KeyError):
+            raise FragmentUploadError("CAPTURE_END_INVALID_RECEIPT") from None
+        return receipt
 
     def upload_fragment(
         self,

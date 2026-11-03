@@ -103,13 +103,9 @@ class StartupOBSGuardTests(unittest.TestCase):
 
         self.loop.coordinator.journal.prepare(command)
 
-        with self.assertRaisesRegex(
-            RuntimeError,
-            "AGENT_RECOVERY_REQUIRED",
-        ):
-            self.loop.check_startup_recovery()
-
-        self.obs.connect.assert_not_called()
+        self.assertTrue(self.loop.check_startup_recovery())
+        self.obs.connect.assert_called_once()
+        self.obs.start_capture.assert_not_called()
 
 
 if __name__ == "__main__":

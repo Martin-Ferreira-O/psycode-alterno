@@ -250,9 +250,11 @@ class CaptureRunnerTests(unittest.TestCase):
             def __init__(self):
                 self.config = SimpleNamespace(box_id="box-5")
                 self.calls = 0
+                self.failed = threading.Event()
 
             def upload_fragment(self, **kwargs):
                 self.calls += 1
+                self.failed.set()
                 raise FragmentUploadError(
                     "Fallo de conexión simulado"
                 )
@@ -290,10 +292,9 @@ class CaptureRunnerTests(unittest.TestCase):
                 # Notificar al worker.
                 on_fragment_saved(metadata)
 
-                # Una captura continua debe cerrarse al fallar el envío,
-                # sin esperar una orden de detención posterior.
-                if not stop_event.wait(timeout=2):
-                    raise AssertionError("El fallo del worker no detuvo la captura")
+                self.assertTrue(client.failed.wait(timeout=2))
+                # La red caída conserva pendientes y la captura continúa.
+                self.assertFalse(stop_event.is_set())
 
                 return folder
 
@@ -315,20 +316,15 @@ class CaptureRunnerTests(unittest.TestCase):
                     SimpleNamespace(box_id="box-5")
                 )
 
-                # El error debe llegar al coordinador.
-                with self.assertRaisesRegex(
-                    RuntimeError,
-                    "Fallo técnico del worker",
-                ):
-                    runner.run(
-                        session_id=session_id,
-                        captured_at_start=datetime.now(timezone.utc),
-                        seconds=None,
-                    )
+                runner.run(
+                    session_id=session_id,
+                    captured_at_start=datetime.now(timezone.utc),
+                    seconds=None,
+                )
 
             # El cliente intentó enviar el WAV.
-            self.assertEqual(client.calls, 1)
-            self.assertTrue(runner.stop_event.is_set())
+            self.assertGreaterEqual(client.calls, 1)
+            self.assertFalse(runner.stop_event.is_set())
 
             # El WAV debe seguir pendiente en disco.
             pending = store.pending()
@@ -353,7 +349,7 @@ class CaptureRunnerTests(unittest.TestCase):
 
             self.assertEqual(
                 runner.worker.failure,
-                "FragmentUploadError: Fallo de conexión simulado",
+                "UPLOAD_UNAVAILABLE",
             )
 
 

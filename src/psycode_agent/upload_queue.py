@@ -1,28 +1,25 @@
-
-from pathlib import Path
+"""Cola persistente: cada sesión conserva su orden sin bloquear las demás."""
 import os
-from .filesystem import open_private, lock_file
+from pathlib import Path
 
 from .backend_client import BackendClient, FragmentUploadError
-from .fragment_store import FragmentStore, FragmentStoreError
 from .command_journal import CommandJournal
 from .config import state_root
+from .filesystem import open_private, lock_file
+from .fragment_store import FragmentStore, FragmentStoreError
 
 
 class UploadQueue:
-    """Coordina el envío de fragmentos pendientes a SCRUM-73."""
-
-    def __init__(
-        self,
-        store: FragmentStore,
-        client: BackendClient,
-    ):
+    def __init__(self, store: FragmentStore, client: BackendClient):
         self.store = store
         self.client = client
+        self.transient_failure = False
+        self.intervention_sessions = set()
+        self.last_error_code = ""
+        self.network_attempted = False
 
     def process_pending(self) -> int:
-        # El proceso autónomo y un runner pueden despertar el envío a la vez.
-        # Nunca incrementar intentos ni borrar manifiestos concurrentemente.
+        # También protege al subidor global frente al de una captura.
         if not isinstance(self.store, FragmentStore):
             return self._process_pending()
         fd = open_private(self.store.root / "upload.lock", os.O_CREAT | os.O_RDWR)
@@ -34,10 +31,13 @@ class UploadQueue:
             return self._process_pending()
 
     def _process_pending(self) -> int:
-        """Procesa los fragmentos pendientes en orden."""
-
         uploaded = 0
         confirmed_sessions = {}
+        blocked_sessions = set()
+        self.transient_failure = False
+        self.intervention_sessions = set()
+        self.last_error_code = ""
+        self.network_attempted = False
         config = self.client.config
         journal = (CommandJournal(state_root(config), config.box_id)
                    if getattr(config, "autonomous", False) is True else None)
@@ -46,65 +46,58 @@ class UploadQueue:
             metadata_path = Path(fragment["metadata_path"])
             audio_path = Path(fragment["audio_path"])
             metadata = fragment["metadata"]
-
-            required_fields = (
-                "box",
-                "session_id",
-                "sequence",
-                "checksum_sha256",
-                "captured_at",
-            )
-
-            if any(
-                field not in metadata
-                for field in required_fields
-            ):
-                raise FragmentStoreError(
-                    "Fragmento con metadatos incompletos"
-                )
-
-            if metadata["box"] != self.client.config.box_id:
-                raise FragmentStoreError(
-                    "El fragmento pertenece a otro box"
-                )
-
+            required = ("box", "session_id", "sequence", "checksum_sha256", "captured_at")
+            if any(field not in metadata for field in required):
+                raise FragmentStoreError("Fragmento con metadatos incompletos")
+            if metadata["box"] != config.box_id:
+                raise FragmentStoreError("El fragmento pertenece a otro box")
+            session_id = metadata["session_id"]
+            if session_id in blocked_sessions:
+                continue
             if journal is not None:
-                session_id = metadata["session_id"]
                 if session_id not in confirmed_sessions:
                     confirmed_sessions[session_id] = journal.start_confirmed(session_id)
                 if not confirmed_sessions[session_id]:
-                    # No consumir intentos ni alterar audio mientras se espera el ACK.
-                    # Rige para el runtime, CaptureRunner y recuperación manual.
                     continue
+            if "temporal" in metadata and getattr(config, "audio_v2", False) is not True:
+                # Negociación pendiente tras reinicio o servidor compatible sólo con v1.
+                blocked_sessions.add(session_id)
+                continue
+            if metadata.get("operational_status") == "intervention":
+                self.intervention_sessions.add(session_id)
+                blocked_sessions.add(session_id)
+                continue
 
-            limit = getattr(self.client.config, "max_retries", None)
-            if metadata.get("operational_status") == "intervention" or (isinstance(limit, int) and metadata.get("attempts", 0) >= limit):
-                raise FragmentUploadError("UPLOAD_INTERVENTION")
+            # MAX_RETRIES limita una solicitud, nunca la vida de un pendiente.
             self.store.record_attempt(metadata_path)
-
             try:
                 extra = {"temporal": metadata["temporal"]} if "temporal" in metadata else {}
+                self.network_attempted = True
                 receipt = self.client.upload_fragment(
-                    **extra,
-                    file_path=audio_path,
-                    session_id=metadata["session_id"],
-                    sequence=metadata["sequence"],
-                    captured_at=metadata["captured_at"],
+                    **extra, file_path=audio_path, session_id=session_id,
+                    sequence=metadata["sequence"], captured_at=metadata["captured_at"],
                     checksum=metadata["checksum_sha256"],
                 )
+                self.store.mark_accepted(metadata_path, receipt)
             except FragmentUploadError as exc:
-                if not exc.retryable:
+                blocked_sessions.add(session_id)
+                if exc.retryable:
+                    self.transient_failure = True
+                    self.last_error_code = "UPLOAD_UNAVAILABLE"
+                else:
                     updated = self.store._read_metadata(metadata_path)
                     updated["operational_status"] = "intervention"
                     self.store._write_metadata(metadata_path, updated)
-                raise
-
-
-            self.store.mark_accepted(
-                metadata_path,
-                receipt,
-            )
-
+                    self.intervention_sessions.add(session_id)
+                continue
+            except FragmentStoreError:
+                # Una confirmación ambigua conserva bytes y permite las otras sesiones.
+                updated = self.store._read_metadata(metadata_path)
+                updated["operational_status"] = "intervention"
+                self.store._write_metadata(metadata_path, updated)
+                blocked_sessions.add(session_id)
+                self.intervention_sessions.add(session_id)
+                self.last_error_code = "LOCAL_FRAGMENT_INVALID"
+                continue
             uploaded += 1
-
         return uploaded

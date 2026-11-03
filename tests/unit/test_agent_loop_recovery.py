@@ -76,20 +76,16 @@ class AgentLoopRecoveryTests(unittest.TestCase):
 
         stop_event = FakeStopEvent(stop_after=10)
 
-        with self.assertRaisesRegex(
-            RuntimeError,
-            "agotar los reintentos",
-        ):
-            self.loop.run(stop_event=stop_event)
+        self.loop.run(stop_event=stop_event)
 
         self.assertEqual(
             self.control.commands.call_count,
-            3,
+            10,
         )
 
         self.assertEqual(
             len(stop_event.waits),
-            2,
+            10,
         )
 
     def test_error_de_programacion_no_se_reintenta(self):

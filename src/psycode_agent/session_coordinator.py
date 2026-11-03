@@ -9,6 +9,9 @@ from psycode_agent.domain import Command
 
 from .capture_runner import CaptureRunner
 from .obs_controller import OBSController
+from .session_state import SessionState
+from .fragment_store import FragmentStore, FragmentStoreError
+from .config import state_root
 
 
 class StopCaptureError(RuntimeError):
@@ -39,6 +42,8 @@ class SessionCoordinator:
         self.runner_factory = runner_factory
         self.stop_timeout = stop_timeout
         self.journal = journal
+        self.local_state = SessionState(config, root=journal.root.parent) if journal is not None else None
+        self._pending_stop_confirmations = {}
 
         self.session_id = None
         self.runner = None
@@ -62,6 +67,87 @@ class SessionCoordinator:
         self._capture_state_lock = threading.RLock()
         self._immediate_stop_thread = None
         self._stopped_sessions = set()
+        self._outputs_closed_sessions = set()
+        self._output_close_lock = threading.RLock()
+
+    def _local_end(self, session_id, runner=None, *, reason_code="RECOVERY_STOPPED"):
+        existing = self.local_state.get(session_id) if self.local_state is not None else None
+        if existing is not None and existing["final_sequence"] is not None:
+            return existing
+        if self.local_state is None and (runner is None or not hasattr(runner, "store")):
+            return {"capture_ended_at": self._now().isoformat(), "final_sequence": None}
+        store = runner.store if runner is not None else FragmentStore(self.journal.root.parent / "fragments")
+        recovered = True
+        if hasattr(store, "recover_session"):
+            try:
+                report = store.recover_session(session_id)
+                if isinstance(report, dict) and report.get("busy", 0):
+                    recovered = False
+            except (FragmentStoreError, OSError):
+                recovered = False
+        try:
+            final_sequence = store.last_sequence(session_id) if recovered else None
+        except FragmentStoreError:
+            # La evidencia de cierre físico existe aunque el final requiera revisión.
+            final_sequence = None
+        ended_at = datetime.fromisoformat(existing["capture_ended_at"]) if existing else self._now()
+        if self.local_state is not None:
+            return self.local_state.record(session_id, ended_at, final_sequence, reason_code)
+        return {"capture_ended_at": ended_at.isoformat(), "final_sequence": final_sequence}
+
+    def _release_capture(self, session_id):
+        with self._capture_state_lock:
+            if self.session_id != session_id and self._starting_session != session_id:
+                return
+            if self._deadline_timer is not None:
+                self._deadline_timer.cancel()
+            self.session_id = None
+            self.runner = None
+            self.thread = None
+            self._start_command_id = None
+            self._starting_runner = None
+            self._starting_session = None
+            self._stop_confirmation = None
+            self._stop_command_id = None
+            self._stop_failed_at = None
+
+    def _stop_outputs_once(self, session_id):
+        with self._output_close_lock:
+            if session_id not in self._outputs_closed_sessions:
+                self.controller.stop_capture()
+                self._outputs_closed_sessions.add(session_id)
+
+    def _finalize_local_capture(self, session_id, runner):
+        # El hilo de captura ejecuta esto después de publicar el último parcial.
+        with self._output_close_lock:
+            self._stop_outputs_once(session_id)
+            local = self._local_end(session_id, runner,
+                reason_code=getattr(runner, "local_end_reason", "AGENT_INTERRUPTED"))
+            self.controller.disconnect()
+            self._release_capture(session_id)
+            return local
+
+    def reconcile_startup(self, unresolved):
+        """Cerrar restos físicos; el reinicio nunca reinicia una captura."""
+        controller = self.controller
+        try:
+            controller.connect()
+            status = controller.status()
+            if (not isinstance(status, dict) or type(status.get("recording")) is not bool
+                    or type(status.get("streaming")) is not bool):
+                raise RuntimeError("AGENT_OBS_STATUS_INVALID")
+            if status["recording"] or status["streaming"]:
+                if not unresolved and not getattr(self.journal, "has_quarantined", False):
+                    raise RuntimeError("AGENT_OBS_BUSY_STARTUP")
+                controller.stop_capture()
+                status = controller.status()
+                if status.get("recording") is not False or status.get("streaming") is not False:
+                    raise RuntimeError("AGENT_OBS_BUSY_STARTUP")
+        finally:
+            controller.disconnect()
+        for sid in sorted({item["session_id"] for item in unresolved}):
+            self._local_end(sid, reason_code="RECOVERY_STOPPED")
+        return unresolved
 
     def request_stop(self, command):
         """El lector WS puede cortar incluso durante la espera del ACK de inicio."""
@@ -74,11 +160,12 @@ class SessionCoordinator:
                 return
             if runner is not None:
                 runner.authorized_end = min(runner.authorized_end or command.scheduled_end, command.scheduled_end)
+                runner.local_end_reason = "AGENT_STOPPED"
                 runner.stop()
                 if self._immediate_stop_thread is None or not self._immediate_stop_thread.is_alive():
                     def stop_outputs():
                         try:
-                            self.controller.stop_capture()
+                            self._stop_outputs_once(command.session_id)
                         except Exception:
                             with self._capture_state_lock:
                                 self.capture_error = RuntimeError("AGENT_STOP_FAILED")
@@ -191,6 +278,8 @@ class SessionCoordinator:
 
     def retry_pending_confirmation(self):
         """Reintenta el ACK aunque el backend ya no reentregue la orden."""
+        for command, local in tuple(self._pending_stop_confirmations.values()):
+            self._send_stop_confirmation(command, local)
         if self._pending_confirmation is not None:
             self.handle_command(self._pending_confirmation)
 
@@ -201,7 +290,8 @@ class SessionCoordinator:
                 or (self.journal is not None and self.journal.stop_requested(command.session_id))):
             raise RuntimeError("AGENT_SESSION_STOPPED")
 
-        if self.session_id is not None:
+        if self.session_id is not None or (
+                self._starting_session is not None and self._starting_session != command.session_id):
             raise RuntimeError("Ya existe una sesion en el agente")
 
         # Verificar si OBS ya fue iniciado para esta orden.
@@ -248,9 +338,10 @@ class SessionCoordinator:
                 def expire():
                     # Independiente del transporte, upload o espera de ACK.
                     with self._capture_state_lock:
+                        runner.local_end_reason = "AUTHORIZATION_ENDED"
                         runner.stop()
                     try:
-                        self.controller.stop_capture()
+                        self._stop_outputs_once(command.session_id)
                     except Exception:
                         self.capture_error = RuntimeError("AGENT_STOP_FAILED")
                 self._deadline_timer = threading.Timer(max(0, self._deadline - time.monotonic()), expire)
@@ -277,6 +368,11 @@ class SessionCoordinator:
                             runner.run(command.session_id, self._now())
                         except Exception as exc:
                             with self._capture_state_lock:
+                                self.capture_error = exc
+                        finally:
+                            try:
+                                self._finalize_local_capture(command.session_id, runner)
+                            except Exception as exc:
                                 self.capture_error = exc
                     self._early_thread = threading.Thread(target=early_capture, name="capture-audio", daemon=True)
                     self._early_thread.start()
@@ -345,11 +441,16 @@ class SessionCoordinator:
 
         with self._capture_state_lock:
             if getattr(self.config, "autonomous", False):
-                if (runner.stop_event.is_set() or self.capture_error is not None
-                        or time.monotonic() >= self._deadline):
-                    # El ACK sigue siendo durable, pero nunca reactiva la captura.
-                    # Conservar el pendiente para que el cierre espere su hilo.
-                    raise RuntimeError("AGENT_START_INTERRUPTED")
+                if (runner.stop_event.is_set() or runner.capture_finished.is_set()
+                        or self.capture_error is not None or time.monotonic() >= self._deadline):
+                    # Confirmar tarde habilita recuperar pendientes, nunca reinicia audio.
+                    if self.capture_error is not None:
+                        runner.local_end_reason = "AGENT_INTERRUPTED"
+                        runner.stop()
+                    self._pending_start = None
+                    self._pending_confirmation = None
+                    self._completed_commands[command.command_id] = command.session_id
+                    return command.session_id
                 runner.authorization_confirmed.set()
             self._pending_start = None
             self.session_id = command.session_id
@@ -395,145 +496,82 @@ class SessionCoordinator:
 
         return command.session_id
 
-    def _stop(self, command):
-        """Finaliza la captura y persiste la ultima secuencia."""
-
-        if self.session_id != command.session_id:
-            raise RuntimeError(
-                "La orden no corresponde a la sesion activa"
-            )
-
-        if self._stop_confirmation is None:
-
-            # Registrar la orden antes de detener OBS.
-            if self.journal is not None:
-                existing = self.journal.get(command.command_id)
-
-                if existing is not None and self._stop_command_id != command.command_id:
-                    raise RuntimeError(
-                        "Detencion recuperada del disco: requiere "
-                        "reconciliar el estado de OBS antes de continuar"
-                    )
-
-                self.journal.prepare(command)
-
-            self._stop_command_id = command.command_id
-            try:
-                if self.thread is not None:
-                    self.runner.stop()
-                    if getattr(self.config, "autonomous", False):
-                        # El drenaje HTTP no debe mantener la copia completa de OBS activa.
-                        if not self.runner.capture_finished.wait(timeout=5):
-                            self.controller.stop_capture()
-                            raise RuntimeError("AGENT_CAPTURE_STOP_TIMEOUT")
-                        self.controller.stop_capture()
-                    self.thread.join(timeout=self.stop_timeout)
-
-                    if self.thread.is_alive():
-                        raise RuntimeError(
-                            "La captura no finalizo dentro del plazo"
-                        )
-
-                # En modo autónomo OBS ya cerró al finalizar el audio.
-                if not getattr(self.config, "autonomous", False):
-                    self.controller.stop_capture()
-
-                self._wait_immediate_stop()
-                last_sequence = self.runner.store.last_sequence(
-                    command.session_id
-                )
-
-                ended_at = self._now()
-
-            except Exception as exc:
-                if self._stop_failed_at is None:
-                    self._stop_failed_at = self._now()
-                self.control.acknowledge(
-                    self.config.box_id,
-                    command.command_id,
-                    success=False,
-                    error_code="AGENT_STOP_FAILED",
-                    occurred_at=self._stop_failed_at,
-                )
-                raise StopCaptureError("AGENT_STOP_FAILED") from exc
-
-            # Persistir la detencion antes de confirmarla al backend.
-            if self.journal is not None:
-                self.journal.mark_executed(
-                    command,
-                    occurred_at=ended_at,
-                    last_sequence=last_sequence,
-                )
-
-            self._stop_confirmation = (
-                command.command_id,
-                ended_at,
-                last_sequence,
-            )
-            self._stopped_sessions.add(command.session_id)
-
-        saved_command_id, ended_at, last_sequence = (
-            self._stop_confirmation
-        )
-
-        if saved_command_id != command.command_id:
-            raise RuntimeError("Existe otra detencion pendiente")
-
-        # Confirmar la detencion conservando su secuencia final.
-        self._pending_confirmation = command
-        self.control.acknowledge(
-            self.config.box_id,
-            command.command_id,
-            success=True,
-            last_sequence=last_sequence,
-            occurred_at=ended_at,
-        )
-
-        # Guardar la confirmacion recibida de SCRUM-71.
+    def _send_stop_confirmation(self, command, local):
+        last = local["final_sequence"]
+        if last is None:
+            return None
+        ended_at = datetime.fromisoformat(local["capture_ended_at"])
+        self.control.acknowledge(self.config.box_id, command.command_id,
+            success=True, last_sequence=last, occurred_at=ended_at)
         if self.journal is not None:
             self.journal.mark_acknowledged(command)
+        self._pending_stop_confirmations.pop(command.command_id, None)
+        self._completed_commands[command.command_id] = last
+        return last
 
-        if self._deadline_timer is not None:
-            self._deadline_timer.cancel()
+    def _stop(self, command):
+        """El cierre físico y su registro no esperan confirmaciones ni HTTPS."""
+        if self.session_id != command.session_id:
+            raise RuntimeError("La orden no corresponde a la sesion activa")
+        runner, thread = self.runner, self.thread
+        if self.journal is not None:
+            self.journal.prepare(command)
+        self._stop_command_id = command.command_id
+        try:
+            runner.local_end_reason = "AGENT_STOPPED"
+            runner.stop()
+            if getattr(self.config, "autonomous", False):
+                if not runner.capture_finished.wait(timeout=5):
+                    self._stop_outputs_once(command.session_id)
+                    raise RuntimeError("AGENT_CAPTURE_STOP_TIMEOUT")
+            self._stop_outputs_once(command.session_id)
+            if thread is not None:
+                thread.join(timeout=self.stop_timeout)
+                if thread.is_alive():
+                    raise RuntimeError("AGENT_CAPTURE_STOP_TIMEOUT")
+            self._wait_immediate_stop()
+            local = self._local_end(command.session_id, runner, reason_code="AGENT_STOPPED")
+        except Exception as exc:
+            if self._stop_failed_at is None:
+                self._stop_failed_at = self._now()
+            self.control.acknowledge(self.config.box_id, command.command_id,
+                success=False, error_code="AGENT_STOP_FAILED", occurred_at=self._stop_failed_at)
+            raise StopCaptureError("AGENT_STOP_FAILED") from exc
+        self._stopped_sessions.add(command.session_id)
+        self._release_capture(command.session_id)
         self.controller.disconnect()
-
-        self._completed_commands[command.command_id] = last_sequence
-
-        self.session_id = None
-        self.runner = None
-        self.thread = None
-        self._start_command_id = None
-        self._stop_confirmation = None
-        self._stop_command_id = None
-        self._stop_failed_at = None
-        self._pending_confirmation = None
-        self._starting_runner = None
-        self._starting_session = None
-
-        return last_sequence
-
+        last = local["final_sequence"]
+        if last is None:
+            return None
+        if self.journal is not None:
+            self.journal.mark_executed(command,
+                datetime.fromisoformat(local["capture_ended_at"]), last)
+        self._pending_stop_confirmations[command.command_id] = (command, local)
+        return self._send_stop_confirmation(command, local)
 
     def _stop_orphan(self, command):
-        """Una orden central de corte permite parar, nunca iniciar, tras reinicio."""
         if self.journal is None:
             raise RuntimeError("AGENT_RECOVERY_REQUIRED")
-        from .config import state_root
-        from .fragment_store import FragmentStore
         self.journal.prepare(command)
-        try:
-            self.controller.connect()
-            self.controller.stop_capture()
-            status = self.controller.status()
-            if status.get("recording") is not False or status.get("streaming") is not False:
-                raise RuntimeError("AGENT_STOP_FAILED")
-        finally:
-            self.controller.disconnect()
-        last = FragmentStore(state_root(self.config) / "fragments").last_sequence(command.session_id)
-        ended = self._now()
-        self.journal.mark_executed(command, ended, last)
-        self.control.acknowledge(self.config.box_id, command.command_id, last_sequence=last, occurred_at=ended)
-        self.journal.mark_acknowledged(command)
-        return last
+        local = self.local_state.get(command.session_id)
+        if local is None:
+            if self.session_id is not None:
+                raise RuntimeError("AGENT_SESSION_CONFLICT")
+            try:
+                self.controller.connect()
+                self.controller.stop_capture()
+                status = self.controller.status()
+                if status.get("recording") is not False or status.get("streaming") is not False:
+                    raise RuntimeError("AGENT_STOP_FAILED")
+                local = self._local_end(command.session_id)
+            finally:
+                self.controller.disconnect()
+        if local["final_sequence"] is None:
+            return None
+        self.journal.mark_executed(command,
+            datetime.fromisoformat(local["capture_ended_at"]), local["final_sequence"])
+        self._pending_stop_confirmations[command.command_id] = (command, local)
+        return self._send_stop_confirmation(command, local)
 
     def recover_start_interruption(self, command: Command):
         """Detecta inicios persistidos sin captura activa en el proceso."""
@@ -605,9 +643,6 @@ class SessionCoordinator:
         if self.journal is None:
             raise RuntimeError("No existe un registro persistente")
 
-        if self.session_id is not None:
-            raise RuntimeError("Existe una sesion activa")
-
         saved = self.journal.get(command.command_id)
 
         if saved is None:
@@ -638,13 +673,12 @@ class SessionCoordinator:
             return last_sequence
 
 
-        # Verificar OBS antes de reenviar la confirmacion.
-        status = self.inspect_recovery(command)
-
-        if status["recording"] or status["streaming"]:
-            raise RuntimeError(
-                "OBS sigue activo: no se puede confirmar la detencion"
-            )
+        local = self.local_state.get(command.session_id) if self.local_state is not None else None
+        if local is None:
+            # Journals anteriores siguen requiriendo comprobar el cierre físico.
+            status = self.inspect_recovery(command)
+            if status["recording"] or status["streaming"]:
+                raise RuntimeError("OBS sigue activo: no se puede confirmar la detencion")
 
         occurred_at = datetime.fromisoformat(saved["occurred_at"])
 
@@ -668,41 +702,34 @@ class SessionCoordinator:
 
 
     def shutdown_after_control_failure(self):
-        """Cierra los recursos locales al terminar el bucle de control."""
-
-        if self.session_id is None and self._pending_start is None:
+        """Cierre del proceso; las caídas transitorias no llaman este método."""
+        closing_session = self.session_id or (self._pending_start[1] if self._pending_start else None)
+        if closing_session is None:
             return
-
+        runner = self.runner or (self._pending_start[3] if self._pending_start else None)
+        thread = self.thread or self._early_thread
         failures = []
         obs_stopped = False
         if self._deadline_timer is not None:
             self._deadline_timer.cancel()
-        if self.runner is None and self._pending_start is not None:
-            self.runner = self._pending_start[3]
-            self.thread = self._early_thread
-
-        # Solicitar el cierre del audio y esperar al worker.
-        if self.runner is not None and self.thread is not None:
+        if runner is not None and thread is not None:
             try:
-                self.runner.stop()
+                if not getattr(runner, "local_end_reason", None):
+                    runner.local_end_reason = "SHUTDOWN"
+                runner.stop()
                 if getattr(self.config, "autonomous", False):
-                    self.runner.capture_finished.wait(timeout=5)
-                    self.controller.stop_capture()
+                    runner.capture_finished.wait(timeout=5)
+                    self._stop_outputs_once(closing_session)
                     obs_stopped = True
-
-                if self.thread.is_alive():
-                    self.thread.join(timeout=self.stop_timeout)
-
-                    if self.thread.is_alive():
+                if thread.is_alive():
+                    thread.join(timeout=self.stop_timeout)
+                    if thread.is_alive():
                         failures.append("AGENT_CAPTURE_STOP_TIMEOUT")
-
             except Exception:
                 failures.append("AGENT_CAPTURE_STOP_FAILED")
-
-        # Intentar detener OBS incluso si el audio no finalizo.
         try:
             if not obs_stopped:
-                self.controller.stop_capture()
+                self._stop_outputs_once(closing_session)
         except Exception:
             failures.append("AGENT_OBS_STOP_FAILED")
         finally:
@@ -711,13 +738,10 @@ class SessionCoordinator:
                 self.controller.disconnect()
             except Exception:
                 failures.append("AGENT_OBS_DISCONNECT_FAILED")
-
         if failures:
-            raise RuntimeError(
-                "Cierre de captura incompleto: "
-                + ", ".join(failures)
-            )
-
+            raise RuntimeError("Cierre de captura incompleto: " + ", ".join(failures))
+        if runner is not None:
+            self._local_end(closing_session, runner, reason_code="SHUTDOWN")
         self.session_id = None
         self.runner = None
         self.thread = None
@@ -728,8 +752,6 @@ class SessionCoordinator:
         self._stop_failed_at = None
         self._starting_runner = None
         self._starting_session = None
-
-
 
     def heartbeat(self):
         """Informa actividad mediante el adaptador de SCRUM-71."""

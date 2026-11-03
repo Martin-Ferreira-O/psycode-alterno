@@ -95,8 +95,8 @@ class CapturePipelineTests(unittest.TestCase):
         store = FragmentStore(self.root)
         queue = UploadQueue(store, self.client)
 
-        with self.assertRaises(FragmentUploadError):
-            queue.process_pending()
+        self.assertEqual(queue.process_pending(), 1)
+        self.assertTrue(queue.transient_failure)
 
         # Fragmento 0 aceptado: WAV eliminado.
         self.assertFalse(

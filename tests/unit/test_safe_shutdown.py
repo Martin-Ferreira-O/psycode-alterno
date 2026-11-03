@@ -166,7 +166,7 @@ class SafeShutdownTests(unittest.TestCase):
 
 class AgentLoopShutdownTests(unittest.TestCase):
 
-    def test_agotar_reintentos_activa_cierre(self):
+    def test_caida_larga_no_cierra_hasta_solicitud_local(self):
         config = SimpleNamespace(
             box_id="box-5",
             control_tick_interval=0.01,
@@ -175,9 +175,14 @@ class AgentLoopShutdownTests(unittest.TestCase):
         )
 
         control = Mock()
-        control.commands.side_effect = TimeoutError(
-            "Backend no disponible"
-        )
+        stopped = threading.Event()
+        calls = []
+        def disconnected(box):
+            calls.append(box)
+            if len(calls) >= 4:
+                stopped.set()
+            raise TimeoutError("Backend no disponible")
+        control.commands.side_effect = disconnected
 
         coordinator = Mock()
         coordinator.session_id = None
@@ -188,13 +193,8 @@ class AgentLoopShutdownTests(unittest.TestCase):
             coordinator=coordinator,
         )
 
-        with self.assertRaisesRegex(
-            RuntimeError,
-            "Transporte de control no disponible",
-        ):
-            loop.run()
-
-        self.assertEqual(control.commands.call_count, 2)
+        loop.run(stop_event=stopped)
+        self.assertEqual(control.commands.call_count, 4)
         coordinator.shutdown_after_control_failure.assert_called_once()
 
 

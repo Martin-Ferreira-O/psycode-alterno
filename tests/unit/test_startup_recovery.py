@@ -72,12 +72,11 @@ class StartupRecoveryTests(unittest.TestCase):
         start = self.command("inicio")
         self.executed(start)
 
-        with self.assertRaisesRegex(
-            RuntimeError,
-            "AGENT_RECOVERY_REQUIRED",
-        ):
-            self.loop.run(stop_event=threading.Event())
-
+        unresolved = self.loop.check_startup_recovery()
+        self.assertEqual(unresolved[0]["session_id"], str(start.session_id))
+        local = self.loop.coordinator.local_state.get(start.session_id)
+        self.assertEqual(local["final_sequence"], -1)
+        self.loop.coordinator.controller.start_capture.assert_not_called()
         self.control.commands.assert_not_called()
 
     def test_bloquea_inicio_preparado(self):
@@ -120,11 +119,8 @@ class StartupRecoveryTests(unittest.TestCase):
 
         self.assertTrue(unresolved)
 
-        with self.assertRaisesRegex(
-            RuntimeError,
-            "AGENT_RECOVERY_REQUIRED",
-        ):
-            self.loop.check_startup_recovery()
+        self.assertTrue(self.loop.check_startup_recovery())
+        self.loop.coordinator.controller.start_capture.assert_not_called()
 
     def test_bloquea_registro_invalido(self):
         corrupted = self.journal.root / "archivo-invalido.json"
@@ -133,11 +129,11 @@ class StartupRecoveryTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        with self.assertRaisesRegex(
-            RuntimeError,
-            "AGENT_JOURNAL_INVALID",
-        ):
-            self.loop.check_startup_recovery()
+        self.journal.recover()
+        self.assertTrue(self.journal.has_quarantined)
+        self.assertEqual(self.journal.unresolved_sessions(), [])
+        self.assertTrue((self.journal.root / "quarantine" / corrupted.name).exists())
+
 
 
 if __name__ == "__main__":

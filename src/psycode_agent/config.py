@@ -38,6 +38,12 @@ class AgentConfig:
     smile_interval: float = 300.0
     smile_timeout: float = 300.0
     recording_retention_days: int = 7
+    autonomy_hours: float = 24.0
+    wav_budget_bytes: int = 5 * 1024**3
+    reserve_bytes: int = 256 * 1024**2
+    warning_hours: float = 4.0
+    critical_hours: float = 1.0
+    checkpoint_interval: float = 1.0
 
     @classmethod
     def from_env(cls):
@@ -140,7 +146,22 @@ class AgentConfig:
         if not agent_state_root.is_absolute():
             raise ValueError("AGENT_STATE_ROOT debe ser una ruta absoluta")
 
+        autonomy = float(os.getenv("AUTONOMY_HOURS", "24"))
+        budget = int(os.getenv("WAV_BUDGET_BYTES", str(5 * 1024**3)))
+        reserve = int(os.getenv("CLOSE_RESERVE_BYTES", str(256 * 1024**2)))
+        warning = float(os.getenv("STORAGE_WARNING_HOURS", "4"))
+        critical = float(os.getenv("STORAGE_CRITICAL_HOURS", "1"))
+        checkpoint = float(os.getenv("CHECKPOINT_INTERVAL", "1"))
+        import math
+        if (not all(math.isfinite(v) for v in (autonomy, warning, critical, checkpoint))
+                or min(autonomy, budget, reserve, warning, critical, checkpoint) <= 0
+                or critical > warning or checkpoint > 1
+                or budget < 32000 * duration / (duration - overlap) * autonomy * 3600):
+            raise ValueError("INVALID_STORAGE_POLICY")
+
         return cls(
+            autonomy_hours=autonomy, wav_budget_bytes=budget, reserve_bytes=reserve,
+            warning_hours=warning, critical_hours=critical, checkpoint_interval=checkpoint,
             websocket_url=os.getenv("PSYCODE_WEBSOCKET_URL", backend_url.replace("https://", "wss://").replace("http://", "ws://") + "/ws/v1/agents"),
             reconnect_max=float(os.getenv("RECONNECT_MAX", "30")),
             max_clock_skew=float(os.getenv("MAX_CLOCK_SKEW", "30")),

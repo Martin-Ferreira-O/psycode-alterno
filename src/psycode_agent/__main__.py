@@ -42,8 +42,9 @@ def main():
     journal = CommandJournal(state_root(config), config.box_id)
     store = FragmentStore(state_root(config) / "fragments")
     if args.action in {"status", "diagnose"}:
+        from .storage_guard import StorageGuard
         result = {"box": config.box_id, "pending": len(store.pending()),
-                  "recovery": journal.unresolved_sessions()}
+                  "recovery": journal.unresolved_sessions(), "storage": StorageGuard(config).check()}
         if args.action == "diagnose":
             import shutil
             result.update(ffmpeg=shutil.which("ffmpeg") is not None, ffprobe=shutil.which("ffprobe") is not None)
@@ -75,12 +76,20 @@ def main():
         if args.action == "retry-uploads":
             from .backend_client import BackendClient
             from .upload_queue import UploadQueue
+            from .upload_worker import UploadWorker
+            from .session_state import SessionState
             validate_config(config)
             control = WebSocketControl(config)
             try:
                 # Reenviar ACK pendientes y negociar antes de tocar los manifiestos.
                 ready = control.open()
                 effective = replace(config, audio_v2="audio.v2" in ready["capabilities"])
+                for local in SessionState(config).pending():
+                    try:
+                        store.recover_session(local["session_id"])
+                    except Exception:
+                        # Los dañados conservan evidencia; otras sesiones continúan.
+                        continue
                 pending = store.pending()
                 if not effective.audio_v2 and any("temporal" in item["metadata"] for item in pending):
                     raise RuntimeError("AUDIO_V2_NOT_NEGOTIATED")
@@ -90,36 +99,34 @@ def main():
                     m["attempts"] = 0
                     m.pop("operational_status", None)
                     store._write_metadata(item["metadata_path"], m)
-                print(UploadQueue(store, BackendClient(effective)).process_pending())
+                queue = UploadQueue(store, BackendClient(effective))
+                worker = UploadWorker(queue)
+                worker._sync_local_ends()
+                print(queue.process_pending())
             finally:
                 control.close()
             return
-        # Recuperación conservadora: parar OBS, notificar interrupción, recibir
-        # la orden real de detención y confirmar la secuencia generada.
+        # Reconcilia estado propio y OBS; nunca crea una autorización local.
+        from .agent_loop import AgentLoop
+        from .backend_client import BackendClient
+        from .upload_queue import UploadQueue
+        from .upload_worker import UploadWorker
+        from .session_state import SessionState
         validate_config(config)
         control = WebSocketControl(config)
         try:
-            control.open()
-            controller = OBSController(config)
-            controller.connect()
-            controller.stop_capture()
-            controller.disconnect()
-            sessions = {r["session_id"] for r in journal.unresolved_sessions()}
-            for sid in sessions:
-                control.interrupted(config.box_id, UUID(sid))
-            state = control.sync()
+            ready = control.open()
+            effective = replace(config, audio_v2="audio.v2" in ready["capabilities"])
+            loop = AgentLoop(effective, control)
+            loop.check_startup_recovery()
+            # Permite enriquecer un fin desconocido después de una reparación explícita.
+            for local in SessionState(config).pending():
+                loop.coordinator._local_end(UUID(local["session_id"]))
             for command in control.commands(config.box_id):
-                if command.kind != "detencion":
-                    continue
-                saved = journal.get(command.command_id)
-                if saved is None or saved["state"] == "prepared":
-                    journal.prepare(command)
-                    from datetime import datetime, timezone
-                    journal.mark_executed(command, datetime.now(timezone.utc), store.last_sequence(command.session_id))
-                saved = journal.get(command.command_id)
-                control.acknowledge(config.box_id, command.command_id, last_sequence=saved["last_sequence"],
-                                    occurred_at=instant(saved["occurred_at"]))
-                journal.mark_acknowledged(command)
+                if command.kind == "detencion":
+                    loop.coordinator.handle_command(command)
+            worker = UploadWorker(UploadQueue(store, BackendClient(effective)))
+            worker._sync_local_ends()
             print(json.dumps({"remaining": journal.unresolved_sessions()}))
         finally:
             control.close()

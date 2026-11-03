@@ -1,10 +1,11 @@
 
 import json
 import os
+import wave
 from pathlib import Path
 from uuid import UUID
 
-from psycode_agent.filesystem import open_private, private_directory
+from psycode_agent.filesystem import private_directory, atomic_write_json, durable_unlink, open_private
 
 class FragmentStoreError(Exception):
     """Error al gestionar el estado local de un fragmento."""
@@ -17,21 +18,15 @@ class FragmentStore:
 
     def _write_metadata(self, path: Path, metadata: dict):
         """Guardar cambios sin reemplazar un JSON con datos parciales."""
-        temporary = path.with_name(path.name + ".part")
-
-        with os.fdopen(open_private(temporary, os.O_CREAT | os.O_TRUNC | os.O_RDWR),
-                       "w", encoding="utf-8") as file:
-            json.dump(metadata, file, indent=2)
-            file.flush()
-            os.fsync(file.fileno())
-
-        os.replace(temporary, path)
+        atomic_write_json(path, metadata)
 
     def _read_metadata(self, metadata_path: Path):
         try:
-            with metadata_path.open("r", encoding="utf-8") as file:
+            with os.fdopen(open_private(metadata_path, os.O_RDONLY), "r", encoding="utf-8") as file:
                 metadata = json.load(file)
         except (OSError, ValueError) as exc:
+            from .recovery import preserve_on_storage_failure
+            preserve_on_storage_failure(exc)
             raise FragmentStoreError(
                 "No se pudo leer el manifiesto"
             ) from exc
@@ -45,36 +40,38 @@ class FragmentStore:
         """Recuperar fragmentos pendientes después de reiniciar."""
         fragments = []
 
-        for metadata_path in self.root.glob("*/*.json"):
-            metadata = self._read_metadata(metadata_path)
-
-            if metadata.get("status", "pending") == "accepted":
+        from .recovery import quarantine, validate_identity, _valid_wav
+        # Aislar una sesión dañada sin detener el escaneo de las restantes.
+        sessions = {}
+        for metadata_path in sorted(self.root.glob("*/*.json")):
+            if metadata_path.parent.is_symlink() or metadata_path.parent.name == "quarantine" or (metadata_path.parent / ".quarantined").exists():
                 continue
-
-            sequence = metadata.get("sequence")
-            if type(sequence) is not int or sequence < 0:
-                raise FragmentStoreError("Secuencia local inválida")
-
-            filename = f"{sequence:06d}.wav"
-
-            if metadata.get("filename") != filename:
-                raise FragmentStoreError(
-                    "Nombre de fragmento inconsistente"
-                )
-
-            audio_path = metadata_path.parent / filename
-
-            if not audio_path.is_file():
-                raise FragmentStoreError(
-                    "Falta un WAV pendiente"
-                )
-
-            fragments.append({
-                "metadata_path": metadata_path,
-                "audio_path": audio_path,
-                "metadata": metadata,
-            })
-
+            try:
+                metadata = self._read_metadata(metadata_path)
+                sequence = metadata.get("sequence")
+                validate_identity(metadata, metadata_path.parent, sequence)
+                filename = f"{sequence:06d}.wav"
+                if metadata_path.name != f"{sequence:06d}.json" or metadata.get("filename") != filename:
+                    raise FragmentStoreError("Nombre de fragmento inconsistente")
+                if metadata.get("status", "pending") == "accepted":
+                    # Recibo ya durable: limpieza pendiente tras una caída.
+                    audio_path = metadata_path.parent / filename
+                    if audio_path.exists():
+                        self._validate_receipt(metadata, metadata.get("receipt", {}), audio_path)
+                        durable_unlink(audio_path)
+                    continue
+                audio_path = metadata_path.parent / filename
+                _valid_wav(audio_path, metadata)
+                sessions.setdefault(metadata_path.parent, []).append({
+                    "metadata_path": metadata_path, "audio_path": audio_path, "metadata": metadata,
+                })
+            except (FragmentStoreError, ValueError, TypeError, KeyError, OSError, wave.Error, EOFError) as exc:
+                from .recovery import preserve_on_storage_failure
+                preserve_on_storage_failure(exc)
+                quarantine(metadata_path.parent, [metadata_path], "LOCAL_FRAGMENT_INVALID")
+                sessions.pop(metadata_path.parent, None)
+        fragments = [item for folder, items in sessions.items()
+                     if not (folder / ".quarantined").exists() for item in items]
         return sorted(
             fragments,
             key=lambda item: (
@@ -111,6 +108,22 @@ class FragmentStore:
         sequence = metadata["sequence"]
         audio_path = path.parent / f"{sequence:06d}.wav"
 
+        self._validate_receipt(metadata, receipt, audio_path)
+
+        metadata["status"] = "accepted"
+        metadata["receipt"] = receipt
+
+        # Primero persistir la confirmación.
+        self._write_metadata(path, metadata)
+
+        # Solo después retirar el audio.
+        durable_unlink(audio_path)
+
+        return metadata
+
+    @staticmethod
+    def _validate_receipt(metadata, receipt, audio_path):
+        sequence = metadata["sequence"]
         if (
             receipt.get("estado") != "aceptado"
             or receipt.get("box") != metadata["box"]
@@ -126,16 +139,14 @@ class FragmentStore:
                 "La confirmación no coincide con el fragmento"
             )
 
-        metadata["status"] = "accepted"
-        metadata["receipt"] = receipt
 
-        # Primero persistir la confirmación.
-        self._write_metadata(path, metadata)
-
-        # Solo después retirar el audio.
-        audio_path.unlink()
-
-        return metadata
+    def recover_session(self, session_id):
+        from .recovery import recover_session
+        folder = self.root / str(UUID(str(session_id)))
+        report = recover_session(folder)
+        if (folder / ".quarantined").exists():
+            raise FragmentStoreError("LOCAL_SESSION_QUARANTINED")
+        return report
 
     def last_sequence(self, session_id: str | UUID) -> int:
         """
@@ -156,6 +167,8 @@ class FragmentStore:
         if not folder.exists():
             return -1
 
+        if (folder / ".quarantined").exists():
+            raise FragmentStoreError("LOCAL_SESSION_QUARANTINED")
         last = -1
 
         for metadata_path in folder.glob("*.json"):

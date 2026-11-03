@@ -83,8 +83,8 @@ class RestartRecoveryTests(unittest.TestCase):
 
             queue = UploadQueue(store, failing_client)
 
-            with self.assertRaises(FragmentUploadError):
-                queue.process_pending()
+            self.assertEqual(queue.process_pending(), 0)
+            self.assertTrue(queue.transient_failure)
 
             self.assertTrue(wav_path.exists())
             self.assertEqual(

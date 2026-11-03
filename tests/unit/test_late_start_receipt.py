@@ -36,8 +36,7 @@ def test_late_start_receipt_cannot_reactivate_stopped_or_failed_capture(reason):
             coord.capture_error = RuntimeError("synthetic capture failure")
     control.acknowledge.side_effect = ack
     try:
-        with pytest.raises(RuntimeError, match="AGENT_START_INTERRUPTED"):
-            coord.handle_command(command)
+        assert coord.handle_command(command) == command.session_id
         assert coord.session_id is None
         assert not runner.authorization_confirmed.is_set()
         controller.start_capture.assert_called_once()

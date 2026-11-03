@@ -2,12 +2,12 @@
 
 import json
 import os
-import tempfile
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
-from psycode_agent.filesystem import private_directory
+from psycode_agent.filesystem import (private_directory, atomic_write_json, durable_replace,
+                                      durable_unlink, open_private, file_mutation_lock)
 
 class CommandJournal:
     """Conserva el estado de cada orden en archivos JSON."""
@@ -23,39 +23,121 @@ class CommandJournal:
         command_id = UUID(str(command_id))
         return self.root / f"{command_id}.json"
 
+    @staticmethod
+    def _load(path):
+        with os.fdopen(open_private(path, os.O_RDONLY), "r", encoding="utf-8") as stream:
+            return json.load(stream)
+
     def _write(self, command_id, data):
         """Escritura atomica para evitar JSON parcialmente escrito."""
-        destination = self._path(command_id)
-        temporary = None
+        path = self._path(command_id)
+        with file_mutation_lock(path):
+            if path.exists():
+                current = self._load(path)
+                rank = {"prepared": 0, "executed": 1, "acknowledged": 2}
+                if (current.get("session_id") == data.get("session_id")
+                        and rank.get(current.get("state"), -1) > rank.get(data.get("state"), -1)):
+                    return
+            atomic_write_json(path, data)
 
+    @staticmethod
+    def _validate(data, command_id, box):
+        if (not isinstance(data, dict) or data.get("command_id") != str(command_id)
+                or data.get("box") != box or data.get("kind") not in {"inicio", "detencion"}
+                or data.get("state") not in {"prepared", "executed", "acknowledged"}
+                or str(UUID(data["session_id"])) != data["session_id"]):
+            raise ValueError("AGENT_JOURNAL_INVALID")
+        for key in ("scheduled_start", "scheduled_end"):
+            instant = datetime.fromisoformat(data[key])
+            if instant.tzinfo is None or instant.utcoffset() is None:
+                raise ValueError("AGENT_JOURNAL_INVALID")
+        if data["state"] != "prepared":
+            instant = datetime.fromisoformat(data["occurred_at"])
+            if instant.tzinfo is None or instant.utcoffset() is None:
+                raise ValueError("AGENT_JOURNAL_INVALID")
+            if data["kind"] == "detencion" and (type(data.get("last_sequence")) is not int
+                                                  or data["last_sequence"] < -1):
+                raise ValueError("AGENT_JOURNAL_INVALID")
+        return data
+
+    def _quarantine(self, path, data=None):
+        folder = self.root / "quarantine"
+        private_directory(folder)
+        target = folder / path.name
+        suffix = 0
+        while target.exists():
+            suffix += 1
+            target = folder / f"{path.name}.{suffix}"
+        durable_replace(path, target)
+        # Un UUID legible permite bloquear solo esa sesión; nunca habilita captura.
         try:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=self.root,
-                prefix=".pending-",
-                suffix=".tmp",
-                delete=False,
-            ) as file:
-                temporary = Path(file.name)
-                json.dump(data, file, ensure_ascii=False, indent=2)
-                file.flush()
-                os.fsync(file.fileno())
+            session_id = str(UUID(data["session_id"]))
+        except (ValueError, KeyError, TypeError):
+            return
+        atomic_write_json(folder / f"{session_id}.blocked", {"session_id": session_id})
 
-            os.replace(temporary, destination)
+    @property
+    def has_quarantined(self):
+        return (self.root / "quarantine").exists() and any((self.root / "quarantine").iterdir())
 
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+    def recover(self):
+        # Compatibilidad con temporales de versiones previas y el nombre actual.
+        for path in sorted(self.root.glob("*.json.part")) + sorted(self.root.glob(".pending-*.tmp")):
+            data = None
+            try:
+                data = self._load(path)
+                cid = UUID(data["command_id"])
+                self._validate(data, cid, self.root.name)
+                destination = self._path(cid)
+                if not destination.exists():
+                    durable_replace(path, destination)
+                    continue
+                old = self._load(destination)
+                self._validate(old, cid, self.root.name)
+                if any(old.get(k) != data.get(k) for k in
+                       ("command_id", "session_id", "box", "kind", "scheduled_start", "scheduled_end")):
+                    raise ValueError("AGENT_JOURNAL_CONFLICT")
+                rank = {"prepared": 0, "executed": 1, "acknowledged": 2}
+                if rank[data["state"]] > rank[old["state"]]:
+                    if old["state"] != "prepared" and any(old.get(k) != data.get(k)
+                            for k in ("occurred_at", "last_sequence")):
+                        raise ValueError("AGENT_JOURNAL_CONFLICT")
+                    durable_replace(path, destination)
+                else:
+                    durable_unlink(path)
+            except (ValueError, TypeError, KeyError, OSError) as exc:
+                from .recovery import preserve_on_storage_failure
+                preserve_on_storage_failure(exc)
+                if path.exists():
+                    self._quarantine(path, data)
+        # Validar todas las entradas para que una corrupta no detenga otras sesiones.
+        for _ in self._records():
+            pass
 
     def get(self, command_id):
         path = self._path(command_id)
-
+        if (self.root / "quarantine" / path.name).exists():
+            raise RuntimeError("AGENT_JOURNAL_INVALID")
         if not path.exists():
             return None
+        data = None
+        try:
+            data = self._load(path)
+            return self._validate(data, UUID(str(command_id)), self.root.name)
+        except (ValueError, TypeError, KeyError, OSError) as exc:
+            from .recovery import preserve_on_storage_failure
+            preserve_on_storage_failure(exc)
+            self._quarantine(path, data)
+            raise RuntimeError("AGENT_JOURNAL_INVALID") from exc
 
-        with path.open("r", encoding="utf-8") as file:
-            return json.load(file)
+    def _records(self):
+        for path in sorted(self.root.glob("*.json")):
+            try:
+                yield self.get(UUID(path.stem))
+            except (RuntimeError, ValueError):
+                if path.exists():
+                    self._quarantine(path)
+
 
     def prepare(self, command):
         """Registra la intencion antes de ejecutar OBS."""
@@ -179,10 +261,11 @@ class CommandJournal:
     def start_confirmed(self, session_id):
         """Solo un inicio con ACK durable habilita los envíos de esa sesión."""
         session_id = str(UUID(str(session_id)))
-        for path in self.root.glob("*.json"):
-            data = self.get(path.stem)
+        records = list(self._records())
+        if (self.root / "quarantine" / f"{session_id}.blocked").exists():
+            return False
+        for data in records:
             if (isinstance(data, dict)
-                    and data.get("command_id") == path.stem
                     and data.get("box") == self.root.name
                     and data.get("session_id") == session_id
                     and data.get("kind") == "inicio"
@@ -193,10 +276,10 @@ class CommandJournal:
     def stop_requested(self, session_id):
         """Una intención central de corte impide reabrir la misma sesión."""
         session_id = str(UUID(str(session_id)))
-        for path in self.root.glob("*.json"):
-            data = self.get(path.stem)
+        if (self.root / "quarantine" / f"{session_id}.blocked").exists():
+            return True
+        for data in self._records():
             if (isinstance(data, dict)
-                    and data.get("command_id") == path.stem
                     and data.get("box") == self.root.name
                     and data.get("session_id") == session_id
                     and data.get("kind") == "detencion"):
@@ -206,41 +289,7 @@ class CommandJournal:
     def unresolved_sessions(self):
         """Identifica sesiones persistidas sin una detencion ejecutada."""
 
-        records = []
-
-        for path in sorted(self.root.glob("*.json")):
-            try:
-                command_id = UUID(path.stem)
-
-                with path.open("r", encoding="utf-8") as file:
-                    data = json.load(file)
-
-                if not isinstance(data, dict):
-                    raise ValueError("El registro no es un objeto")
-
-                if (
-                    data.get("command_id") != str(command_id)
-                    or data.get("box") != self.root.name
-                    or data.get("kind") not in ("inicio", "detencion")
-                    or data.get("state") not in (
-                        "prepared",
-                        "executed",
-                        "acknowledged",
-                    )
-                ):
-                    raise ValueError("Datos inconsistentes")
-
-                session_id = str(UUID(data["session_id"]))
-
-                if data["session_id"] != session_id:
-                    raise ValueError("UUID de sesion invalido")
-
-            except (ValueError, TypeError, KeyError, OSError) as exc:
-                raise RuntimeError(
-                    "AGENT_JOURNAL_INVALID"
-                ) from exc
-
-            records.append(data)
+        records = list(self._records())
 
         # Una detencion ejecutada indica que OBS fue detenido.
         completed_sessions = {

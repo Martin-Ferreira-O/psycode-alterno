@@ -122,7 +122,9 @@ def test_stop_command_cuts_obs_while_start_ack_is_blocked():
         release_ack.set()
         thread.join(3)
         coord.shutdown_after_control_failure()
-    assert errors == ['AGENT_START_INTERRUPTED']
+    assert errors == []
+    assert coord.session_id is None
+    assert not runner.authorization_confirmed.is_set()
 
 
 def test_start_delivered_after_stop_cannot_reopen_same_session(tmp_path):

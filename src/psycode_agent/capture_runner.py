@@ -40,7 +40,7 @@ class CaptureRunner:
             return original_process()
         self.queue.process_pending = confirmed_uploads
         self.stop_event = threading.Event()
-        self.worker = UploadWorker(self.queue, on_failure=self.stop)
+        self.worker = UploadWorker(self.queue)
 
     def run(
         self,
@@ -70,18 +70,11 @@ class CaptureRunner:
             )
         finally:
             self.capture_finished.set()
-            worker_stopped = self.worker.finish(timeout=20)
-
-        if not worker_stopped:
-            raise RuntimeError(
-                "El worker de envío no terminó"
-            )
-
-        if self.worker.failure is not None:
-            raise RuntimeError(
-                f"Fallo técnico del worker: "
-                f"{self.worker.failure}"
-            )
+            if getattr(self.config, "autonomous", False):
+                # El subidor global conserva los pendientes; cerrar captura no espera HTTPS.
+                self.worker.stop(timeout=0)
+            else:
+                self.worker.finish(timeout=20)
 
         return output
 

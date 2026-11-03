@@ -62,6 +62,7 @@ class AgentLoop:
 
         self._last_heartbeat_at = None
         self._heartbeat_session_id = None
+        self.capture_allowed = True
 
 
     def check_startup_recovery(self):
@@ -74,56 +75,35 @@ class AgentLoop:
 
         unresolved = journal.unresolved_sessions()
 
-        if unresolved:
-            sessions = sorted(
-                {item["session_id"] for item in unresolved}
-            )
-
-            raise RuntimeError(
-                "AGENT_RECOVERY_REQUIRED: "
-                + ", ".join(sessions)
-            )
-
-        # Comprobar OBS antes de aceptar nuevas sesiones.
-        controller = self.coordinator.controller
-
+        # La reconciliación corta restos físicos y conserva todos los pendientes.
+        # Un registro corrupto jamás se interpreta como autorización nueva.
         try:
-            controller.connect()
-            status = controller.status()
-
+            self.coordinator.reconcile_startup(unresolved)
+        except RuntimeError:
+            raise
         except Exception as exc:
-            raise RuntimeError(
-                "AGENT_OBS_STATUS_UNAVAILABLE"
-            ) from exc
-
-        finally:
-            try:
-                controller.disconnect()
-            except Exception as exc:
-                raise RuntimeError(
-                    "AGENT_OBS_DISCONNECT_FAILED"
-                ) from exc
-
-        if (
-            not isinstance(status, dict)
-            or not isinstance(status.get("recording"), bool)
-            or not isinstance(status.get("streaming"), bool)
-        ):
-            raise RuntimeError("AGENT_OBS_STATUS_INVALID")
-
-        if status["recording"] or status["streaming"]:
-            raise RuntimeError("AGENT_OBS_BUSY_STARTUP")
-
-        return []
+            raise RuntimeError("AGENT_OBS_STATUS_UNAVAILABLE") from exc
+        return unresolved
 
 
     def tick(self):
         """Consulta ordenes y comunica actividad de la sesion."""
 
-        self.coordinator.retry_pending_confirmation()
+        pending_error = None
+        try:
+            self.coordinator.retry_pending_confirmation()
+        except (ConnectionError, TimeoutError, OSError) as exc:
+            pending_error = exc
         orders = self.control.commands(self.config.box_id)
 
         for command in orders:
+            if not self.capture_allowed and command.kind == "inicio":
+                if self.coordinator.journal is not None:
+                    self.coordinator.journal.prepare(command)
+                self.control.acknowledge(self.config.box_id, command.command_id,
+                    success=False, error_code="AGENT_START_FAILED",
+                    occurred_at=self.coordinator._now())
+                continue
             self.coordinator.handle_command(command)
 
         session_id = self.coordinator.session_id
@@ -131,6 +111,8 @@ class AgentLoop:
         if session_id is None:
             self._last_heartbeat_at = None
             self._heartbeat_session_id = None
+            if pending_error is not None:
+                raise pending_error
             return
 
         now = self.clock()
@@ -145,6 +127,8 @@ class AgentLoop:
         ):
             self.coordinator.heartbeat()
             self._last_heartbeat_at = self.clock()
+        if pending_error is not None:
+            raise pending_error
 
     def run(self, stop_event=None):
         """Ejecuta el ciclo y tolera fallos temporales de transporte."""
@@ -177,11 +161,8 @@ class AgentLoop:
                     httpx.RequestError,
                 ) as exc:
                     consecutive_failures += 1
-                    if consecutive_failures >= self.max_control_failures:
-                        raise RuntimeError(
-                            "Transporte de control no disponible "
-                            "tras agotar los reintentos"
-                        ) from exc
+                    # La vigilancia local del término autorizado sigue activa.
+                    # El transporte puede recuperarse sin terminar la captura.
                 else:
                     consecutive_failures = 0
 

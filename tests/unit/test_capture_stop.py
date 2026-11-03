@@ -1,5 +1,6 @@
 
 import threading
+import tempfile
 import subprocess
 import unittest
 
@@ -54,8 +55,11 @@ class FakeProcess:
 class CaptureStopTests(unittest.TestCase):
 
     def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
         self.config = SimpleNamespace(
             box_id="box-5",
+            agent_state_root=temporary.name,
             stream_url="rtsp://127.0.0.1/test",
             chunk_duration=10,
             chunk_overlap=1,
