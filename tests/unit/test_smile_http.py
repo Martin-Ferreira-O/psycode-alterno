@@ -1,0 +1,273 @@
+"""Protocolo Smile sintético; sin navegador, red ni credenciales reales."""
+from datetime import date
+import json
+import os
+from pathlib import Path
+import ssl
+from types import SimpleNamespace
+from urllib.parse import parse_qs
+
+import httpx
+from jsonschema import Draft202012Validator, FormatChecker
+import pytest
+
+from psycode_agent import smile_http, smile_scraper
+from psycode_agent.smile import SmileCollector
+
+BASE = 'https://smile.example.test/providencia/usmile/index.php/'
+DAY = date(2030, 4, 5)
+LOGIN = '<form method="post"><input name="login"><input type="password" name="password"><input type="hidden" name="token" value="synthetic"></form>'
+ROOT = Path(__file__).parents[2]
+
+
+def agenda(selected='8', rows='', *, table=True):
+    form = '<form id="buscar" method="post"><input name="token" value="agenda-token"><select name="clinicafisica">'
+    for box, internal in smile_scraper.BOX_IDS.items():
+        form += f'<option value="{internal}" {"selected" if internal == selected else ""}>BOX DE ATENCIÓN {box}</option>'
+    form += '</select></form>'
+    if not table:
+        return form
+    return form + ('<table><thead><tr><th>FECHA</th><th>HORA</th><th>DUR</th>'
+                   '<th>A</th><th>B</th><th>C</th><th>D</th><th>ESTATUS</th></tr></thead>'
+                   f'<tbody id="citas">{rows}</tbody></table>')
+
+
+def row(identifier='synthetic-id', day='05/04/2030', duration='01:30'):
+    return (f'<tr class="row_table"><td>{day}</td><td>09:00</td><td>{duration}</td>'
+            '<td>synthetic ignored</td><td></td><td></td><td></td><td>CONFIRMADA'
+            f'<input class="n_cita" value="{identifier}"><input class="estatus" value="C"></td></tr>')
+
+
+@pytest.fixture(autouse=True)
+def environment(monkeypatch):
+    for name in list(os.environ):
+        if name.startswith('SMILE_'):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv('SMILE_URL', BASE)
+    monkeypatch.setenv('SMILE_USER', 'synthetic-user')
+    monkeypatch.setenv('SMILE_PASSWORD', 'synthetic-${literal}')
+
+
+def args(tmp_path, **kwargs):
+    return SimpleNamespace(url=None, boxes=[3, 4], ca_file=None, formato='json', salida=tmp_path / 'report.json',
+                           env_file=tmp_path / 'missing.env', **kwargs)
+
+
+def install_transport(monkeypatch, handler):
+    real_client = httpx.Client
+    monkeypatch.setattr(smile_http.httpx, 'Client', lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+
+
+def test_full_http_session_preserves_scope_ids_and_contract(monkeypatch, tmp_path):
+    calls = []
+    def handler(req):
+        calls.append(req)
+        if len(calls) == 1:
+            return httpx.Response(200, text=LOGIN, headers={'Set-Cookie': 'sid=synthetic; Path=/; Secure'})
+        assert 'sid=synthetic' in req.headers['Cookie']
+        assert 'Chrome/' in req.headers['User-Agent']
+        values = parse_qs(req.content.decode())
+        if len(calls) == 2:
+            assert values == {'login': ['SYNTHETIC-USER'], 'password': ['SYNTHETIC-${LITERAL}'], 'token': ['synthetic']}
+            return httpx.Response(302, headers={'Location': BASE + 'admin'})
+        if req.method == 'GET':
+            return httpx.Response(200, text=agenda(table=False))
+        box_id = values['clinicafisica'][0]
+        assert values == {'token': ['agenda-token'], 'excel': ['0'], 'imprimir': ['0'], 'recargar': ['1'],
+                          'clinicafisica': [box_id], 'fecha1': [DAY.isoformat()], 'fecha2': [DAY.isoformat()]}
+        return httpx.Response(200, text=agenda(box_id, row('id-' + box_id)))
+    install_transport(monkeypatch, handler)
+    result = smile_scraper.scrape(args(tmp_path), DAY, DAY)
+    assert [r['box'] for r in result] == [3, 4]
+    assert [r['smile_cita_id'] for r in result] == ['id-8', 'id-9']
+    assert all(r['duracion_minutos'] == 90 for r in result)
+    schema = json.loads((ROOT / 'contracts/smile-native-v1.schema.json').read_text())
+    Draft202012Validator(schema, format_checker=FormatChecker()).validate(result)
+    assert len(calls) == 6  # Login GET/POST, redirect, selector y dos POST.
+
+
+def test_excel_posts_export_fields_and_returns_original_bytes(monkeypatch, tmp_path):
+    raw = (ROOT / 'contracts/smile-synthetic.xlsx').read_bytes()
+    calls = []
+    def handler(req):
+        calls.append(req)
+        if len(calls) == 1:
+            return httpx.Response(200, text=LOGIN)
+        if len(calls) == 2:
+            return httpx.Response(200, text='<html>Inicio</html>')
+        if req.method == 'GET':
+            return httpx.Response(200, text=agenda(table=False))
+        values = parse_qs(req.content.decode())
+        assert values['excel'] == ['1'] and values['clinicafisica'] == ['8']
+        assert values['fecha1'] == values['fecha2'] == [DAY.isoformat()]
+        return httpx.Response(200, content=raw)
+    install_transport(monkeypatch, handler)
+    options = args(tmp_path)
+    options.boxes, options.formato, options.salida = [3], 'xlsx', tmp_path / 'report.xlsx'
+    monkeypatch.setattr(smile_scraper, 'arguments', lambda: SimpleNamespace(**vars(options), fecha=DAY.isoformat(), hasta=None))
+    assert smile_scraper.main() == 0
+    assert options.salida.read_bytes() == raw
+    assert not list(tmp_path.glob('*.part'))
+    if os.name != 'nt':
+        assert options.salida.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize('body', [b'<html>Error</html>', b'PKtruncated', LOGIN.encode()])
+def test_excel_rejects_html_corruption_and_expired_session(monkeypatch, body):
+    install_transport(monkeypatch, lambda req: httpx.Response(200, content=body))
+    with smile_http.SmileClient(BASE) as client, pytest.raises(smile_http.ScraperError):
+        client.query(BASE, {}, '8', DAY, DAY, excel=True)
+
+
+@pytest.mark.parametrize('target', ['https://other.example.test/', 'http://smile.example.test/', 'https://user:secret@smile.example.test/'])
+def test_redirect_cannot_send_cookie_or_password_to_unsafe_target(monkeypatch, target):
+    calls = []
+    def handler(req):
+        calls.append(req)
+        return httpx.Response(307, headers={'Location': target, 'Set-Cookie': 'sid=synthetic'})
+    install_transport(monkeypatch, handler)
+    with smile_http.SmileClient(BASE) as client, pytest.raises(smile_http.ScraperError):
+        client.request(BASE, {'password': 'synthetic'})
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize('method,action', [('get', ''), ('post', 'https://other.example.test/')])
+def test_login_form_rejects_unsafe_method_or_action(monkeypatch, method, action):
+    calls = []
+    def handler(req):
+        calls.append(req)
+        return httpx.Response(200, text=LOGIN.replace('method="post"', f'method="{method}" action="{action}"'))
+    install_transport(monkeypatch, handler)
+    with smile_http.SmileClient(BASE) as client, pytest.raises(smile_http.ScraperError):
+        client.login('synthetic', 'synthetic')
+    assert len(calls) == 1
+
+
+def test_login_rejection_is_not_retried(monkeypatch):
+    calls = []
+    def handler(req):
+        calls.append(req)
+        return httpx.Response(200, text=LOGIN)
+    install_transport(monkeypatch, handler)
+    with smile_http.SmileClient(BASE) as client, pytest.raises(smile_http.ScraperError):
+        client.login('synthetic', 'synthetic')
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize('error', [503, httpx.ReadTimeout('synthetic')])
+def test_temporary_errors_are_bounded_and_sanitized(monkeypatch, error):
+    calls = []
+    def handler(req):
+        calls.append(req)
+        if isinstance(error, Exception):
+            raise error
+        return httpx.Response(error, text='synthetic private response')
+    install_transport(monkeypatch, handler)
+    monkeypatch.setattr(smile_http.time, 'sleep', lambda seconds: None)
+    with smile_http.SmileClient(BASE) as client, pytest.raises(smile_http.ScraperError) as exc:
+        client.request(BASE, attempts=3)
+    assert len(calls) == 3 and 'private' not in str(exc.value)
+
+
+def test_response_size_is_bounded(monkeypatch):
+    install_transport(monkeypatch, lambda req: httpx.Response(200, content=b'12345'))
+    monkeypatch.setattr(smile_http, 'MAX_RESPONSE_BYTES', 4)
+    with smile_http.SmileClient(BASE) as client, pytest.raises(smile_http.ScraperError):
+        client.request(BASE)
+
+
+@pytest.mark.parametrize('data', [
+    agenda('9', row()), agenda('8', row(duration='01:99')), agenda('8', row(day='06/04/2030')),
+    agenda('8', row() + row()), agenda('8', '<tr><td>unexpected</td></tr>'),
+    agenda('8', row()).replace('<th>ESTATUS</th>', '<th>CHANGED</th>'),
+    agenda('8', row()).replace('class="n_cita"', 'class="changed"'),
+    '<html>Error</html>', LOGIN,
+])
+def test_unexpected_or_foreign_rows_cannot_become_valid_agenda(data):
+    with pytest.raises(smile_http.ScraperError):
+        smile_scraper.normalize_rows(smile_scraper.parse_rows(data.encode(), '8'), 3, DAY, DAY)
+
+
+def test_empty_agenda_requires_correct_form_and_selected_box():
+    assert smile_scraper.parse_rows(agenda(table=False).encode(), '8') == []
+    with pytest.raises(smile_http.ScraperError):
+        smile_scraper.parse_rows(agenda('9', table=False).encode(), '8')
+
+
+def test_missing_or_reassigned_box_is_rejected_before_export(monkeypatch):
+    html = agenda(table=False).replace('BOX DE ATENCIÓN 3', 'BOX TELEMATICO 3')
+    install_transport(monkeypatch, lambda req: httpx.Response(200, text=html))
+    with smile_http.SmileClient(BASE) as client, pytest.raises(smile_http.ScraperError):
+        client.agenda({3: '8'})
+
+
+def test_failed_second_box_does_not_publish_file_or_agenda(monkeypatch, tmp_path):
+    calls = []
+    def handler(req):
+        calls.append(req)
+        if len(calls) == 1:
+            return httpx.Response(200, text=LOGIN)
+        if len(calls) == 2:
+            return httpx.Response(200, text='Inicio')
+        if req.method == 'GET':
+            return httpx.Response(200, text=agenda(table=False))
+        values = parse_qs(req.content.decode())
+        return httpx.Response(200, text=agenda('8', row()) if values['clinicafisica'] == ['8'] else LOGIN)
+    install_transport(monkeypatch, handler)
+    options = args(tmp_path)
+    monkeypatch.setattr(smile_scraper, 'arguments', lambda: SimpleNamespace(**vars(options), fecha=DAY.isoformat(), hasta=None))
+    assert smile_scraper.main() == 1
+    assert not options.salida.exists()
+
+
+def test_tls_bypass_and_invalid_ca_fail_before_login(monkeypatch, tmp_path):
+    monkeypatch.setenv('SMILE_IGNORE_HTTPS_ERRORS', 'true')
+    with pytest.raises(smile_http.ScraperError):
+        smile_scraper.scrape(args(tmp_path), DAY, DAY)
+    monkeypatch.delenv('SMILE_IGNORE_HTTPS_ERRORS')
+    monkeypatch.setenv('SMILE_CA_FILE', str(tmp_path / 'missing.pem'))
+    with pytest.raises(smile_http.ScraperError):
+        smile_scraper.scrape(args(tmp_path), DAY, DAY)
+
+
+def test_custom_ca_preserves_certificate_and_hostname_verification(monkeypatch, tmp_path):
+    context = ssl.create_default_context()
+    supplied = []
+    monkeypatch.setenv('SMILE_CA_FILE', '/synthetic/ca.pem')
+    monkeypatch.setattr(smile_scraper.ssl, 'create_default_context', lambda **kw: supplied.append(kw) or context)
+    class Client:
+        def __init__(self, base, **kwargs):
+            assert kwargs['verify'] is context
+            assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
+        def __enter__(self):
+            raise smile_http.ScraperError('synthetic stop before network')
+        def __exit__(self, *args):
+            pass
+    monkeypatch.setattr(smile_scraper, 'SmileClient', Client)
+    with pytest.raises(smile_http.ScraperError):
+        smile_scraper.scrape(args(tmp_path), DAY, DAY)
+    assert supplied == [{'cafile': '/synthetic/ca.pem'}]
+
+
+def test_bundled_excel_collection_uses_format_and_central_scope(monkeypatch, tmp_path):
+    config = SimpleNamespace(agent_state_root=str(tmp_path), box_id='box-3', smile_source='smile',
+                             smile_command='', smile_format='smile.excel.v1', smile_timeout=1)
+    collector = SmileCollector(config)
+    raw = (ROOT / 'contracts/smile-synthetic.xlsx').read_bytes()
+    operation = {'collection_id': 'synthetic', 'boxes': ['box-3'], 'formats': ['smile.excel.v1']}
+    def http(endpoint, **kwargs):
+        if endpoint == 'agenda-collections':
+            return operation
+        assert kwargs['files']['archivo'][1].read() == raw
+        assert json.loads(kwargs['data']['metadata'])['format_version'] == 'smile.excel.v1'
+        return {**operation, 'outcome': 'valid'}
+    collector._http = http
+    def download(argv, **kwargs):
+        assert argv[argv.index('--formato') + 1] == 'xlsx'
+        Path(argv[-1]).write_bytes(raw)
+    monkeypatch.setattr('psycode_agent.smile.subprocess.run', download)
+    collector.collect_once()
+    assert collector.last_sync
+    operation['boxes'].append('box-4')
+    with pytest.raises(RuntimeError, match='SINGLE_BOX'):
+        collector.collect_once()

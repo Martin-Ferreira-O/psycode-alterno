@@ -19,7 +19,7 @@ Agente local instalado en las computadoras de las salas de psicología. El mismo
 
 El control usa **WSS**; los WAV y reportes se envían por **HTTPS**. El agente inicia las conexiones hacia el servidor. La captura comienza únicamente por una orden central vigente y se limita a su ventana autorizada. No hay un comando de inicio manual de grabación en la CLI operativa.
 
-El paquete funciona sin Django, bases de datos, claves de proveedores ni un checkout del servidor. No tiene interfaz gráfica propia; OBS y el navegador de Smile son dependencias externas con sus propios requisitos de ejecución.
+El paquete funciona sin Django, bases de datos, claves de proveedores ni un checkout del servidor. No tiene interfaz gráfica propia; OBS es una dependencia externa con sus propios requisitos de ejecución. Smile se consulta por HTTP sin navegador.
 
 ## Requisitos
 
@@ -28,7 +28,7 @@ El paquete funciona sin Django, bases de datos, claves de proveedores ni un chec
 - `ffmpeg` y `ffprobe` disponibles en el `PATH` de la cuenta que ejecuta el agente.
 - Audio RTSP accesible mediante `STREAM_URL`. La topología existente es OBS → SRT → MediaMTX → RTSP → FFmpeg. Consultar [captura y topología](docs/CAPTURA-LOCAL.md).
 - Servidor central con soporte de `/ws/v1/agents`, credencial de máquina y reloj sincronizado.
-- Solo para el colector Smile: extra Python `smile`, navegador compatible y acceso a la red y cuenta de Smile.
+- Solo para el colector Smile: extra Python `smile` y acceso a la red y cuenta de Smile.
 
 La matriz de CI contempla Linux y Windows con Python 3.12/3.13. La existencia del workflow no acredita por sí sola la validación de OBS, audio o red institucional en esos sistemas.
 
@@ -45,10 +45,9 @@ Para la computadora que además consulta Smile, usar en su lugar:
 
 ```sh
 uv sync --locked --no-editable --no-dev --extra smile
-uv run --no-sync python -m playwright install chromium
 ```
 
-La instalación del navegador es un paso separado de la instalación del paquete Python. No es necesaria para las pruebas ordinarias con simulaciones. También existe la opción de usar Chrome ya instalado, según [la integración Smile](docs/SMILE-ORIGEN.md).
+Smile usa una sesión HTTP con cookies en memoria; no necesita Chrome, Chromium ni Playwright. Consultar [la integración Smile](docs/SMILE-ORIGEN.md).
 
 ### Configuración por box
 
@@ -171,9 +170,9 @@ El script conserva el origen y exige un destino de fragmentos vacío. No migra n
 
 Configurar `SMILE_SOURCE` y credenciales solo en el colector designado por el servidor. La recolección funciona independientemente de la captura y conserva la operación y los bytes si debe repetir un envío.
 
-La configuración incluye `SMILE_USER`, `SMILE_PASSWORD`, `SMILE_URL`, `SMILE_BROWSER`, `SMILE_TIMEOUT_SECONDS` y `SMILE_TIMEZONE`. `SMILE_COMMAND` permite envolver otra instalación del extractor existente; recibe la ruta de salida como último argumento y requiere `SMILE_FORMAT` coherente. El timeout global `SMILE_TIMEOUT` es distinto del timeout interno del navegador.
+La configuración incluye `SMILE_USER`, `SMILE_PASSWORD`, `SMILE_URL`, `SMILE_CA_FILE`, `SMILE_TIMEOUT_SECONDS` y `SMILE_TIMEZONE`. `SMILE_COMMAND` permite envolver otra instalación del extractor existente; recibe la ruta de salida como último argumento y requiere `SMILE_FORMAT` coherente. El timeout global `SMILE_TIMEOUT` limita el subproceso; `SMILE_TIMEOUT_SECONDS` limita cada operación de red.
 
-El extractor existente tiene procedencia y checksum documentados. Se conserva `interpolate=False` al leer el `.env` y la verificación TLS predeterminada. Un error de salida deja un bloqueo de revisión; corregir su causa antes de ejecutar `retry-smile`.
+El extractor HTTP tiene procedencia y checksums documentados. Usa el login y formularios del material entregado por el laboratorio; conserva el JSON nativo para sincronizar todos los boxes asignados. La exportación XLSX original por HTTP está disponible con `--formato xlsx --boxes 3 --salida /ruta/privada/agenda.xlsx`. El XLSX integrado exige una recolección central de un solo box; no combina archivos ni amplía el contrato. Se conserva `interpolate=False` al leer el `.env` y la verificación TLS. Si se usa una CA institucional, indicar su PEM en `SMILE_CA_FILE`; la URL debe coincidir con el certificado. `SMILE_IGNORE_HTTPS_ERRORS=true` se rechaza y requiere corregir esa configuración antes de migrar. Un error de salida deja un bloqueo de revisión; corregir su causa antes de ejecutar `retry-smile`.
 
 **Contrato actual:** array JSON con `smile_cita_id`, `box`, `smile_box_id`, `fecha`, `hora_inicio`, `duracion_minutos`, `estado`, `codigo_estado`. Esta versión no extrae pacientes, psicólogos ni supervisores. El servidor admite también el Excel anterior como contrato separado. Ver [origen de Smile](docs/SMILE-ORIGEN.md) y [schema nativo](contracts/smile-native-v1.schema.json).
 
@@ -212,7 +211,7 @@ La suite predeterminada comprende `tests/unit`, `tests/contract` y `tests/integr
 | `obs_controller.py`, `audio_chunker.py`, `capture_runner.py` | OBS, disponibilidad de audio y fragmentación. |
 | `backend_client.py`, `upload_queue.py`, `upload_worker.py` | Envío HTTPS y cola local. |
 | `command_journal.py`, `fragment_store.py`, `filesystem.py` | Persistencia, archivos privados y locks. |
-| `smile.py`, `smile_scraper.py` | Colector y extractor existente. |
+| `smile.py`, `smile_scraper.py`, `smile_http.py` | Colector, extractor y sesión HTTP Smile. |
 | `recordings.py` | Inventario y retención de copias completas. |
 
 Las rutas de la tabla son relativas a `src/psycode_agent/`. No introducir dependencias del servidor para facilitar una prueba local.
@@ -231,6 +230,6 @@ Documentación adicional: [resultado de separación](docs/RESULTADO-SEPARACION.m
 
 La [revisión de funcionamiento y lista de validación Windows](docs/REVISION-FUNCIONAMIENTO.md) registra los resultados nuevos, correcciones y pruebas que deben completar los compañeros antes de la instalación institucional.
 
-Referencias de herramientas: [sincronización de entornos con uv](https://docs.astral.sh/uv/concepts/projects/sync/) y [navegadores de Playwright Python](https://playwright.dev/python/docs/browsers).
+Referencias de herramientas: [sincronización de entornos con uv](https://docs.astral.sh/uv/concepts/projects/sync/) y [sesiones HTTPX](https://www.python-httpx.org/advanced/clients/).
 
 La política de autonomía, reserva, recuperación de archivos y eventos offline se describe en [Continuidad de captura](docs/CONTINUIDAD-CAPTURA.md).

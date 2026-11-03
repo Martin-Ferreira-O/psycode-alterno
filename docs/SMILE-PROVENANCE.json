@@ -1,8 +1,8 @@
 {
-  "source": "/Users/martin/Downloads/smile_scraper",
-  "source_file": "smile_scraper.py",
-  "sha256": "80d94a2dcda0e2bf48e57ebdee2f3b97d81198e4a52230dfa2d193f6a4055fb5",
-  "integration": "vendored unchanged; subprocess CLI and native JSON transport",
+  "source": "/Users/martin/Downloads/smile_codigo_y_documentacion",
+  "source_file": "descargar_agenda_smile.py",
+  "sha256": "73c574e1a9db4b5be5d6673ceea86edf6182cd05c5ba506e270be95cb5fc7976",
+  "integration": "adapted HTTP session and XLSX export from laboratory; HTTP HTML extraction preserves native JSON contract; no browser",
   "fields": [
     "smile_cita_id",
     "box",
@@ -12,5 +12,25 @@
     "duracion_minutos",
     "estado",
     "codigo_estado"
-  ]
+  ],
+  "previous_source": {
+    "source": "/Users/martin/Downloads/smile_scraper",
+    "source_file": "smile_scraper.py",
+    "sha256": "80d94a2dcda0e2bf48e57ebdee2f3b97d81198e4a52230dfa2d193f6a4055fb5",
+    "integration": "vendored unchanged; subprocess CLI and native JSON transport"
+  },
+  "source_files": {
+    "GUIA_DESARROLLO.md": "1d7d4469c245fe5d3d354afc16d5eb6a04ca18f3d23eeeed1c2e6ee78c9815d2",
+    "LEEME.md": "4e90728bd771a7abff2896f15dd36aa4a16e201118d9c6d7eac84276f9ef8c05",
+    "descargar_agenda_smile.py": "b3a558a541875bae0363d6201b433b35c85c360a9e2db41a5e67a74733c031b6",
+    "referencia_smile.json": "40846fb69ca7edcbdef5ce728a7266998d91c367b939dbe4dcd52a0f37003583",
+    "test_smile_offline.py": "98fe41cadd1f29782ea18b0c9c3c79d8da6ef50eed7c2259c736189842564f88"
+  },
+  "http_sha256": "1d6cfa3594c500018f3460f5bbff3f90f4cd0741c6c567e9c23690cbc6533c6b",
+  "integrated_files": [
+    "src/psycode_agent/smile_scraper.py",
+    "src/psycode_agent/smile_http.py"
+  ],
+  "sha256_file": "src/psycode_agent/smile_scraper.py",
+  "http_sha256_file": "src/psycode_agent/smile_http.py"
 }

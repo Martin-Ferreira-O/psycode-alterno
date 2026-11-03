@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Smile: login con Playwright, consulta de boxes y salida de campos de agenda.
+"""Smile: sesión HTTP, consulta de boxes y exportación JSON o XLSX.
 
-No modifica citas ni envia datos a Psycode. Ver LEEME.md.
+No modifica citas ni envía datos a Psycode. Ver docs/SMILE-ORIGEN.md.
 """
 from __future__ import annotations
 
@@ -10,79 +10,65 @@ import json
 import os
 import re
 import sys
+import ssl
+import math
 from datetime import date, datetime
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from .smile_http import Document, Element, SmileClient, ScraperError, validate_url
+from .filesystem import open_private, private_directory, durable_replace
 
 BOX_IDS = {3: "8", 4: "9", 5: "10", 6: "11", 7: "12"}
 HERE = Path(__file__).resolve().parent
 
-# El HTML completo permanece dentro del navegador. Solo salen estos campos.
-EXTRACT_JS = r"""async ({url, boxId, fecha1, fecha2, timeoutMs}) => {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, {
-      method: 'POST', credentials: 'same-origin', signal: controller.signal,
-      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-      body: new URLSearchParams({clinicafisica: boxId, fecha1, fecha2})
-    });
-    if (!response.ok) return {error: `La consulta devolvio HTTP ${response.status}.`};
-    const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-    if (doc.querySelector('input[name="password"]') ||
-        new URL(response.url).pathname.includes('/autentificacion/login')) {
-      return {error: 'La sesion expiro o Smile devolvio el login.'};
-    }
-    if (!doc.querySelector('form#buscar')) {
-      return {error: 'Respuesta inesperada: no se encontro el formulario de agenda.'};
-    }
-    const selected = doc.querySelector('select[name="clinicafisica"]');
-    if (!selected || selected.value !== boxId) {
-      return {error: 'El box de la respuesta no coincide con el solicitado.'};
-    }
-    const table = doc.querySelector('#citas');
-    if (!table) return {rows: []}; // Smile omite la tabla en agendas vacias.
-    const headers = [...(table.closest('table')?.querySelectorAll('thead th') || [])]
-      .map(x => x.textContent.trim().toUpperCase());
-    if (headers[0] !== 'FECHA' || headers[1] !== 'HORA' ||
-        headers[2] !== 'DUR' || headers[7] !== 'ESTATUS') {
-      return {error: 'Cambio la estructura de columnas de Smile; revisar el extractor.'};
-    }
-    const rows = [];
-    for (const tr of table.querySelectorAll('tr.row_table')) {
-      const td = [...tr.querySelectorAll(':scope > td')];
-      const id = tr.querySelector('input.n_cita')?.value?.trim();
-      const code = tr.querySelector('input.estatus')?.value?.trim();
-      const duration = td[2]?.textContent.trim() || '';
-      const match = /^(\d{1,3}):(\d{2})$/.exec(duration);
-      if (td.length < 8 || !id || code === undefined || !match || Number(match[2]) > 59) {
-        return {error: 'Una fila tiene campos ausentes o duracion inesperada.'};
-      }
-      rows.push({
-        smile_cita_id: id,
-        smile_box_id: boxId,
-        fecha: td[0].textContent.trim(),
-        hora_inicio: td[1].textContent.trim(),
-        duracion_minutos: Number(match[1]) * 60 + Number(match[2]),
-        estado: td[7].textContent.trim(),
-        codigo_estado: code
-      });
-    }
-    // No aceptar silenciosamente otra estructura de filas.
-    if (!rows.length && table.querySelector('tr')) {
-      return {error: 'Hay filas sin la estructura esperada en la tabla de citas.'};
-    }
-    return {rows};
-  } catch (error) {
-    return {error: error.name === 'AbortError'
-      ? 'Se agoto el tiempo de la consulta.' : 'Fallo la consulta desde el navegador.'};
-  } finally { clearTimeout(timer); }
-}"""
 
-
-class ScraperError(Exception):
-    pass
+def parse_rows(data: bytes, box_id: str) -> list[dict]:
+    """Conserva las comprobaciones y ocho campos del extractor JavaScript previo."""
+    doc = Document(data).root
+    forms = doc.find_all('form', id='buscar')
+    if len(forms) != 1:
+        raise ScraperError('Respuesta inesperada: falta el formulario de agenda.')
+    selectors = forms[0].find_all('select', name='clinicafisica')
+    if len(selectors) != 1:
+        raise ScraperError('Respuesta inesperada: falta el selector de box.')
+    options = selectors[0].find_all('option')
+    selected = [o for o in options if 'selected' in o.attrs] or options[:1]
+    if len(selected) != 1 or selected[0].attrs.get('value') != box_id:
+        raise ScraperError('El box de la respuesta no coincide con el solicitado.')
+    tables = doc.find_all(id='citas')
+    if not tables:
+        return []  # Smile omite la tabla cuando no hay citas.
+    if len(tables) != 1:
+        raise ScraperError('La respuesta contiene tablas de citas duplicadas.')
+    table = tables[0]
+    parent = table
+    while parent is not None and parent.tag != 'table':
+        parent = parent.parent
+    headers = [h.text().upper() for head in parent.find_all('thead') for h in head.find_all('th')] if parent else []
+    if len(headers) < 8 or [headers[i] for i in (0, 1, 2, 7)] != ['FECHA', 'HORA', 'DUR', 'ESTATUS']:
+        raise ScraperError('Cambió la estructura de columnas de Smile.')
+    result = []
+    for row in table.find_all('tr'):
+        ancestor = row.parent
+        while ancestor is not None and ancestor is not table and ancestor.tag != 'thead':
+            ancestor = ancestor.parent
+        if ancestor is not None and ancestor.tag == 'thead':
+            continue
+        if 'row_table' not in row.attrs.get('class', '').split():
+            raise ScraperError('Hay filas sin la estructura de citas esperada.')
+        cells = [c for c in row.children if isinstance(c, Element) and c.tag == 'td']
+        inputs = row.find_all('input')
+        ids = [n.attrs.get('value', '').strip() for n in inputs if 'n_cita' in n.attrs.get('class', '').split()]
+        codes = [n.attrs.get('value', '').strip() for n in inputs if 'estatus' in n.attrs.get('class', '').split()]
+        duration = re.fullmatch(r'(\d{1,3}):(\d{2})', cells[2].text()) if len(cells) >= 8 else None
+        if len(ids) != 1 or not ids[0] or len(codes) != 1 or not codes[0] or not duration or int(duration[2]) > 59:
+            raise ScraperError('Una fila Smile tiene campos ausentes o duración inesperada.')
+        result.append(dict(smile_cita_id=ids[0], smile_box_id=box_id, fecha=cells[0].text(),
+                           hora_inicio=cells[1].text(), duracion_minutos=int(duration[1]) * 60 + int(duration[2]),
+                           estado=cells[7].text(), codigo_estado=codes[0]))
+    return result
 
 
 def info(message: str) -> None:
@@ -148,125 +134,62 @@ def arguments() -> argparse.Namespace:
     parser.add_argument('--fecha', '--fecha1', dest='fecha', help='AAAA-MM-DD; por defecto hoy en Santiago')
     parser.add_argument('--hasta', '--fecha2', dest='hasta', help='Fin del rango, inclusive')
     parser.add_argument('--boxes', type=int, nargs='+', choices=sorted(BOX_IDS), default=list(BOX_IDS))
-    visibility = parser.add_mutually_exclusive_group()
-    visibility.add_argument('--visible', dest='visible', action='store_true')
-    visibility.add_argument('--headless', dest='visible', action='store_false')
-    parser.set_defaults(visible=None)
-    tls = parser.add_mutually_exclusive_group()
-    tls.add_argument('--ignore-https-errors', dest='ignore_https', action='store_true',
-                     help='Permite el certificado no coincidente de la IP (opcion explicita de prueba)')
-    tls.add_argument('--verify-https', dest='ignore_https', action='store_false')
-    parser.set_defaults(ignore_https=None)
-    parser.add_argument('--browser', choices=['chromium', 'chrome'])
-    parser.add_argument('--formato', choices=['tabla', 'json'], default='tabla')
-    parser.add_argument('--salida', type=Path, help='Guardar JSON solo si todos los boxes terminan correctamente')
+    # Compatibilidad con invocaciones anteriores; ya no se abre un navegador.
+    parser.add_argument('--headless', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--ca-file', type=Path, help='CA institucional PEM para verificar HTTPS')
+    parser.add_argument('--formato', choices=['tabla', 'json', 'xlsx'], default='json')
+    parser.add_argument('--salida', type=Path, help='Publicar salida solo si toda la consulta termina correctamente')
     return parser.parse_args()
 
 
-def scrape(args, first: date, last: date) -> list[dict]:
-    try:
-        from playwright.sync_api import sync_playwright, Error as PlaywrightError
-    except ImportError:
-        raise ScraperError('Falta Playwright. Ejecuta: python -m pip install -r requirements.txt') from None
-
+def scrape(args, first: date, last: date) -> list[dict] | bytes:
     base = (args.url or os.getenv('SMILE_URL', '')).strip().rstrip('/') + '/'
+    validate_url(base)
     parsed = urlsplit(base)
-    if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
-            or parsed.query or parsed.fragment or not parsed.path.endswith('/index.php/')):
-        raise ScraperError('SMILE_URL debe ser una URL HTTPS valida terminada en /index.php/.')
+    if parsed.query or not parsed.path.endswith('/index.php/'):
+        raise ScraperError('SMILE_URL debe terminar en /index.php/ sin query.')
     user, password = os.getenv('SMILE_USER', ''), os.getenv('SMILE_PASSWORD', '')
-    if not user or not password or user == 'TU_USUARIO' or password == 'TU_CONTRASENA':
-        raise ScraperError('Completa SMILE_USER y SMILE_PASSWORD en el .env local.')
-    visible = args.visible if args.visible is not None else env_bool('SMILE_VISIBLE', True)
-    insecure = args.ignore_https if args.ignore_https is not None else env_bool('SMILE_IGNORE_HTTPS_ERRORS', False)
-    channel = args.browser or os.getenv('SMILE_BROWSER', 'chromium').strip()
-    if channel not in {'chrome', 'chromium'}:
-        raise ScraperError('SMILE_BROWSER debe ser chromium o chrome.')
+    if not user or not password or user in {'TU_USUARIO', 'replace-locally'} or password in {'TU_CONTRASENA', 'replace-locally'}:
+        raise ScraperError('Completa SMILE_USER y SMILE_PASSWORD en el archivo privado.')
+    if env_bool('SMILE_IGNORE_HTTPS_ERRORS', False):
+        raise ScraperError('Retira SMILE_IGNORE_HTTPS_ERRORS; configura un hostname válido y SMILE_CA_FILE si corresponde.')
     try:
-        timeout_ms = int(os.getenv('SMILE_TIMEOUT_SECONDS', '30')) * 1000
-        if not 1000 <= timeout_ms <= 300000:
+        timeout = float(os.getenv('SMILE_TIMEOUT_SECONDS', '30'))
+        if not math.isfinite(timeout) or not 1 <= timeout <= 300:
             raise ValueError
     except ValueError:
         raise ScraperError('SMILE_TIMEOUT_SECONDS debe estar entre 1 y 300.') from None
-    if insecure:
-        info('AVISO: validacion HTTPS desactivada en este contexto de prueba; no se verifica la identidad del servidor.')
+    boxes = dict.fromkeys(args.boxes)
+    if args.formato == 'xlsx' and (len(boxes) != 1 or not args.salida):
+        raise ScraperError('XLSX requiere exactamente un box y --salida; no se combinan ni alteran los originales.')
+    ca_file = args.ca_file or os.getenv('SMILE_CA_FILE') or None
+    try:
+        verify = ssl.create_default_context(cafile=str(ca_file)) if ca_file else True
+    except (OSError, ssl.SSLError):
+        raise ScraperError('No se pudo cargar la CA de Smile.') from None
+    with SmileClient(base, timeout=timeout, verify=verify) as client:
+        client.login(user, password)
+        action, values = client.agenda({box: BOX_IDS[box] for box in boxes})
+        all_rows = []
+        for box in boxes:
+            raw = client.query(action, values, BOX_IDS[box], first, last, excel=args.formato == 'xlsx')
+            if args.formato == 'xlsx':
+                return raw
+            all_rows.extend(normalize_rows(parse_rows(raw, BOX_IDS[box]), box, first, last))
+        return all_rows
 
-    login_url = urljoin(base, 'autentificacion/login/')
-    agenda_url = urljoin(base, 'agenda/citasxclinicafisica/admin')
-    stage = 'abrir el navegador'
-    with sync_playwright() as pw:
-        launch = {'headless': not visible}
-        if channel == 'chrome':
-            launch['channel'] = 'chrome'
-        browser = None
-        context = None
-        try:
-            browser = pw.chromium.launch(**launch)
-            # Este User-Agent ya devolvio el HTML real en las pruebas de Smile.
-            context = browser.new_context(
-                ignore_https_errors=insecure, locale='es-CL',
-                user_agent=('Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
-                            'AppleWebKit/537.36 (KHTML, like Gecko) '
-                            'Chrome/131.0.0.0 Safari/537.36'),
-            )
-            context.set_default_timeout(timeout_ms)
-            context.set_default_navigation_timeout(timeout_ms)
-            page = context.new_page()
-            stage = 'cargar el formulario de acceso'
-            response = page.goto(login_url, wait_until='domcontentloaded')
-            if not response or not response.ok:
-                raise ScraperError('No se pudo cargar el formulario de acceso de Smile.')
-            if 'no compatible' in page.title().lower():
-                raise ScraperError('Smile devolvio No compatible incluso usando Chromium; revisar su deteccion de navegador.')
-            username_input = page.locator('input[name="login"]')
-            password_input = page.locator('input[name="password"]')
-            username_input.wait_for(state='visible')
-            form = password_input.locator('xpath=ancestor::form[1]')
-            action = form.evaluate('(form) => form.action')
-            if urlsplit(action)[:2] != parsed[:2]:
-                raise ScraperError('El formulario intenta enviar el acceso a otro servidor; revisar la URL.')
-            if form.evaluate('(form) => form.method.toLowerCase()') != 'post':
-                raise ScraperError('El formulario de acceso no utiliza POST; revisar antes de enviar credenciales.')
-            stage = 'iniciar sesion'
-            username_input.fill(user)
-            password_input.fill(password)
-            # Se envia el formulario real, con sus campos ocultos y sus eventos.
-            with page.expect_navigation(wait_until='domcontentloaded', timeout=timeout_ms):
-                form.evaluate('(form) => form.requestSubmit()')
-            if page.locator('input[name="password"]').count():
-                raise ScraperError('Smile devolvio el login: revisar credenciales o requisitos adicionales de acceso.')
-            response = page.goto(agenda_url, wait_until='domcontentloaded')
-            if not response or not response.ok or page.locator('input[name="password"]').count():
-                raise ScraperError('El inicio de sesion no permitio acceder a la agenda.')
-            if not page.locator('form#buscar').count():
-                raise ScraperError('No se encontro la agenda. Revisar permisos de la cuenta o cambios de Smile.')
-            info('Sesion iniciada y agenda accesible.')
-            all_rows = []
-            for box in dict.fromkeys(args.boxes):
-                stage = f'consultar el box {box}'
-                result = page.evaluate(EXTRACT_JS, {
-                    'url': agenda_url, 'boxId': BOX_IDS[box],
-                    'fecha1': first.isoformat(), 'fecha2': last.isoformat(),
-                    'timeoutMs': timeout_ms,
-                })
-                if 'error' in result:
-                    raise ScraperError(f'Box {box}: {result["error"]}')
-                rows = normalize_rows(result['rows'], box, first, last)
-                info(f'Box {box}: {len(rows)} citas')
-                all_rows.extend(rows)
-            return all_rows
-        except PlaywrightError as exc:
-            # No imprimir las trazas de Playwright: pueden incluir datos rellenados.
-            if 'ERR_CERT' in str(exc) or 'CERTIFICATE' in str(exc).upper():
-                raise ScraperError('El navegador rechazo el certificado HTTPS. Usa una URL valida o la opcion explicita --ignore-https-errors para la prueba con la IP.') from None
-            raise ScraperError(f'Fallo al {stage}. Comprueba red institucional, navegador instalado, credenciales y estructura de Smile. No se imprimen trazas con datos de acceso.') from None
-        finally:
-            try:
-                if context is not None:
-                    context.close()
-            finally:
-                if browser is not None:
-                    browser.close()
+
+def write_output(target, raw):
+    private_directory(target.parent)
+    temporary = target.with_name(target.name + '.part')
+    try:
+        with os.fdopen(open_private(temporary, os.O_CREAT | os.O_TRUNC | os.O_WRONLY), 'wb') as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        durable_replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def main() -> int:
@@ -293,27 +216,26 @@ def main() -> int:
         last = iso_date(args.hasta) if args.hasta else first
         if last < first:
             raise ScraperError('--hasta debe ser igual o posterior a --fecha.')
-        info(f'Consultando {first.isoformat()} a {last.isoformat()} (inclusive).')
+        target = args.salida.resolve() if args.salida else None
+        suffix = '.xlsx' if args.formato == 'xlsx' else '.json'
+        if target and (target == args.env_file.resolve() or target.suffix.lower() != suffix):
+            raise ScraperError(f'--salida debe ser un archivo {suffix} distinto del archivo de configuración.')
         rows = scrape(args, first, last)
-        payload = json.dumps(rows, ensure_ascii=False, indent=2)
-        if args.salida:
-            target = args.salida.resolve()
-            if target == args.env_file.resolve() or target.suffix.lower() != '.json':
-                raise ScraperError('--salida debe ser un archivo .json distinto del .env.')
-            target.parent.mkdir(parents=True, exist_ok=True)
-            temporary = target.with_name(target.name + '.tmp')
-            temporary.write_text(payload + '\n', encoding='utf-8')
-            os.replace(temporary, target)
-            info(f'JSON guardado: {target}')
-        if args.formato == 'json':
-            print(payload)
+        if args.formato == 'xlsx':
+            write_output(target, rows)
         else:
-            print('ID_CITA\tBOX\tBOX_ID\tFECHA\tHORA\tMINUTOS\tESTADO\tCODIGO')
-            for row in rows:
-                print('\t'.join(str(row[key]) for key in (
-                    'smile_cita_id', 'box', 'smile_box_id', 'fecha', 'hora_inicio',
-                    'duracion_minutos', 'estado', 'codigo_estado')))
-        info(f'EXITO: {len(rows)} citas. Se completaron todos los boxes solicitados.')
+            payload = json.dumps(rows, ensure_ascii=False, indent=2)
+            if target:
+                write_output(target, (payload + '\n').encode('utf-8'))
+            if args.formato == 'json':
+                print(payload)
+            else:
+                print('ID_CITA\tBOX\tBOX_ID\tFECHA\tHORA\tMINUTOS\tESTADO\tCODIGO')
+                for row in rows:
+                    print('\t'.join(str(row[key]) for key in (
+                        'smile_cita_id', 'box', 'smile_box_id', 'fecha', 'hora_inicio',
+                        'duracion_minutos', 'estado', 'codigo_estado')))
+        info('SMILE_OK: consulta HTTP completa.')
         return 0
     except ScraperError as exc:
         info(f'ERROR: {exc}')

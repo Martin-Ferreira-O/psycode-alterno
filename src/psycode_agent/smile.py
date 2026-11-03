@@ -1,8 +1,8 @@
-"""Puente al descargador Smile entregado; sin scraper ni parser alternativo.
+"""Puente al descargador HTTP Smile.
 
 La CLI incluida escribe su JSON nativo. Un comando externo recibe la ruta
 como último argumento, con formato configurado explícitamente.
-La CLI existente está incorporada en smile_scraper.py sin cambios.
+La CLI incluida conserva el JSON nativo y permite XLSX por box.
 """
 import hashlib
 import json
@@ -51,10 +51,14 @@ class SmileCollector:
             if self.config.smile_command:
                 command = [*shlex.split(self.config.smile_command, posix=os.name != "nt"), str(report)]
             else:
+                if fmt not in {"smile.json.v1", "smile.excel.v1"}:
+                    raise RuntimeError("SMILE_FORMAT_NOT_SUPPORTED")
+                if fmt == "smile.excel.v1" and len(operation["boxes"]) != 1:
+                    raise RuntimeError("SMILE_EXCEL_REQUIRES_SINGLE_BOX")
                 command = [sys.executable, "-m", "psycode_agent.smile_scraper", "--env-file",
                     str(Path(os.getenv("PSYCODE_ENV_FILE", ".env")).resolve()), "--fecha", day,
                     "--boxes", *[box.removeprefix("box-") for box in operation["boxes"]],
-                    "--headless", "--formato", "json", "--salida", str(report)]
+                    "--formato", "json" if fmt == "smile.json.v1" else "xlsx", "--salida", str(report)]
             if "formats" in operation and fmt not in operation["formats"]:
                 raise RuntimeError("SMILE_FORMAT_NOT_SUPPORTED")
             # La salida original imprime citas; suprimir stdout/stderr en operación.
