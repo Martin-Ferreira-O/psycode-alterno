@@ -1,5 +1,7 @@
 
 import json
+import hashlib
+import time
 import os
 import wave
 from pathlib import Path
@@ -15,6 +17,7 @@ class FragmentStore:
     def __init__(self, root: str | Path):
         self.root = Path(root)
         private_directory(self.root)
+        self.cleanup = {"removed": 0, "failed": 0, "pending": 0, "intervention": 0}
 
     def _write_metadata(self, path: Path, metadata: dict):
         """Guardar cambios sin reemplazar un JSON con datos parciales."""
@@ -39,6 +42,7 @@ class FragmentStore:
     def pending(self):
         """Recuperar fragmentos pendientes después de reiniciar."""
         fragments = []
+        self.cleanup = {"removed": 0, "failed": 0, "pending": 0, "intervention": 0}
 
         from .recovery import quarantine, validate_identity, _valid_wav
         # Aislar una sesión dañada sin detener el escaneo de las restantes.
@@ -58,7 +62,7 @@ class FragmentStore:
                     audio_path = metadata_path.parent / filename
                     if audio_path.exists():
                         self._validate_receipt(metadata, metadata.get("receipt", {}), audio_path)
-                        durable_unlink(audio_path)
+                    self._cleanup_accepted(metadata_path, metadata, audio_path)
                     continue
                 audio_path = metadata_path.parent / filename
                 _valid_wav(audio_path, metadata)
@@ -112,14 +116,46 @@ class FragmentStore:
 
         metadata["status"] = "accepted"
         metadata["receipt"] = receipt
+        metadata["cleanup"] = {"state": "pending", "attempts": 0, "retry_at": 0}
 
         # Primero persistir la confirmación.
         self._write_metadata(path, metadata)
 
         # Solo después retirar el audio.
-        durable_unlink(audio_path)
+        self._cleanup_accepted(path, metadata, audio_path)
 
         return metadata
+
+    def _cleanup_accepted(self, path, metadata, audio_path):
+        """El recibo durable gobierna el borrado; un fallo nunca habilita reenvío."""
+        cleanup = metadata.setdefault("cleanup", {"state": "pending", "attempts": 0, "retry_at": 0})
+        if cleanup.get("state") == "deleted" and not audio_path.exists():
+            return
+        if cleanup.get("retry_at", 0) > time.time():
+            self.cleanup["pending"] += 1
+            if cleanup.get("attempts", 0) >= 10:
+                self.cleanup["intervention"] += 1
+            return
+        cleanup["attempts"] = cleanup.get("attempts", 0) + 1
+        try:
+            # Si ya falta, sincroniza igualmente: pudo caer tras unlink y antes de fsync.
+            durable_unlink(audio_path)
+            from .filesystem import sync_directory
+            sync_directory(audio_path.parent)
+            cleanup.update(state="deleted", retry_at=0, error_code="")
+            self.cleanup["removed"] += 1
+        except OSError:
+            cleanup.update(state="failed", error_code="LOCAL_DELETE_FAILED",
+                           retry_at=time.time() + min(3600, 2 ** min(cleanup["attempts"], 12)))
+            self.cleanup["failed"] += 1
+            self.cleanup["pending"] += 1
+            if cleanup["attempts"] >= 10:
+                self.cleanup["intervention"] += 1
+        try:
+            self._write_metadata(path, metadata)
+        except OSError:
+            # La aceptación original sigue durable. Reconciliar en la siguiente pasada.
+            self.cleanup["failed"] += 1
 
     @staticmethod
     def _validate_receipt(metadata, receipt, audio_path):
@@ -132,12 +168,14 @@ class FragmentStore:
             or receipt.get("formato") != "wav"
             or receipt.get("checksum")
             != metadata["checksum_sha256"]
+            or audio_path.is_symlink()
             or not audio_path.is_file()
             or receipt.get("size_bytes") != audio_path.stat().st_size
         ):
-            raise FragmentStoreError(
-                "La confirmación no coincide con el fragmento"
-            )
+            raise FragmentStoreError("La confirmación no coincide con el fragmento")
+        with os.fdopen(open_private(audio_path, os.O_RDONLY), "rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != metadata["checksum_sha256"]:
+                raise FragmentStoreError("El WAV no coincide con su checksum")
 
 
     def recover_session(self, session_id):

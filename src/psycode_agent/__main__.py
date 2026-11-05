@@ -44,7 +44,8 @@ def main():
     if args.action in {"status", "diagnose"}:
         from .storage_guard import StorageGuard
         result = {"box": config.box_id, "pending": len(store.pending()),
-                  "recovery": journal.unresolved_sessions(), "storage": StorageGuard(config).check()}
+                  "recovery": journal.unresolved_sessions(), "storage": StorageGuard(config).check(),
+                  "accepted_cleanup": store.cleanup}
         if args.action == "diagnose":
             import shutil
             result.update(ffmpeg=shutil.which("ffmpeg") is not None, ffprobe=shutil.which("ffprobe") is not None)

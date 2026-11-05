@@ -8,6 +8,8 @@ Agente local instalado en las computadoras de las salas de psicología. El mismo
 | `psycode-agent` | Paquete Python y comando ejecutable. |
 | `psycode_agent` | Módulo Python dentro de `src/`. |
 
+[Borrado durable de WAV aceptados y operación](docs/LIMPIEZA-WAV-ACEPTADOS.md).
+
 ## Responsabilidades
 
 | En esta computadora | En el servidor central |

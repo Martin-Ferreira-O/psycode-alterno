@@ -1,0 +1,65 @@
+"""ACK durable + borrado bloqueado/disco lleno: nunca reenviar ni aislar sesión."""
+import errno
+import json
+from unittest.mock import patch
+
+from test_upload_queue import UploadQueueTests
+from psycode_agent.fragment_store import FragmentStore
+from psycode_agent.upload_queue import UploadQueue
+
+
+class AcceptedCleanupTests(UploadQueueTests):
+    def test_locked_wav_is_retried_after_restart_without_network(self):
+        self.client.upload_fragment.return_value = self.receipt
+        with patch('psycode_agent.fragment_store.durable_unlink', side_effect=PermissionError(errno.EACCES, 'private')):
+            self.assertEqual(self.queue.process_pending(), 1)
+            self.assertTrue(self.wav_path.exists())
+            self.assertEqual(self.leer_metadata()['status'], 'accepted')
+        restarted = FragmentStore(self.root)
+        queue = UploadQueue(restarted, self.client)
+        with patch('psycode_agent.fragment_store.time.time', return_value=9999999999):
+            self.assertEqual(queue.process_pending(), 0)
+        self.client.upload_fragment.assert_called_once()
+        self.assertFalse(self.wav_path.exists())
+        self.assertFalse((self.folder / '.quarantined').exists())
+        self.assertEqual(restarted.last_sequence(self.session_id), 0)
+        self.assertEqual(self.leer_metadata()['cleanup']['state'], 'deleted')
+
+    def test_failed_ack_persistence_keeps_pending_bytes(self):
+        self.client.upload_fragment.return_value = self.receipt
+        original = self.store._write_metadata
+        def fail_ack(path, data):
+            if data.get('status') == 'accepted':
+                raise OSError(errno.ENOSPC, 'private')
+            return original(path, data)
+        with patch.object(self.store, '_write_metadata', side_effect=fail_ack):
+            with self.assertRaises(OSError):
+                self.queue.process_pending()
+        self.assertTrue(self.wav_path.exists())
+        self.assertEqual(self.leer_metadata()['status'], 'pending')
+        self.assertEqual(len(FragmentStore(self.root).pending()), 1)
+
+    def test_cleanup_state_write_failure_keeps_durable_receipt(self):
+        self.client.upload_fragment.return_value = self.receipt
+        original = self.store._write_metadata
+        def fail_cleanup(path, data):
+            if data.get('cleanup', {}).get('attempts', 0):
+                raise OSError(errno.ENOSPC, 'private')
+            return original(path, data)
+        with patch.object(self.store, '_write_metadata', side_effect=fail_cleanup):
+            self.assertEqual(self.queue.process_pending(), 1)
+        self.assertEqual(self.leer_metadata()['status'], 'accepted')
+        self.assertEqual(FragmentStore(self.root).pending(), [])
+        self.client.upload_fragment.assert_called_once()
+
+    def test_accepted_scan_failure_does_not_quarantine_or_block_other_pending(self):
+        self.client.upload_fragment.return_value = self.receipt
+        self.queue.process_pending()
+        self.wav_path.write_bytes(self.original_bytes)
+        other = dict(self.metadata, sequence=1, filename='000001.wav')
+        (self.folder / '000001.wav').write_bytes(self.original_bytes)
+        (self.folder / '000001.json').write_text(json.dumps(other))
+        with patch('psycode_agent.fragment_store.durable_unlink', side_effect=OSError(errno.EBUSY, 'private')):
+            pending = FragmentStore(self.root).pending()
+        self.assertEqual([x['metadata']['sequence'] for x in pending], [1])
+        self.assertFalse((self.folder / '.quarantined').exists())
