@@ -60,9 +60,14 @@ class FragmentStore:
                 if metadata.get("status", "pending") == "accepted":
                     # Recibo ya durable: limpieza pendiente tras una caída.
                     audio_path = metadata_path.parent / filename
-                    if audio_path.exists():
-                        self._validate_receipt(metadata, metadata.get("receipt", {}), audio_path)
-                    self._cleanup_accepted(metadata_path, metadata, audio_path)
+                    try:
+                        if audio_path.exists():
+                            self._validate_receipt(metadata, metadata.get("receipt", {}), audio_path)
+                        self._cleanup_accepted(metadata_path, metadata, audio_path)
+                    except OSError:
+                        # Incluye sharing violation al abrir un WAV aceptado en Windows.
+                        # No confundir un bloqueo temporal con un manifiesto corrupto.
+                        self._record_cleanup_failure(metadata_path, metadata)
                     continue
                 audio_path = metadata_path.parent / filename
                 _valid_wav(audio_path, metadata)
@@ -145,17 +150,29 @@ class FragmentStore:
             cleanup.update(state="deleted", retry_at=0, error_code="")
             self.cleanup["removed"] += 1
         except OSError:
-            cleanup.update(state="failed", error_code="LOCAL_DELETE_FAILED",
-                           retry_at=time.time() + min(3600, 2 ** min(cleanup["attempts"], 12)))
-            self.cleanup["failed"] += 1
-            self.cleanup["pending"] += 1
-            if cleanup["attempts"] >= 10:
-                self.cleanup["intervention"] += 1
+            self._record_cleanup_failure(path, metadata, increment=False)
+            return
         try:
             self._write_metadata(path, metadata)
         except OSError:
             # La aceptación original sigue durable. Reconciliar en la siguiente pasada.
             self.cleanup["failed"] += 1
+
+    def _record_cleanup_failure(self, path, metadata, *, increment=True):
+        cleanup = metadata.setdefault("cleanup", {"state": "pending", "attempts": 0, "retry_at": 0})
+        if increment:
+            cleanup["attempts"] = cleanup.get("attempts", 0) + 1
+        cleanup.update(state="failed", error_code="LOCAL_DELETE_FAILED",
+                       retry_at=time.time() + min(3600, 2 ** min(cleanup["attempts"], 12)))
+        self.cleanup["failed"] += 1
+        self.cleanup["pending"] += 1
+        if cleanup["attempts"] >= 10:
+            self.cleanup["intervention"] += 1
+        try:
+            self._write_metadata(path, metadata)
+        except OSError:
+            # El recibo original ya está guardado; no habilitar reenvío ni cuarentena.
+            pass
 
     @staticmethod
     def _validate_receipt(metadata, receipt, audio_path):

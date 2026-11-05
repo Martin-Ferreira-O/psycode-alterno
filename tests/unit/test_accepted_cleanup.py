@@ -63,3 +63,15 @@ class AcceptedCleanupTests(UploadQueueTests):
             pending = FragmentStore(self.root).pending()
         self.assertEqual([x['metadata']['sequence'] for x in pending], [1])
         self.assertFalse((self.folder / '.quarantined').exists())
+
+    def test_read_lock_on_accepted_wav_defers_without_quarantining(self):
+        self.client.upload_fragment.return_value = self.receipt
+        self.queue.process_pending()
+        self.wav_path.write_bytes(self.original_bytes)
+        with patch.object(self.store, '_validate_receipt', side_effect=PermissionError(errno.EACCES, 'private')):
+            self.assertEqual(self.store.pending(), [])
+        self.assertTrue(self.wav_path.exists())
+        self.assertFalse((self.folder / '.quarantined').exists())
+        self.assertEqual(self.leer_metadata()['status'], 'accepted')
+        self.assertEqual(self.leer_metadata()['cleanup']['state'], 'failed')
+        self.client.upload_fragment.assert_called_once()
