@@ -5,13 +5,15 @@ persistir `status=accepted`. Solo entonces se elimina el audio. El manifiesto y 
 recibo permanecen: mantienen la secuencia y evitan reenvíos tras reiniciar.
 
 El subidor reconcilia aceptados en cada pasada, aun sin autorización de un nuevo
-inicio. Un archivo bloqueado o un fallo de disco al borrarlo no pone la sesión en
-cuarentena ni la devuelve a pendientes de envío. `cleanup` persiste estado,
-intentos, código técnico y próxima fecha (epoch UTC); reintentos exponenciales de
-2 segundos a una hora. Desde diez fallos requiere intervención para revisar
-permisos, bloqueo o disco; los reintentos continúan. No se vence ni elimina un WAV
-sin confirmación central. La conservación mínima de 24 horas corresponde a la
-copia central desde `accepted_at`, no a la copia redundante local ya aceptada.
+inicio. Un archivo bloqueado, un fallo de disco al borrarlo o un checksum que ya
+no coincide no pone la sesión en cuarentena ni la devuelve a pendientes de envío.
+Hasta la próxima fecha no se vuelve a abrir el WAV: una lectura bloqueada no
+consume otro intento. `cleanup` persiste estado, intentos, código técnico y
+próxima fecha (epoch UTC); reintentos exponenciales de 2 segundos a una hora.
+Desde diez fallos requiere intervención para revisar permisos, bloqueo o disco;
+los reintentos continúan. No se vence ni elimina un WAV sin confirmación central.
+La conservación mínima de 24 horas corresponde a la copia central desde
+`accepted_at`, no a la copia redundante local ya aceptada.
 
 `status` y `diagnose` incluyen `accepted_cleanup`: eliminados, fallidos, pendientes
 e intervención de la pasada. Si falla la escritura de ese diagnóstico, el recibo

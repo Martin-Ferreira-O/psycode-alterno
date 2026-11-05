@@ -75,3 +75,39 @@ class AcceptedCleanupTests(UploadQueueTests):
         self.assertEqual(self.leer_metadata()['status'], 'accepted')
         self.assertEqual(self.leer_metadata()['cleanup']['state'], 'failed')
         self.client.upload_fragment.assert_called_once()
+
+    def test_backoff_does_not_reread_accepted_wav_until_retry(self):
+        self.client.upload_fragment.return_value = self.receipt
+        self.queue.process_pending()
+        self.wav_path.write_bytes(self.original_bytes)
+        now = 1_700_000_000
+        with patch('psycode_agent.fragment_store.time.time', return_value=now):
+            with patch.object(self.store, '_validate_receipt', side_effect=PermissionError(errno.EACCES, 'private')) as validate:
+                self.assertEqual(self.store.pending(), [])
+                self.assertEqual(self.store.pending(), [])
+                self.assertEqual(validate.call_count, 1)
+            self.assertEqual(self.leer_metadata()['cleanup']['attempts'], 2)
+            self.assertGreater(self.leer_metadata()['cleanup']['retry_at'], now + 3)
+        # El segundo fallo usa 2 ** intentos: con 2 intentos la espera es 4 s.
+        with patch('psycode_agent.fragment_store.time.time', return_value=now + 4):
+            with patch.object(self.store, '_validate_receipt', side_effect=PermissionError(errno.EACCES, 'private')) as validate_later:
+                self.assertEqual(self.store.pending(), [])
+                self.assertEqual(validate_later.call_count, 1)
+        self.assertEqual(self.leer_metadata()['cleanup']['attempts'], 3)
+        self.assertEqual(self.leer_metadata()['status'], 'accepted')
+        self.assertFalse((self.folder / '.quarantined').exists())
+        self.client.upload_fragment.assert_called_once()
+
+    def test_checksum_mismatch_on_accepted_wav_does_not_quarantine_siblings(self):
+        self.client.upload_fragment.return_value = self.receipt
+        self.queue.process_pending()
+        self.wav_path.write_bytes(b'not-the-accepted-wav')
+        other = dict(self.metadata, sequence=1, filename='000001.wav')
+        (self.folder / '000001.wav').write_bytes(self.original_bytes)
+        (self.folder / '000001.json').write_text(json.dumps(other))
+        pending = FragmentStore(self.root).pending()
+        self.assertEqual([item['metadata']['sequence'] for item in pending], [1])
+        self.assertFalse((self.folder / '.quarantined').exists())
+        self.assertEqual(self.leer_metadata()['status'], 'accepted')
+        self.assertEqual(self.leer_metadata()['cleanup']['state'], 'failed')
+        self.client.upload_fragment.assert_called_once()

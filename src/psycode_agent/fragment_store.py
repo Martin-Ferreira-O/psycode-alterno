@@ -60,13 +60,27 @@ class FragmentStore:
                 if metadata.get("status", "pending") == "accepted":
                     # Recibo ya durable: limpieza pendiente tras una caída.
                     audio_path = metadata_path.parent / filename
+                    cleanup = metadata.get("cleanup") or {}
                     try:
+                        retry_at = float(cleanup.get("retry_at") or 0)
+                    except (TypeError, ValueError):
+                        retry_at = 0
+                    try:
+                        # No abrir el WAV durante la espera. En Windows un bloqueo
+                        # al leer ya es un error y no debe consumir otro intento.
+                        if retry_at > time.time() and not (
+                            cleanup.get("state") == "deleted" and not audio_path.exists()
+                        ):
+                            self.cleanup["pending"] += 1
+                            if cleanup.get("attempts", 0) >= 10:
+                                self.cleanup["intervention"] += 1
+                            continue
                         if audio_path.exists():
                             self._validate_receipt(metadata, metadata.get("receipt", {}), audio_path)
                         self._cleanup_accepted(metadata_path, metadata, audio_path)
-                    except OSError:
-                        # Incluye sharing violation al abrir un WAV aceptado en Windows.
-                        # No confundir un bloqueo temporal con un manifiesto corrupto.
+                    except (OSError, FragmentStoreError):
+                        # Incluye sharing violation al abrir un WAV aceptado en Windows
+                        # y un checksum que ya no coincide. No aislar el resto de la sesión.
                         self._record_cleanup_failure(metadata_path, metadata)
                     continue
                 audio_path = metadata_path.parent / filename
