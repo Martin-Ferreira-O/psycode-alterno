@@ -78,6 +78,26 @@ class CaptureRunner:
 
         return output
 
+    def diagnostics(self):
+        """Estado local observado sin consultar al backend."""
+        monitor = getattr(self, "pcm_progress", None)
+        progress = monitor.snapshot() if monitor is not None else None
+
+        if self.capture_finished.is_set():
+            state = "finished"
+        elif self.stop_event.is_set():
+            state = "stop_requested"
+        elif self.audio_ready.is_set():
+            state = "active"
+        else:
+            state = "waiting_audio"
+
+        return {
+            "capture_state": state,
+            "pcm_progress": progress,
+            "watchdog_fault": getattr(self, "pcm_watchdog_fault", None),
+        }
+
     def stop(self):
         """Solicita detener la captura."""
 

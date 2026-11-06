@@ -1,0 +1,4 @@
+
+contracts/*.json text eol=lf
+src/psycode_agent/smile_scraper.py text eol=lf
+src/psycode_agent/smile_http.py text eol=lf

@@ -32,6 +32,7 @@ class AgentConfig:
     min_free_bytes: int = 100 * 1024 * 1024
     audio_v2: bool = False
     autonomous: bool = True
+    obs_record_dir: str = ""
     smile_source: str = ""
     smile_format: str = "smile.json.v1"
     smile_command: str = ""
@@ -44,6 +45,7 @@ class AgentConfig:
     warning_hours: float = 4.0
     critical_hours: float = 1.0
     checkpoint_interval: float = 1.0
+    supervisor_enabled: bool = False
 
     @classmethod
     def from_env(cls):
@@ -159,6 +161,12 @@ class AgentConfig:
                 or budget < 32000 * duration / (duration - overlap) * autonomy * 3600):
             raise ValueError("INVALID_STORAGE_POLICY")
 
+        supervisor_flag = os.getenv(
+            "SUPERVISOR_ENABLED", "false"
+        ).strip().lower()
+        if supervisor_flag not in {"true", "false"}:
+            raise ValueError("SUPERVISOR_ENABLED_INVALID")
+
         return cls(
             autonomy_hours=autonomy, wav_budget_bytes=budget, reserve_bytes=reserve,
             warning_hours=warning, critical_hours=critical, checkpoint_interval=checkpoint,
@@ -176,6 +184,7 @@ class AgentConfig:
             obs_host=os.getenv("OBSW_HOST", "127.0.0.1"),
             obs_port=int(os.getenv("OBSW_PORT", "4455")),
             obs_password=password,
+            obs_record_dir=os.getenv("OBSW_RECORD_DIR", "").strip(),
             stream_url=os.getenv("STREAM_URL", ""),
             chunk_duration=duration,
             chunk_overlap=overlap,
@@ -188,6 +197,7 @@ class AgentConfig:
             heartbeat_interval=heartbeat_interval,
             control_max_failures=control_max_failures,
             agent_state_root=str(agent_state_root),
+            supervisor_enabled=(supervisor_flag == "true"),
         )
 
 

@@ -5,6 +5,7 @@ import signal
 import threading
 from dataclasses import replace
 from pathlib import Path
+from datetime import datetime, timezone
 from .config import AgentConfig, state_root
 from .command_journal import CommandJournal
 from .fragment_store import FragmentStore
@@ -46,6 +47,21 @@ def main():
         result = {"box": config.box_id, "pending": len(store.pending()),
                   "recovery": journal.unresolved_sessions(), "storage": StorageGuard(config).check(),
                   "accepted_cleanup": store.cleanup}
+        # Diagnósticos locales sin modificar el contrato de status WebSocket.
+        observations_path = state_root(config) / config.box_id / "observations" / "current.json"
+        try:
+            observations = json.loads(observations_path.read_text(encoding="utf-8"))
+            observed = datetime.fromisoformat(observations["observed_at"])
+            if (not isinstance(observations, dict)
+                    or observations.get("box") != config.box_id
+                    or observed.tzinfo is None):
+                raise ValueError("AGENT_OBSERVATIONS_INVALID")
+            age = max(0.0, (datetime.now(timezone.utc) - observed).total_seconds())
+            observations["observation_age_seconds"] = round(age, 3)
+            observations["stale"] = age > 15
+            result["capture_observations"] = observations
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            pass
         if args.action == "diagnose":
             import shutil
             result.update(ffmpeg=shutil.which("ffmpeg") is not None, ffprobe=shutil.which("ffprobe") is not None)

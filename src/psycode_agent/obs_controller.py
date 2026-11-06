@@ -56,8 +56,12 @@ class OBSController:
         if getattr(self.config, "autonomous", False):
             from .config import state_root
             from .filesystem import private_directory
-            directory = state_root(self.config) / "recordings"
-            private_directory(directory)
+            configured = getattr(self.config, "obs_record_dir", "").strip()
+            if configured:
+                directory = configured
+            else:
+                directory = state_root(self.config) / "recordings"
+                private_directory(directory)
             self.client.set_record_directory(str(directory))
 
         recording_started = False
