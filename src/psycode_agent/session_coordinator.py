@@ -1,6 +1,7 @@
 
 """Ejecucion local de ordenes SCRUM-71 dentro del agente SCRUM-72."""
 
+import json
 import threading
 import time
 from datetime import datetime, timezone
@@ -12,6 +13,9 @@ from .obs_controller import OBSController
 from .session_state import SessionState
 from .fragment_store import FragmentStore, FragmentStoreError
 from .config import state_root
+from .filesystem import durable_unlink
+from .supervisor_session import SupervisorSession
+from .supervisor_worker import supervisor_guard
 
 
 class StopCaptureError(RuntimeError):
@@ -69,6 +73,7 @@ class SessionCoordinator:
         self._stopped_sessions = set()
         self._outputs_closed_sessions = set()
         self._output_close_lock = threading.RLock()
+        self._supervisor = None
 
     def _local_end(self, session_id, runner=None, *, reason_code="RECOVERY_STOPPED"):
         existing = self.local_state.get(session_id) if self.local_state is not None else None
@@ -113,9 +118,28 @@ class SessionCoordinator:
 
     def _stop_outputs_once(self, session_id):
         with self._output_close_lock:
-            if session_id not in self._outputs_closed_sessions:
+            if session_id in self._outputs_closed_sessions:
+                return
+
+            supervisor = self._supervisor
+
+            if (supervisor is not None
+                    and supervisor.session_id == str(session_id)):
+                with supervisor_guard(supervisor.root):
+                    self.controller.stop_capture()
+                    status = self.controller.status()
+
+                    if (not isinstance(status, dict)
+                            or status.get("recording") is not False
+                            or status.get("streaming") is not False):
+                        raise RuntimeError("AGENT_OBS_STOP_UNCONFIRMED")
+
+                supervisor.retire()
+                self._supervisor = None
+            else:
                 self.controller.stop_capture()
-                self._outputs_closed_sessions.add(session_id)
+
+            self._outputs_closed_sessions.add(session_id)
 
     def _finalize_local_capture(self, session_id, runner):
         # El hilo de captura ejecuta esto después de publicar el último parcial.
@@ -145,6 +169,34 @@ class SessionCoordinator:
                     raise RuntimeError("AGENT_OBS_BUSY_STARTUP")
         finally:
             controller.disconnect()
+
+        # El proceso anterior puede morir tras detener OBS, dejando active.json.
+        # Retirarlo solo con salidas físicamente verificadas y bloqueo compartido.
+        if getattr(self.config, "supervisor_enabled", False):
+            supervisor_root = state_root(self.config) / self.config.box_id / "supervisor"
+            active = supervisor_root / "active.json"
+            if active.exists():
+                with supervisor_guard(supervisor_root):
+                    if active.exists():
+                        try:
+                            lease = json.loads(active.read_text(encoding="utf-8"))
+                        except (OSError, ValueError, TypeError) as exc:
+                            raise RuntimeError("SUPERVISOR_RECOVERY_REQUIRED") from exc
+                        if (not isinstance(lease, dict)
+                                or lease.get("box") != self.config.box_id
+                                or not lease.get("session_id")
+                                or not lease.get("lease_id")):
+                            raise RuntimeError("SUPERVISOR_RECOVERY_REQUIRED")
+                        try:
+                            controller.connect()
+                            observed = controller.status()
+                            if (not isinstance(observed, dict)
+                                    or observed.get("recording") is not False
+                                    or observed.get("streaming") is not False):
+                                raise RuntimeError("AGENT_OBS_STOP_UNCONFIRMED")
+                            durable_unlink(active)
+                        finally:
+                            controller.disconnect()
         for sid in sorted({item["session_id"] for item in unresolved}):
             self._local_end(sid, reason_code="RECOVERY_STOPPED")
         return unresolved
@@ -351,12 +403,43 @@ class SessionCoordinator:
             obs_started = False
 
             try:
+                if (getattr(self.config, "autonomous", False)
+                        and getattr(self.config, "supervisor_enabled", False)):
+                    supervisor = SupervisorSession(self.config, command)
+                    supervisor.start()
+                    self._supervisor = supervisor
+                    runner.supervisor_session = supervisor
+
                 self.controller.connect()
                 if getattr(self.config, "autonomous", False) and (runner.stop_event.is_set() or time.monotonic() >= self._deadline):
                     raise RuntimeError("AUTHORIZATION_EXPIRED")
                 # Un fallo de inicio puede ocurrir después de activar una salida.
                 obs_started = True
-                self.controller.start_capture()
+                if (getattr(self.config, "autonomous", False)
+                        and getattr(self.config, "supervisor_enabled", False)):
+                    supervisor = getattr(runner, "supervisor_session", None)
+                    if supervisor is None:
+                        raise RuntimeError("AGENT_SUPERVISOR_UNAVAILABLE")
+
+                    # START y STOP comparten el mismo orden de bloqueos.
+                    with self._output_close_lock:
+                        with supervisor_guard(supervisor.root):
+                            if (not supervisor._current()
+                                    or runner.stop_event.is_set()
+                                    or time.monotonic() >= self._deadline
+                                    or self._now() >= command.scheduled_end):
+                                raise RuntimeError("AUTHORIZATION_EXPIRED")
+
+                            self.controller.start_capture()
+
+                            # Si vencio durante START, cerrar por la ruta
+                            # de excepcion antes de confirmar la captura.
+                            if (runner.stop_event.is_set()
+                                    or time.monotonic() >= self._deadline
+                                    or self._now() >= command.scheduled_end):
+                                raise RuntimeError("AUTHORIZATION_EXPIRED")
+                else:
+                    self.controller.start_capture()
 
                 # Esperar el audio RTSP antes de confirmar el inicio.
                 self.controller.wait_for_audio_stream()
@@ -387,9 +470,9 @@ class SessionCoordinator:
                     if self._deadline_timer is not None:
                         self._deadline_timer.cancel()
 
-                if obs_started:
+                if obs_started or self._supervisor is not None:
                     try:
-                        self.controller.stop_capture()
+                        self._stop_outputs_once(command.session_id)
                     except Exception:
                         stop_failed = True
 

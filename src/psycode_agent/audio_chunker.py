@@ -15,6 +15,7 @@ from uuid import UUID
 from psycode_agent.filesystem import (open_private, private_directory, atomic_write_json,
                                       durable_unlink, publish_file, lock_file)
 from .config import AgentConfig, state_root
+from .pcm_progress import PCMProgressMonitor
 
 
 SAMPLE_RATE = 16000
@@ -191,6 +192,15 @@ def capture_audio(
         raise
 
     capture_finished = threading.Event()
+    pcm_monitor = None
+    pcm_watcher = None
+    if runner is not None:
+        pcm_monitor = PCMProgressMonitor(
+            stall_timeout=float(getattr(config, "pcm_stall_timeout", 5.0)),
+            first_audio_timeout=float(getattr(config, "pcm_first_audio_timeout", 15.0)),
+        )
+        runner.pcm_progress = pcm_monitor
+        runner.pcm_watchdog_fault = None
 
     def stop_process():
         if process.poll() is None:
@@ -218,6 +228,28 @@ def capture_audio(
             daemon=True,
         )
         watcher.start()
+
+    if pcm_monitor is not None:
+        def watch_pcm_progress():
+            while not capture_finished.wait(0.2):
+                if stop_event is not None and stop_event.is_set():
+                    return
+                if not pcm_monitor.snapshot()["stalled"]:
+                    continue
+                runner.pcm_watchdog_fault = "AGENT_PCM_STALLED"
+                runner.local_end_reason = "AGENT_INTERRUPTED"
+                if stop_event is not None:
+                    stop_event.set()
+                else:
+                    stop_process()
+                return
+
+        pcm_watcher = threading.Thread(
+            target=watch_pcm_progress,
+            name="pcm-progress-watcher",
+            daemon=True,
+        )
+        pcm_watcher.start()
 
     buffer = bytearray()
     sequence = 0
@@ -267,6 +299,9 @@ def capture_audio(
             captured_at=fragment_timestamp(sequence),
         )
 
+        if pcm_monitor is not None:
+            pcm_monitor.observe_fragment(sequence)
+
         if on_fragment_saved is not None:
             on_fragment_saved(metadata)
 
@@ -290,6 +325,8 @@ def capture_audio(
                     block = block[:max(0, max_bytes - received_bytes)]
             block = block[:len(block) - len(block) % 2]
             received_bytes += len(block)
+            if pcm_monitor is not None and block:
+                pcm_monitor.observe_pcm(block)
             offset = 0
             # Un read puede cruzar el límite del WAV (p.ej. checkpoints de 0,7 s).
             # Publicar esa frontera antes de persistir muestras de la siguiente secuencia.
@@ -320,6 +357,8 @@ def capture_audio(
                 checkpoint = None
 
         return_code = process.wait()
+        if runner is not None and getattr(runner, "pcm_watchdog_fault", None):
+            raise RuntimeError(runner.pcm_watchdog_fault)
 
         if return_code != 0 and not (
             stop_event is not None and stop_event.is_set()
@@ -331,6 +370,9 @@ def capture_audio(
         if checkpoint is not None:
             checkpoint.close()
         lock_stream.close()
+
+        if pcm_watcher is not None:
+            pcm_watcher.join(timeout=1.0)
 
         if watcher is not None:
             watcher.join(timeout=2 * FFMPEG_STOP_TIMEOUT + 1)

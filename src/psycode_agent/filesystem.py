@@ -173,8 +173,14 @@ def durable_replace(source, destination):
         move.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
         move.restype = wintypes.BOOL
         # REPLACE_EXISTING | WRITE_THROUGH.
-        if not move(str(source.absolute()), str(destination.absolute()), 0x1 | 0x8):
-            raise ctypes.WinError(ctypes.get_last_error())
+        # Un lector de otro proceso puede bloquear brevemente el reemplazo.
+        import time
+        deadline = time.monotonic() + 0.5
+        while not move(str(source.absolute()), str(destination.absolute()), 0x1 | 0x8):
+            error = ctypes.get_last_error()
+            if error not in (5, 32, 33) or time.monotonic() >= deadline:
+                raise ctypes.WinError(error)
+            time.sleep(0.01)
     else:
         os.replace(source, destination)
         sync_directory(destination.parent)

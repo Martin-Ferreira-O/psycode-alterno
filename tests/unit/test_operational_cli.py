@@ -75,3 +75,22 @@ def test_retry_uploads_negotiates_v2_before_resetting_attempts(tmp_path, monkeyp
     assert not (folder / '000000.wav').exists()
     assert json.loads(path.read_text())['status'] == 'accepted'
     control.close.assert_called_once()
+
+
+def test_status_exposes_capture_observations_with_real_age(tmp_path, monkeypatch, capsys):
+    from psycode_agent.filesystem import atomic_write_json
+    configuration(tmp_path, monkeypatch, "status")
+    target = tmp_path / "box-3" / "observations" / "current.json"
+    atomic_write_json(target, {
+        "box": "box-3", "version": 1,
+        "observed_at": (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat(),
+        "obs": {"state": "busy", "recording": True, "streaming": True},
+        "capture": {"capture_state": "active", "pcm_progress": {"samples_received": 10}},
+    })
+    cli.main()
+    result = json.loads(capsys.readouterr().out)
+    observed = result["capture_observations"]
+    assert observed["stale"] is True
+    assert observed["observation_age_seconds"] >= 29
+    assert observed["capture"]["pcm_progress"]["samples_received"] == 10
+    assert not (tmp_path / "box-3" / "quarantine").exists()
