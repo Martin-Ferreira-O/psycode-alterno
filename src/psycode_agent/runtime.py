@@ -304,12 +304,27 @@ def run(config, stop):
                     failures = 0
                     pending = len(FragmentStore(state_root(config) / "fragments").pending())
                     if time.monotonic() - getattr(control, "last_status", 0) > 30:
-                        control.status(obs=observed_obs_state(), capturing=loop.coordinator.session_id is not None,
-                            pending=pending, free_bytes=storage_status["free_bytes"],
+                        control.status(
+                            obs=observed_obs_state(),
+                            capturing=loop.coordinator.session_id is not None,
+                            pending=pending,
+                            free_bytes=storage_status["free_bytes"],
+                            remaining_seconds=storage_status.get("remaining_seconds"),
                             smile_last_sync=collector.last_sync if collector else None,
-                            operational_code=("DISK_LOW" if storage_status["must_stop"] else "") or (
-                                "UPLOAD_INTERVENTION" if uploader and uploader.failure == "UPLOAD_INTERVENTION" else (
-                                collector.error if collector and collector.error else "")))
+                            operational_code=(
+                                storage_status.get("operational_code", "")
+                                or (
+                                    "UPLOAD_INTERVENTION"
+                                    if uploader
+                                    and uploader.failure == "UPLOAD_INTERVENTION"
+                                    else (
+                                        collector.error
+                                        if collector and collector.error
+                                        else ""
+                                    )
+                                )
+                            ),
+                        )                        
                         control.last_status = time.monotonic()
                     stop.wait(config.control_tick_interval)
                 except (ConnectionError, TimeoutError, OSError) as exc:
