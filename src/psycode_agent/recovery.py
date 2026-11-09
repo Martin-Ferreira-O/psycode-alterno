@@ -3,6 +3,7 @@ import hashlib
 import errno
 import io
 import json
+from .boxes import is_box
 import os
 import wave
 from contextlib import contextmanager
@@ -33,7 +34,7 @@ def read_json(path):
 
 def validate_identity(metadata, folder, sequence):
     if (str(UUID(metadata["session_id"])) != Path(folder).name
-            or metadata["box"] not in {f"box-{n}" for n in range(3, 8)}
+            or not is_box(metadata["box"])
             or type(sequence) is not int or sequence < 0
             or metadata["sequence"] != sequence):
         raise ValueError("LOCAL_IDENTITY_INVALID")

@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dotenv import load_dotenv
+from .boxes import is_box
+from .settings_file import protected_config, read_settings
 
 
 @dataclass(frozen=True)
@@ -49,25 +51,31 @@ class AgentConfig:
 
     @classmethod
     def from_env(cls):
-        load_dotenv(os.getenv("PSYCODE_ENV_FILE", ".env"), interpolate=False)
-        box_id = os.getenv("BOX_ID", "").strip()
+        path = os.getenv("PSYCODE_ENV_FILE", ".env")
+        if protected_config(path):
+            return cls.from_values(read_settings(path))
+        load_dotenv(path, interpolate=False)
+        return cls.from_values(os.environ)
 
-        valid_boxes = {f"box-{n}" for n in range(3, 8)}
+    @classmethod
+    def from_values(cls, values):
+        get = {key: value for key, value in values.items() if value is not None}.get
+        box_id = get("BOX_ID", "").strip()
 
-        if box_id not in valid_boxes:
+        if not is_box(box_id):
             raise ValueError(
-                "BOX_ID debe estar entre box-3 y box-7"
+                "BOX_ID debe tener formato box-N con N positivo"
             )
 
-        password = os.getenv("OBSW_PASSWORD")
+        password = get("OBSW_PASSWORD")
 
         if not password:
             raise ValueError(
                 "OBSW_PASSWORD no está configurada"
             )
 
-        duration = int(os.getenv("CHUNK_DURATION", "10"))
-        overlap = int(os.getenv("CHUNK_OVERLAP", "1"))
+        duration = int(get("CHUNK_DURATION", "10"))
+        overlap = int(get("CHUNK_OVERLAP", "1"))
 
         if duration <= 0:
             raise ValueError(
@@ -80,24 +88,24 @@ class AgentConfig:
             )
 
         # Configuración HTTP
-        backend_url = os.getenv(
+        backend_url = get(
             "PSYCODE_INTERNAL_BASE_URL", ""
         ).strip().rstrip("/")
 
-        agent_token = os.getenv(
+        agent_token = get(
             "PSYCODE_AGENT_TOKEN", ""
         ).strip()
 
         http_timeout = float(
-            os.getenv("HTTP_TIMEOUT", "15")
+            get("HTTP_TIMEOUT", "15")
         )
 
         max_retries = int(
-            os.getenv("MAX_RETRIES", "3")
+            get("MAX_RETRIES", "3")
         )
 
         retry_backoff = float(
-            os.getenv("RETRY_BACKOFF", "2")
+            get("RETRY_BACKOFF", "2")
         )
 
         if http_timeout <= 0:
@@ -116,11 +124,11 @@ class AgentConfig:
             )
 
         control_tick_interval = float(
-            os.getenv("CONTROL_TICK_INTERVAL", "0.25")
+            get("CONTROL_TICK_INTERVAL", "0.25")
         )
 
         heartbeat_interval = float(
-            os.getenv("HEARTBEAT_INTERVAL", "30")
+            get("HEARTBEAT_INTERVAL", "30")
         )
 
         if control_tick_interval <= 0:
@@ -130,7 +138,7 @@ class AgentConfig:
             raise ValueError("HEARTBEAT_INTERVAL debe ser positivo")
 
         control_max_failures = int(
-            os.getenv("CONTROL_MAX_FAILURES", "6")
+            get("CONTROL_MAX_FAILURES", "6")
         )
 
         if control_max_failures < 1:
@@ -139,7 +147,7 @@ class AgentConfig:
             )
 
         agent_state_root = Path(
-            os.getenv(
+            get(
                 "AGENT_STATE_ROOT",
                 str(Path.home() / ".psycode" / "capture-agent-state"),
             )
@@ -148,12 +156,12 @@ class AgentConfig:
         if not agent_state_root.is_absolute():
             raise ValueError("AGENT_STATE_ROOT debe ser una ruta absoluta")
 
-        autonomy = float(os.getenv("AUTONOMY_HOURS", "24"))
-        budget = int(os.getenv("WAV_BUDGET_BYTES", str(5 * 1024**3)))
-        reserve = int(os.getenv("CLOSE_RESERVE_BYTES", str(256 * 1024**2)))
-        warning = float(os.getenv("STORAGE_WARNING_HOURS", "4"))
-        critical = float(os.getenv("STORAGE_CRITICAL_HOURS", "1"))
-        checkpoint = float(os.getenv("CHECKPOINT_INTERVAL", "1"))
+        autonomy = float(get("AUTONOMY_HOURS", "24"))
+        budget = int(get("WAV_BUDGET_BYTES", str(5 * 1024**3)))
+        reserve = int(get("CLOSE_RESERVE_BYTES", str(256 * 1024**2)))
+        warning = float(get("STORAGE_WARNING_HOURS", "4"))
+        critical = float(get("STORAGE_CRITICAL_HOURS", "1"))
+        checkpoint = float(get("CHECKPOINT_INTERVAL", "1"))
         import math
         if (not all(math.isfinite(v) for v in (autonomy, warning, critical, checkpoint))
                 or min(autonomy, budget, reserve, warning, critical, checkpoint) <= 0
@@ -161,7 +169,7 @@ class AgentConfig:
                 or budget < 32000 * duration / (duration - overlap) * autonomy * 3600):
             raise ValueError("INVALID_STORAGE_POLICY")
 
-        supervisor_flag = os.getenv(
+        supervisor_flag = get(
             "SUPERVISOR_ENABLED", "false"
         ).strip().lower()
         if supervisor_flag not in {"true", "false"}:
@@ -170,22 +178,22 @@ class AgentConfig:
         return cls(
             autonomy_hours=autonomy, wav_budget_bytes=budget, reserve_bytes=reserve,
             warning_hours=warning, critical_hours=critical, checkpoint_interval=checkpoint,
-            websocket_url=os.getenv("PSYCODE_WEBSOCKET_URL", backend_url.replace("https://", "wss://").replace("http://", "ws://") + "/ws/v1/agents"),
-            reconnect_max=float(os.getenv("RECONNECT_MAX", "30")),
-            max_clock_skew=float(os.getenv("MAX_CLOCK_SKEW", "30")),
-            min_free_bytes=int(os.getenv("MIN_FREE_BYTES", str(100 * 1024 * 1024))),
-            smile_source=os.getenv("SMILE_SOURCE", ""),
-            smile_format=os.getenv("SMILE_FORMAT", "smile.json.v1"),
-            smile_command=os.getenv("SMILE_COMMAND", ""),
-            smile_interval=float(os.getenv("SMILE_INTERVAL", "300")),
-            smile_timeout=float(os.getenv("SMILE_TIMEOUT", "300")),
-            recording_retention_days=int(os.getenv("RECORDING_RETENTION_DAYS", "7")),
+            websocket_url=get("PSYCODE_WEBSOCKET_URL", backend_url.replace("https://", "wss://").replace("http://", "ws://") + "/ws/v1/agents"),
+            reconnect_max=float(get("RECONNECT_MAX", "30")),
+            max_clock_skew=float(get("MAX_CLOCK_SKEW", "30")),
+            min_free_bytes=int(get("MIN_FREE_BYTES", str(100 * 1024 * 1024))),
+            smile_source=get("SMILE_SOURCE", ""),
+            smile_format=get("SMILE_FORMAT", "smile.json.v1"),
+            smile_command=get("SMILE_COMMAND", ""),
+            smile_interval=float(get("SMILE_INTERVAL", "300")),
+            smile_timeout=float(get("SMILE_TIMEOUT", "300")),
+            recording_retention_days=int(get("RECORDING_RETENTION_DAYS", "7")),
             box_id=box_id,
-            obs_host=os.getenv("OBSW_HOST", "127.0.0.1"),
-            obs_port=int(os.getenv("OBSW_PORT", "4455")),
+            obs_host=get("OBSW_HOST", "127.0.0.1"),
+            obs_port=int(get("OBSW_PORT", "4455")),
             obs_password=password,
-            obs_record_dir=os.getenv("OBSW_RECORD_DIR", "").strip(),
-            stream_url=os.getenv("STREAM_URL", ""),
+            obs_record_dir=get("OBSW_RECORD_DIR", "").strip(),
+            stream_url=get("STREAM_URL", ""),
             chunk_duration=duration,
             chunk_overlap=overlap,
             backend_url=backend_url,
@@ -203,3 +211,7 @@ class AgentConfig:
 
 def state_root(config):
     return Path(getattr(config, "agent_state_root", "") or Path.home() / ".psycode" / "capture-agent-state")
+
+
+def local_stream_url(box):
+    return f"rtsp://127.0.0.1:8554/sala{box.removeprefix('box-')}"

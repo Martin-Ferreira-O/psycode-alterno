@@ -31,11 +31,26 @@ ocultos de los formularios se conservan. El login no se reintenta; las consultas
 reintentan hasta tres veces fallos de red y HTTP 429/500/502/503/504, con esperas
 acotadas. Una sesión vencida o un permiso rechazado detienen la consulta.
 
-Solo se consultan los boxes solicitados por la recolección central. El mapa
-vigente es box 3→8, 4→9, 5→10, 6→11 y 7→12. Se comprueban tanto el ID como el
-nombre del selector (`BOX DE ATENCIÓN N`); un cambio requiere revisión. Las
-opciones adicionales observadas por el laboratorio no amplían el alcance del
-agente.
+El selector es la fuente de verdad del catálogo: se leen las opciones físicas
+`BOX DE ATENCIÓN N` (también `BOX N`), su etiqueta y su ID real. No se aplica la
+antigua relación numérica 3→8, 4→9, etc. Se excluyen opciones telemáticas/espejo;
+IDs o números de sala duplicados invalidan el catálogo completo.
+
+El colector solicita una recolección al servidor. Si anuncia
+`catalogue_supported`, ejecuta primero `--catalogo`, publica el snapshot en
+`/api/v1/internal/smile-room-catalogues` y usa la correspondencia autorizada de
+esa respuesta. Las salas nuevas se descubren sin consultar sus citas; el
+administrador habilita su PC desde Gestión de PCs. Un archivo privado temporal
+`--room-map` fija IDs por sala durante la descarga: si el selector cambia entre
+catálogo y citas se rechaza el envío. Una falla no publica un catálogo vacío.
+
+La consulta directa admite `--boxes N ...` sin límite 3–7; sin ese argumento
+consulta todas las salas físicas descubiertas. La operación automática siempre
+pasa el ámbito autorizado por el servidor. `--catalogo` solo lee salas y requiere
+formato JSON; no descarga citas. `SMILE_COMMAND` externo conserva su interfaz y
+no participa en el descubrimiento automático: para ese flujo usar el extractor
+incluido. Un servidor anterior sin la capacidad anunciada conserva su protocolo
+previo. Los pendientes ya descargados se reenvían antes de descubrir otro catálogo.
 
 ## Compatibilidad con el servidor
 
@@ -67,11 +82,11 @@ No se pasan contraseñas por argumentos.
 si la recolección central contiene exactamente un box. Rechaza múltiples boxes
 antes de invocar el descargador: el contrato actual transporta un archivo por
 recolección. No se combinan XLSX ni se envía un ZIP bajo otro formato. Para el
-alcance conjunto de boxes 3–7 se mantiene `smile.json.v1`. Un comando externo
+alcance de varias salas se mantiene `smile.json.v1`. Un comando externo
 configurado mediante `SMILE_COMMAND` conserva su interfaz y formato explícito.
 
 Antes de publicar un XLSX se comprueban ZIP, CRC, XML de libro y hojas y límites
-de descompresión. No se guardan páginas HTML como Excel aunque respondan HTTP
+de descompresión, y la sala de la cabecera A2 debe coincidir con la solicitada. El nombre del archivo no determina la sala. No se guardan páginas HTML como Excel aunque respondan HTTP
 200. La salida JSON o XLSX se publica de forma atómica con permisos privados
 solo tras completar la consulta. Un fallo parcial no se envía como agenda vacía.
 El colector conserva `collection_id`, metadata, checksum y bytes del reporte

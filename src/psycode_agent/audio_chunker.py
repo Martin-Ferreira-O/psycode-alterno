@@ -186,7 +186,8 @@ def capture_audio(
     lock_stream = os.fdopen(open_private(output / ".capture.lock", os.O_CREAT | os.O_RDWR), "r+b")
     try:
         lock_file(lock_stream, blocking=False)
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
     except BaseException:
         lock_stream.close()
         raise

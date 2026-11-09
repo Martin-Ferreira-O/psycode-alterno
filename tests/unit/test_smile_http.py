@@ -271,3 +271,42 @@ def test_bundled_excel_collection_uses_format_and_central_scope(monkeypatch, tmp
     operation['boxes'].append('box-4')
     with pytest.raises(RuntimeError, match='SINGLE_BOX'):
         collector.collect_once()
+
+
+def test_catalogue_discovers_physical_rooms_and_real_external_ids(monkeypatch):
+    html = '<form id="buscar" method="post"><select name="clinicafisica">' + ''.join(
+        f'<option value="{external}">{label}</option>' for external,label in
+        [('77','BOX DE ATENCIÓN 2'),('91','BOX DE ATENCIÓN 18'),('4','BOX TELEMATICO 3'),('5','ESPEJO')]) + '</select></form>'
+    install_transport(monkeypatch, lambda req: httpx.Response(200,text=html))
+    with smile_http.SmileClient(BASE) as client:
+        rooms = client.catalogue()[2]
+    assert [(r['box'],r['smile_box_id']) for r in rooms] == [('box-2','77'),('box-18','91')]
+
+
+@pytest.mark.parametrize('options', [
+    [('77','BOX 2'),('77','BOX 18')], [('77','BOX 2'),('91','BOX DE ATENCIÓN 2')], [('','BOX 2')], []])
+def test_ambiguous_or_empty_catalogue_is_rejected(monkeypatch, options):
+    html = '<form id="buscar" method="post"><select name="clinicafisica">' + ''.join(
+        f'<option value="{external}">{label}</option>' for external,label in options) + '</select></form>'
+    install_transport(monkeypatch, lambda req: httpx.Response(200,text=html))
+    with smile_http.SmileClient(BASE) as client, pytest.raises(smile_http.ScraperError): client.catalogue()
+
+
+def test_excel_header_mismatch_cannot_publish_as_another_room():
+    raw = (ROOT / 'contracts/smile-synthetic.xlsx').read_bytes()
+    smile_http.validate_excel_room(raw,'box-3')
+    with pytest.raises(smile_http.ScraperError): smile_http.validate_excel_room(raw,'box-2')
+
+
+def test_changed_selector_id_is_rejected_before_appointment_query(monkeypatch, tmp_path):
+    calls=[]
+    def handler(req):
+        calls.append(req)
+        if len(calls)==1: return httpx.Response(200,text=LOGIN)
+        if len(calls)==2: return httpx.Response(200,text='Inicio')
+        return httpx.Response(200,text=agenda(table=False).replace('value="8"','value="77"'))
+    install_transport(monkeypatch,handler)
+    mapping=tmp_path/'rooms.json';mapping.write_text(json.dumps({'box-3':'8','box-4':'9'}))
+    options=args(tmp_path);options.room_map=mapping
+    with pytest.raises(smile_http.ScraperError): smile_scraper.scrape(options,DAY,DAY)
+    assert len(calls)==3

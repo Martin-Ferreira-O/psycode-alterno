@@ -13,7 +13,7 @@ from pathlib import Path
 def private_directory(path):
     """Restringir también directorios existentes antes de escribir audio."""
     path = Path(path)
-    if path.is_symlink():
+    if path.is_symlink() or path.is_junction():
         raise OSError(errno.ELOOP, "No se admite un directorio enlazado.")
     missing = []
     current = path

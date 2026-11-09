@@ -14,12 +14,12 @@ $EscapedPython = $Python.Replace("'", "''")
 $EscapedEnv = $EnvFile.Replace("'", "''")
 @"
 `$env:PSYCODE_ENV_FILE = '$EscapedEnv'
-& '$EscapedPython' -m psycode_agent run
+& '$EscapedPython' -m psycode_agent supervise
 exit `$LASTEXITCODE
 "@ | Set-Content -Path $Launcher -Encoding UTF8
 $Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -File `"$Launcher`""
 $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
 $Principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
-$Settings = New-ScheduledTaskSettingsSet -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+$Settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Force | Out-Null
 Write-Output "Configurado $TaskName para $User. Iniciar OBS y validar diagnose antes de habilitar captura institucional."

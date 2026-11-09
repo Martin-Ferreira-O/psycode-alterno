@@ -1,5 +1,13 @@
 # Revisión de funcionamiento y validaciones pendientes
 
+> Actualización documental del 28 de octubre de 2026: el fallo de fixture cruzado
+> descrito en este informe histórico fue corregido después en consultoria-bn
+> (`tests/cross/test_http_integration.py` registra el journal y el ACK de inicio).
+> La revisión del servidor lo documenta en `docs/REVISION-FUNCIONAMIENTO-SERVIDOR.md`.
+> Los workflows del agente fueron retirados. Para probar las revisiones actuales,
+> seguir [Pruebas con el servidor](PRUEBAS-CON-SERVIDOR.md); los resultados que
+> siguen corresponden a la ejecución original y no se reescriben como evidencia nueva.
+
 Fecha local: 27 de octubre de 2026 (America/Santiago).
 Repositorio revisado: `psycode-agent`, desde
 `8738dad698a4d88fb6e316d625c7c3a6623cb97f`, más los cambios locales de esta revisión.
@@ -66,7 +74,7 @@ Restaurar el journal original y reconciliar con el servidor; si falta evidencia,
 mantener intervención explícita. El script de migración copia fragmentos, pero
 no sustituye la migración de journals documentada en el README.
 
-## Integración cruzada: fallo que debe revisar el equipo del servidor
+## Integración cruzada: fallo histórico corregido posteriormente en el servidor
 
 Se ejecutó desde el servidor, con el wheel identificado arriba:
 

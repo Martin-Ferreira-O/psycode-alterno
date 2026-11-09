@@ -127,3 +127,58 @@ def test_http_sources_match_documented_provenance():
     provenance=json.loads((Path(__file__).parents[2]/'docs/SMILE-PROVENANCE.json').read_text())
     assert hashlib.sha256(Path(smile_scraper.__file__).read_bytes()).hexdigest()==provenance['sha256']
     assert hashlib.sha256(Path(smile_http.__file__).read_bytes()).hexdigest()==provenance['http_sha256']
+
+
+def test_bundled_collector_publishes_catalogue_and_pins_authorized_real_ids(monkeypatch,tmp_path):
+    cfg=SimpleNamespace(agent_state_root=str(tmp_path),box_id='box-3',smile_source='smile',
+        smile_command='',smile_timeout=1,smile_format='smile.json.v1')
+    collector=SmileCollector(cfg);calls=[];commands=[]
+    rooms=[{'box':'box-18','name':'BOX DE ATENCIÓN 18','smile_box_id':'91'}]
+    operation={'collection_id':'11111111-1111-4111-8111-111111111111','boxes':['box-18'],
+        'catalogue_supported':True,'room_mapping':{'box-18':'91'}}
+    def http(endpoint,**kwargs):
+        calls.append(endpoint)
+        if endpoint=='agenda-collections':return operation
+        if endpoint=='smile-room-catalogues':
+            assert kwargs['json']['rooms']==rooms
+            return operation
+        assert json.loads(kwargs['data']['metadata'])['boxes']==['box-18']
+        return {**operation,'outcome':'valid'}
+    def download(argv,**kwargs):
+        commands.append(argv)
+        if '--catalogo' in argv:
+            Path(argv[argv.index('--salida')+1]).write_text(json.dumps(rooms))
+        else:
+            assert argv[argv.index('--boxes')+1]=='18'
+            assert json.loads(Path(argv[argv.index('--room-map')+1]).read_text())=={'box-18':'91'}
+            Path(argv[argv.index('--salida')+1]).write_text('[]')
+    collector._http=http
+    monkeypatch.setattr('psycode_agent.smile.subprocess.run',download)
+    collector.collect_once()
+    assert calls==['agenda-collections','smile-room-catalogues','agenda-reports']
+    assert len(commands)==2
+    operation['boxes']=[];operation['room_mapping']={};calls.clear();commands.clear()
+    collector.collect_once()
+    assert calls==['agenda-collections','smile-room-catalogues'] and len(commands)==1
+
+
+def test_failed_catalogue_does_not_publish_empty_snapshot(monkeypatch,tmp_path):
+    cfg=SimpleNamespace(agent_state_root=str(tmp_path),box_id='box-3',smile_source='smile',
+        smile_command='',smile_timeout=1,smile_format='smile.json.v1')
+    collector=SmileCollector(cfg);calls=[]
+    def http(endpoint,**kwargs):
+        calls.append(endpoint);return {'collection_id':'synthetic','boxes':['box-3'],'catalogue_supported':True}
+    collector._http=http
+    monkeypatch.setattr('psycode_agent.smile.subprocess.run',lambda *a,**k: (_ for _ in ()).throw(TimeoutError()))
+    with pytest.raises(TimeoutError):collector.collect_once()
+    assert calls==['agenda-collections']
+    assert not (collector.root/'pending.json').exists()
+
+
+def test_catalogue_schema_preserves_explicit_real_id_correspondence():
+    from jsonschema import Draft202012Validator, FormatChecker
+    root=Path(__file__).parents[2]
+    schema=json.loads((root/'contracts/smile-room-catalogue-v1.schema.json').read_text())
+    payload={'version':'1.0','source':'smile','collection_id':'11111111-1111-4111-8111-111111111111',
+        'rooms':[{'box':'box-18','name':'BOX DE ATENCIÓN 18','smile_box_id':'91'}]}
+    Draft202012Validator(schema,format_checker=FormatChecker()).validate(payload)

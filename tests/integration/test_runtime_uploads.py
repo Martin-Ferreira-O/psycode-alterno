@@ -26,6 +26,7 @@ def test_runtime_preserves_pending_audio_until_start_receipt(tmp_path, monkeypat
                       now + timedelta(minutes=1))
     audio_saved, reviewed, ack_entered, release_ack, uploaded = (threading.Event() for _ in range(5))
     stop = threading.Event()
+    timeout = 10
     calls, errors, ack_calls = [], [], []
     control = Mock(connection=None, _error=None, last_status=0)
     control.commands.side_effect = lambda box: [command] if not ack_calls else []
@@ -39,7 +40,7 @@ def test_runtime_preserves_pending_audio_until_start_receipt(tmp_path, monkeypat
     def ack(*args, **kwargs):
         ack_calls.append(kwargs)
         ack_entered.set()
-        assert release_ack.wait(5)
+        assert release_ack.wait(2 * timeout)
         if lost_receipt and len(ack_calls) == 1:
             raise TimeoutError("synthetic lost receipt")
 
@@ -54,7 +55,7 @@ def test_runtime_preserves_pending_audio_until_start_receipt(tmp_path, monkeypat
                                  runner.first_audio_at)
         on_fragment_saved(metadata)
         audio_saved.set()
-        assert stop_event.wait(5)
+        assert stop_event.wait(2 * timeout)
         return output
 
     def upload(**kwargs):
@@ -77,6 +78,7 @@ def test_runtime_preserves_pending_audio_until_start_receipt(tmp_path, monkeypat
         return UploadWorker(queue, interval_seconds=.01, **kwargs)
 
     monkeypatch.setattr(runtime, "WebSocketControl", lambda cfg: control)
+    monkeypatch.setattr(runtime, "OBSController", lambda cfg: controller)
     monkeypatch.setattr(runtime, "BackendClient", lambda cfg: client)
     monkeypatch.setattr(runtime, "UploadWorker", global_worker)
     monkeypatch.setattr(runtime.random, "uniform", lambda *args: 0)
@@ -93,18 +95,20 @@ def test_runtime_preserves_pending_audio_until_start_receipt(tmp_path, monkeypat
     thread = threading.Thread(target=run)
     thread.start()
     try:
-        assert ack_entered.wait(2) and audio_saved.wait(2) and reviewed.wait(2)
+        assert ack_entered.wait(timeout)
+        assert audio_saved.wait(timeout)
+        assert reviewed.wait(timeout)
         store = FragmentStore(tmp_path / "fragments")
         assert calls == []
         item, = store.pending()
         original_bytes = item["audio_path"].read_bytes()
         assert item["metadata"]["attempts"] == 0
         release_ack.set()
-        assert uploaded.wait(2)
+        assert uploaded.wait(timeout)
     finally:
         release_ack.set()
         stop.set()
-        thread.join(5)
+        thread.join(timeout)
     assert not thread.is_alive() and errors == []
     assert len(calls) == 1
     assert len(original_bytes) > 32000

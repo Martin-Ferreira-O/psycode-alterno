@@ -53,7 +53,8 @@ def validate_config(config):
 def run(config, stop):
     validate_config(config)
     with process_lock(config):
-        (state_root(config) / "stop.request").unlink(missing_ok=True)
+        if os.getenv("PSYCODE_SUPERVISED") != "1":
+            (state_root(config) / "stop.request").unlink(missing_ok=True)
         from .recovery import recover_local_state
         connectivity = ConnectivityJournal(config)
         storage = StorageGuard(config)

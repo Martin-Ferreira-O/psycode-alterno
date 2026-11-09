@@ -220,7 +220,8 @@ class SmileClient:
         if is_login(Document(data).root):
             raise ScraperError('Smile no aceptó el acceso; revisar credenciales.')
 
-    def agenda(self, boxes):
+    def catalogue(self):
+        """Leer las salas físicas y sus IDs reales, sin consultar citas."""
         data, actual = self.request(urljoin(self.base, 'agenda/citasxclinicafisica/admin'), attempts=3)
         doc = Document(data).root
         if is_login(doc):
@@ -232,12 +233,30 @@ class SmileClient:
         selectors = form.find_all('select', name='clinicafisica')
         if len(selectors) != 1:
             raise ScraperError('No se encontró el selector de boxes Smile.')
-        for box, box_id in boxes.items():
-            options = [o for o in selectors[0].find_all('option') if o.attrs.get('value') == box_id]
-            name = unicodedata.normalize('NFKD', options[0].text()).encode('ascii', 'ignore').decode() if len(options) == 1 else ''
-            if ' '.join(name.upper().split()) != f'BOX DE ATENCION {box}':
-                raise ScraperError('El selector Smile no coincide con los boxes autorizados.')
-        return self.form_action(form, actual), fields(form)
+        rooms, ids, boxes = [], set(), set()
+        for option in selectors[0].find_all('option'):
+            box = physical_box(option.text())
+            if box is None:
+                continue
+            external = option.attrs.get('value', '')
+            if not re.fullmatch(r'[1-9][0-9]{0,11}', external) or external in ids or box in boxes:
+                raise ScraperError('El catálogo Smile contiene salas o IDs ambiguos.')
+            name = ' '.join(option.text().split())
+            if len(name) > 100:
+                raise ScraperError('El nombre de la sala Smile supera el límite admitido.')
+            ids.add(external); boxes.add(box)
+            rooms.append({'box': box, 'name': name, 'smile_box_id': external})
+        if not rooms or len(rooms) > 500:
+            raise ScraperError('El catálogo Smile no contiene salas físicas verificables.')
+        rooms.sort(key=lambda room: int(room['box'][4:]))
+        return self.form_action(form, actual), fields(form), rooms
+
+    def agenda(self, boxes):
+        action, values, rooms = self.catalogue()
+        mapping = {int(room['box'][4:]): room['smile_box_id'] for room in rooms}
+        if any(mapping.get(box) != external for box, external in boxes.items()):
+            raise ScraperError('El selector Smile no coincide con los boxes autorizados.')
+        return action, values
 
     def query(self, action, original_fields, box_id, first, last, *, excel=False):
         values = dict(original_fields)
@@ -249,3 +268,46 @@ class SmileClient:
         if excel:
             validate_excel(data)
         return data
+
+
+def physical_box(label):
+    normalized = unicodedata.normalize('NFKD', label).encode('ascii', 'ignore').decode().upper()
+    match = re.fullmatch(r'\s*BOX(?:\s+DE\s+ATENCION)?[ #\-]*([1-9][0-9]{0,11})\s*', normalized)
+    return 'box-' + str(int(match[1])) if match else None
+
+
+def validate_excel_room(raw, expected):
+    """Verificar A2 del XLSX original sin modificarlo ni extraer datos clínicos."""
+    import io
+    from zipfile import ZipFile
+    from xml.etree import ElementTree as ET
+    validate_excel(raw)
+    namespace = {'s': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+    try:
+        with ZipFile(io.BytesIO(raw)) as archive:
+            # La primera hoja es la cabecera del informe original descargado por Smile.
+            workbook = ET.fromstring(archive.read('xl/workbook.xml'))
+            relation_ns = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
+            first = workbook.find('s:sheets/s:sheet', namespace)
+            rid = first.attrib[relation_ns + 'id']
+            relations = ET.fromstring(archive.read('xl/_rels/workbook.xml.rels'))
+            target = next(item.attrib['Target'] for item in relations if item.attrib['Id'] == rid)
+            filename = target.lstrip('/') if target.startswith('/') else 'xl/' + target
+            sheet = ET.fromstring(archive.read(filename))
+            cell = sheet.find('.//s:sheetData/s:row/s:c[@r="A2"]', namespace)
+            if cell is None:
+                raise ValueError()
+            if cell.find('s:f', namespace) is not None:
+                raise ValueError()
+            if cell.attrib.get('t') == 's':
+                strings = ET.fromstring(archive.read('xl/sharedStrings.xml')).findall('s:si', namespace)
+                value = cell.find('s:v', namespace).text
+                label = ''.join(t.text or '' for t in strings[int(value)].findall('.//s:t', namespace))
+            else:
+                label = ''.join(t.text or '' for t in cell.findall('.//s:t', namespace))
+            prefix, separator, room = label.partition(':')
+            normalized = unicodedata.normalize('NFKD', prefix).encode('ascii', 'ignore').decode().upper().strip()
+            if not separator or normalized != 'CLINICA FISICA' or physical_box(room.strip()) != expected:
+                raise ValueError()
+    except (KeyError, ValueError, IndexError, TypeError, AttributeError, StopIteration, ET.ParseError):
+        raise ScraperError('La sala del Excel no coincide con la solicitada; se conserva la agenda anterior.') from None

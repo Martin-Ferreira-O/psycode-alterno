@@ -5,6 +5,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID
+from .boxes import is_box
 
 from psycode_agent.filesystem import (private_directory, atomic_write_json, durable_replace,
                                       durable_unlink, open_private, file_mutation_lock)
@@ -13,7 +14,7 @@ class CommandJournal:
     """Conserva el estado de cada orden en archivos JSON."""
 
     def __init__(self, root, box_id):
-        if box_id not in {f"box-{n}" for n in range(3, 8)}:
+        if not is_box(box_id):
             raise ValueError("Box invalido")
 
         self.root = Path(root) / box_id

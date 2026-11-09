@@ -17,14 +17,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .smile_http import Document, Element, SmileClient, ScraperError, validate_url
+from .smile_http import Document, Element, SmileClient, ScraperError, validate_url, physical_box, validate_excel_room
 from .filesystem import open_private, private_directory, durable_replace
 
 BOX_IDS = {3: "8", 4: "9", 5: "10", 6: "11", 7: "12"}
 HERE = Path(__file__).resolve().parent
 
 
-def parse_rows(data: bytes, box_id: str) -> list[dict]:
+def parse_rows(data: bytes, box_id: str, box: int | None = None) -> list[dict]:
     """Conserva las comprobaciones y ocho campos del extractor JavaScript previo."""
     doc = Document(data).root
     forms = doc.find_all('form', id='buscar')
@@ -37,6 +37,8 @@ def parse_rows(data: bytes, box_id: str) -> list[dict]:
     selected = [o for o in options if 'selected' in o.attrs] or options[:1]
     if len(selected) != 1 or selected[0].attrs.get('value') != box_id:
         raise ScraperError('El box de la respuesta no coincide con el solicitado.')
+    if box is not None and physical_box(selected[0].text()) != f'box-{box}':
+        raise ScraperError('La sala de la respuesta no coincide con la solicitada.')
     tables = doc.find_all(id='citas')
     if not tables:
         return []  # Smile omite la tabla cuando no hay citas.
@@ -95,7 +97,8 @@ def iso_date(value: str) -> date:
         raise ScraperError('Las fechas deben tener formato AAAA-MM-DD y ser validas.') from None
 
 
-def normalize_rows(rows: list, box: int, first: date, last: date) -> list[dict]:
+def normalize_rows(rows: list, box: int, first: date, last: date, smile_box_id: str | None = None) -> list[dict]:
+    expected_id = smile_box_id if smile_box_id is not None else BOX_IDS.get(box)
     result = []
     seen = set()
     for row in rows:
@@ -107,7 +110,7 @@ def normalize_rows(rows: list, box: int, first: date, last: date) -> list[dict]:
             datetime.strptime(hour, '%H:%M')
             if not first <= day <= last:
                 raise ValueError
-            if row['smile_box_id'] != BOX_IDS[box] or not row['smile_cita_id']:
+            if row['smile_box_id'] != expected_id or not row['smile_cita_id']:
                 raise ValueError
             if not row['estado'] or not row['codigo_estado']:
                 raise ValueError
@@ -118,7 +121,7 @@ def normalize_rows(rows: list, box: int, first: date, last: date) -> list[dict]:
             seen.add(row['smile_cita_id'])
             result.append({
                 'smile_cita_id': row['smile_cita_id'], 'box': box,
-                'smile_box_id': BOX_IDS[box], 'fecha': day.isoformat(),
+                'smile_box_id': expected_id, 'fecha': day.isoformat(),
                 'hora_inicio': hour, 'duracion_minutos': row['duracion_minutos'],
                 'estado': row['estado'], 'codigo_estado': row['codigo_estado'],
             })
@@ -133,7 +136,9 @@ def arguments() -> argparse.Namespace:
     parser.add_argument('--url', help='Base de Smile terminada en index.php/')
     parser.add_argument('--fecha', '--fecha1', dest='fecha', help='AAAA-MM-DD; por defecto hoy en Santiago')
     parser.add_argument('--hasta', '--fecha2', dest='hasta', help='Fin del rango, inclusive')
-    parser.add_argument('--boxes', type=int, nargs='+', choices=sorted(BOX_IDS), default=list(BOX_IDS))
+    parser.add_argument('--boxes', type=int, nargs='+', help='Números de salas físicas descubiertas en Smile')
+    parser.add_argument('--catalogo', action='store_true', help='Consultar solo las salas físicas de Smile')
+    parser.add_argument('--room-map', type=Path, help='Correspondencia de salas autorizada por el servidor')
     # Compatibilidad con invocaciones anteriores; ya no se abre un navegador.
     parser.add_argument('--headless', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--ca-file', type=Path, help='CA institucional PEM para verificar HTTPS')
@@ -159,8 +164,11 @@ def scrape(args, first: date, last: date) -> list[dict] | bytes:
             raise ValueError
     except ValueError:
         raise ScraperError('SMILE_TIMEOUT_SECONDS debe estar entre 1 y 300.') from None
-    boxes = dict.fromkeys(args.boxes)
-    if args.formato == 'xlsx' and (len(boxes) != 1 or not args.salida):
+    boxes = list(dict.fromkeys(args.boxes or []))
+    catalogue_only = getattr(args, 'catalogo', False)
+    if catalogue_only and args.formato != 'json':
+        raise ScraperError('--catalogo requiere formato JSON.')
+    if args.formato == 'xlsx' and (len(boxes) != 1 or not args.salida or catalogue_only):
         raise ScraperError('XLSX requiere exactamente un box y --salida; no se combinan ni alteran los originales.')
     ca_file = args.ca_file or os.getenv('SMILE_CA_FILE') or None
     try:
@@ -169,13 +177,31 @@ def scrape(args, first: date, last: date) -> list[dict] | bytes:
         raise ScraperError('No se pudo cargar la CA de Smile.') from None
     with SmileClient(base, timeout=timeout, verify=verify) as client:
         client.login(user, password)
-        action, values = client.agenda({box: BOX_IDS[box] for box in boxes})
+        action, values, rooms = client.catalogue()
+        if catalogue_only:
+            return rooms
+        discovered = {int(room['box'][4:]): room['smile_box_id'] for room in rooms}
+        boxes = boxes if args.boxes is not None else list(discovered)
+        if any(box not in discovered for box in boxes):
+            raise ScraperError('Una sala solicitada no está disponible en Smile.')
+        mapping_path = getattr(args, 'room_map', None)
+        if mapping_path:
+            try:
+                with os.fdopen(open_private(mapping_path, os.O_RDONLY), 'r', encoding='utf-8') as stream:
+                    raw_mapping = stream.read(65537)
+                expected = json.loads(raw_mapping) if len(raw_mapping) <= 65536 else None
+                if not isinstance(expected, dict) or any(expected.get(f'box-{box}') != discovered[box] for box in boxes):
+                    raise ValueError()
+            except (ValueError, TypeError):
+                raise ScraperError('El catálogo cambió desde la autorización; se conserva la agenda anterior.') from None
         all_rows = []
         for box in boxes:
-            raw = client.query(action, values, BOX_IDS[box], first, last, excel=args.formato == 'xlsx')
+            box_id = discovered[box]
+            raw = client.query(action, values, box_id, first, last, excel=args.formato == 'xlsx')
             if args.formato == 'xlsx':
+                validate_excel_room(raw, f'box-{box}')
                 return raw
-            all_rows.extend(normalize_rows(parse_rows(raw, BOX_IDS[box]), box, first, last))
+            all_rows.extend(normalize_rows(parse_rows(raw, box_id, box), box, first, last, box_id))
         return all_rows
 
 

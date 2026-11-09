@@ -1,4 +1,8 @@
+# Conservar los mismos bytes de texto en Linux, macOS y Windows.
+* text=auto eol=lf
 
+# Los fixtures binarios no deben sufrir conversiones de finales de línea.
+*.xlsx binary
 contracts/*.json text eol=lf
 src/psycode_agent/smile_scraper.py text eol=lf
 src/psycode_agent/smile_http.py text eol=lf

@@ -1,4 +1,5 @@
 """Cliente WS con lector independiente, cola acotada y ACK durable."""
+from importlib.metadata import version
 import json
 import os
 import queue
@@ -42,7 +43,7 @@ class WebSocketControl:
             return self._open()
         except InvalidStatus as exc:
             self.close()
-            if exc.response.status_code in {500, 502, 503, 504}:
+            if exc.response.status_code in {408, 425, 429, 500, 502, 503, 504}:
                 raise ConnectionError("CONTROL_SERVER_UNAVAILABLE") from None
             raise ControlRejected("CONTROL_HANDSHAKE_REJECTED") from None
         except (ConnectionClosed, EOFError):
@@ -59,7 +60,7 @@ class WebSocketControl:
             additional_headers={"Authorization": "Agent " + self.config.agent_token},
             open_timeout=self.config.http_timeout, close_timeout=2,
             max_size=MAX_BYTES, max_queue=16, ping_interval=20, ping_timeout=20, proxy=None)
-        hello = envelope("hello", {"agent_version": "1.0.0", "capabilities": ["audio.v1", "audio.v2", "agenda.excel.v1", "agenda.smile-json.v1"]})
+        hello = envelope("hello", {"agent_version": version("psycode-agent"), "capabilities": ["audio.v1", "audio.v2", "agenda.excel.v1", "agenda.smile-json.v1"]})
         self.connection.send(json.dumps(hello))
         message = decode(self.connection.recv(timeout=self.config.http_timeout))
         if message["type"] != "ready" or message.get("correlation_id") != hello["message_id"]:
@@ -291,6 +292,10 @@ class WebSocketControl:
         return self._request("interrupted", {"session_id": str(session_id), "error_code": error_code}, "interruption_receipt")
 
     def status(self, **diagnostics):
+        # La autonomía es opcional, pero el contrato no admite null. El monitor
+        # puede desconocerla tras un fallo de disco; conservar el aviso DISK_LOW.
+        if diagnostics.get("remaining_seconds") is None:
+            diagnostics.pop("remaining_seconds", None)
         return self._request("status", diagnostics, "state")
 
     def close(self):

@@ -1,6 +1,6 @@
 # Psycode Agents
 
-Agente local instalado en las computadoras de las salas de psicología. El mismo programa se configura para los boxes 3 a 7: recibe órdenes del servidor central, controla la captura de audio y envía los fragmentos. El equipo designado como colector obtiene también la agenda de Smile desde la red institucional.
+Agente local instalado en las computadoras de las salas de psicología. El mismo programa se configura para cada sala (`box-N`): recibe órdenes del servidor central, controla la captura de audio y envía los fragmentos. El equipo designado como colector obtiene también la agenda de Smile desde la red institucional.
 
 | Nombre | Uso |
 |---|---|
@@ -21,7 +21,7 @@ Agente local instalado en las computadoras de las salas de psicología. El mismo
 
 El control usa **WSS**; los WAV y reportes se envían por **HTTPS**. El agente inicia las conexiones hacia el servidor. La captura comienza únicamente por una orden central vigente y se limita a su ventana autorizada. No hay un comando de inicio manual de grabación en la CLI operativa.
 
-El paquete funciona sin Django, bases de datos, claves de proveedores ni un checkout del servidor. No tiene interfaz gráfica propia; OBS es una dependencia externa con sus propios requisitos de ejecución. Smile se consulta por HTTP sin navegador.
+El paquete funciona sin Django, bases de datos, claves de proveedores ni un checkout del servidor. En Windows, el instalador detecta y prepara OBS, FFmpeg y ffprobe. El asistente local vincula el box y ofrece diagnóstico. Smile se consulta por HTTPS.
 
 ## Requisitos
 
@@ -32,9 +32,23 @@ El paquete funciona sin Django, bases de datos, claves de proveedores ni un chec
 - Servidor central con soporte de `/ws/v1/agents`, credencial de máquina y reloj sincronizado.
 - Solo para el colector Smile: extra Python `smile` y acceso a la red y cuenta de Smile.
 
-La matriz de CI contempla Linux y Windows con Python 3.12/3.13. La existencia del workflow no acredita por sí sola la validación de OBS, audio o red institucional en esos sistemas.
+Los workflows de CI fueron retirados de este repositorio. Las menciones a una matriz Linux/Windows en los reportes de separación son históricas; ejecutar las pruebas explícitamente y registrar el sistema utilizado. Una ejecución local no acredita OBS, audio o red institucional en otro sistema.
+
+## Registro y recuperación
+
+La web registra el PC y prepara un código temporal. El agente conserva su
+identidad y credencial tras caídas de red; la recuperación de vinculación se
+describe en [VINCULACION.md](docs/VINCULACION.md). El comando técnico `supervise`
+reinicia el proceso ante fallos y respeta la parada coordinada. La
+[guía del instalador Windows](docs/INSTALACION-WINDOWS.md) describe el asistente,
+la construcción del `.exe` y la validación de aceptación.
 
 ## Instalación en una sala
+
+En Windows, usa el [instalador con asistente](docs/INSTALACION-WINDOWS.md).
+El procedimiento siguiente corresponde a la CLI y al desarrollo.
+
+Para nuevas altas por CLI, usar [vinculación con código temporal](docs/VINCULACION.md). El agente guarda la identidad y la credencial que asigna el servidor. En Windows, el asistente asigna la dirección RTSP local del box al vincular. Desde Soporte se puede ajustar una fuente diferente.
 
 Desde la raíz de este repositorio:
 
@@ -85,7 +99,7 @@ Los nombres y valores completos están en [.env.example](.env.example); su lectu
 | Variable | Significado / valor inicial |
 |---|---|
 | `PSYCODE_ENV_FILE` | Ruta del archivo privado; si se omite, se intenta `.env` en el directorio actual. |
-| `BOX_ID` | `box-3`, `box-4`, `box-5`, `box-6` o `box-7`. |
+| `BOX_ID` | `box-N` con N positivo; lo completa la vinculación. Los boxes 3–7 del despliegue inicial siguen siendo válidos. |
 | `PSYCODE_INTERNAL_BASE_URL` | Base HTTPS del servidor central. |
 | `PSYCODE_WEBSOCKET_URL` | Dirección WSS de control, normalmente terminada en `/ws/v1/agents`. |
 | `PSYCODE_AGENT_TOKEN` | Token de máquina `<agent_id>.<secret>`; no es el hash del servidor ni un JWT profesional. |
@@ -190,6 +204,8 @@ uv run --no-sync psycode-agent --help
 
 **Con `--no-editable`, ejecutar `uv sync --locked --no-editable --extra smile --reinstall-package psycode-agent` después de editar `src/` y antes de probar.** Repetir solamente `uv sync` puede conservar la instalación anterior por su caché. `uv run --no-sync` usa el paquete instalado; por sí solo no incorpora cambios del código fuente. Esta instalación evita problemas observados con archivos `.pth` ocultos en algunos entornos macOS. En un entorno editable compatible puede usarse `uv sync --locked --extra smile`.
 
+`.gitattributes` conserva finales de línea LF también en Windows, incluso con `core.autocrlf=true`, y excluye el Excel binario de la conversión. Los hashes de procedencia de Smile y del manifiesto de contratos verifican bytes exactos: convertir LF a CRLF los invalida aunque el texto se vea igual. Conservar esos hashes; usar un checkout nuevo si uno anterior ya convirtió los archivos a CRLF y reinstalar el paquete antes de probar.
+
 Prueba dirigida y construcción del paquete:
 
 ```sh
@@ -203,7 +219,9 @@ Pruebas optativas de FFmpeg con audio sintético:
 uv run --no-sync pytest -q tests/hardware
 ```
 
-La suite predeterminada comprende `tests/unit`, `tests/contract` y `tests/integration`. Usa simulaciones; no requiere abrir Smile institucional, ejecutar OBS real ni consumir créditos de proveedores. La suite cruzada vive en el servidor e instala un wheel explícito de este paquete, sin asumir carpetas hermanas.
+La suite predeterminada comprende `tests/unit`, `tests/contract` y `tests/integration`. Usa simulaciones; no requiere abrir Smile institucional, ejecutar OBS real ni consumir créditos de proveedores.
+
+**Para probar este agente junto con el servidor**, sigue [Pruebas con consultoria-bn](docs/PRUEBAS-CON-SERVIDOR.md). La suite cruzada vive en el servidor e instala un wheel actualizado de este paquete. La guía completa está en `docs/PRUEBAS-SERVIDOR-AGENTE.md` del servidor; explica dónde ejecutar cada comando, el resultado esperado y la prueba manual opcional con OBS. No se exige que las carpetas sean hermanas.
 
 | Ruta | Responsabilidad |
 |---|---|

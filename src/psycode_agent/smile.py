@@ -12,11 +12,13 @@ import subprocess
 import sys
 import threading
 from zoneinfo import ZoneInfo
+
+from .settings_file import protected_config, read_settings
 from datetime import datetime, timezone
 from pathlib import Path
 import httpx
 from .config import state_root
-from .filesystem import private_directory, open_private
+from .filesystem import private_directory, open_private, atomic_write_json
 
 class SmileCollector:
     def __init__(self, config):
@@ -46,9 +48,35 @@ class SmileCollector:
         report = self.root / ("report.json" if fmt == "smile.json.v1" else "report.xlsx")
         if not pending.exists():
             operation = self._http("agenda-collections", json={"source": self.config.smile_source})
+            if operation.get('catalogue_supported') and not self.config.smile_command:
+                catalogue_path = self.root / 'rooms.json'
+                command = [sys.executable, '-m', 'psycode_agent.smile_scraper', '--env-file',
+                    str(Path(os.getenv('PSYCODE_ENV_FILE', '.env')).resolve()), '--catalogo',
+                    '--salida', str(catalogue_path)]
+                subprocess.run(command, timeout=self.config.smile_timeout, check=True,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+                with os.fdopen(open_private(catalogue_path, os.O_RDONLY), 'r', encoding='utf-8') as stream:
+                    raw_catalogue = stream.read(65537)
+                if len(raw_catalogue) > 65536:
+                    raise RuntimeError('SMILE_CATALOG_INVALID')
+                rooms = json.loads(raw_catalogue)
+                operation = self._http('smile-room-catalogues', json={
+                    'version': '1.0', 'source': self.config.smile_source,
+                    'collection_id': operation['collection_id'], 'rooms': rooms,
+                })
+                if not operation['boxes']:
+                    return  # Catálogo válido, todavía sin salas autorizadas; no publicar agenda vacía.
             now = datetime.now(timezone.utc)
-            day = now.astimezone(ZoneInfo(os.getenv("SMILE_TIMEZONE", "America/Santiago"))).date().isoformat()
+            env_file = os.getenv("PSYCODE_ENV_FILE", ".env")
+            values = read_settings(env_file) if protected_config(env_file) else os.environ
+            day = now.astimezone(ZoneInfo(values.get("SMILE_TIMEZONE", "America/Santiago"))).date().isoformat()
+            command_environment = None
             if self.config.smile_command:
+                if protected_config(env_file):
+                    command_environment = {**os.environ, **{
+                        key: value for key, value in values.items() if key.startswith("SMILE_") and value is not None
+                    }}
                 command = [*shlex.split(self.config.smile_command, posix=os.name != "nt"), str(report)]
             else:
                 if fmt not in {"smile.json.v1", "smile.excel.v1"}:
@@ -59,11 +87,16 @@ class SmileCollector:
                     str(Path(os.getenv("PSYCODE_ENV_FILE", ".env")).resolve()), "--fecha", day,
                     "--boxes", *[box.removeprefix("box-") for box in operation["boxes"]],
                     "--formato", "json" if fmt == "smile.json.v1" else "xlsx", "--salida", str(report)]
+                if operation.get('room_mapping'):
+                    mapping_path = self.root / 'authorized-rooms.json'
+                    atomic_write_json(mapping_path, operation['room_mapping'])
+                    command.extend(['--room-map', str(mapping_path)])
             if "formats" in operation and fmt not in operation["formats"]:
                 raise RuntimeError("SMILE_FORMAT_NOT_SUPPORTED")
             # La salida original imprime citas; suprimir stdout/stderr en operación.
             subprocess.run(command,
-                timeout=self.config.smile_timeout, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                timeout=self.config.smile_timeout, check=True, env=command_environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
             raw = report.read_bytes()
             if len(raw) > 10 * 1024 * 1024:
                 raise RuntimeError("SMILE_REPORT_TOO_LARGE")

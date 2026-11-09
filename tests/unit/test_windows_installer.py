@@ -1,0 +1,227 @@
+"""Regresiones de vinculación cifrada y mantenimiento del instalador."""
+
+import base64
+import os
+from unittest.mock import Mock
+
+import httpx
+import pytest
+
+from psycode_agent import pairing, settings_file, windows_install
+from psycode_agent.config import AgentConfig
+from psycode_agent.filesystem import private_directory
+
+
+@pytest.fixture
+def protected_file(tmp_path, monkeypatch):
+    def fake_dpapi(data, *, encrypt):
+        return base64.b64encode(data) if encrypt else base64.b64decode(data, validate=True)
+
+    monkeypatch.setattr(settings_file, "_dpapi", fake_dpapi)
+    target = tmp_path / "config" / "agent.dpapi"
+    private_directory(target.parent)
+    return target
+
+
+def test_protected_installation_recovers_lost_confirmation(protected_file, monkeypatch):
+    target = protected_file
+    original = {"BOX_ID": "box-3", "OBSW_PASSWORD": r"synthetic'\${fixture}", "PSYCODE_AGENT_TOKEN": "old-token"}
+    settings_file.write_private_text(target, settings_file.with_settings("", original), protected=True)
+    agent = "a3c3ec51-77c7-4d53-aaf9-ea64e54ddf99"
+    token = agent + "." + "Z" * 43
+    attempts = []
+
+    def post(url, **kwargs):
+        if url.endswith("/vincular"):
+            return httpx.Response(200, json={"success": True, "data": {
+                "agent_id": agent, "box": "box-3", "api_key": token,
+                "installation_id": kwargs["json"]["installation_id"], "confirmation_required": True,
+            }})
+        candidate = target.with_name(".agent.dpapi.candidate")
+        intent = target.with_name(".agent.dpapi.installation.json")
+        assert b"ABCDE" not in intent.read_bytes()
+        assert token.encode() not in candidate.read_bytes()
+        assert token in settings_file.read_private_text(candidate, protected=True)
+        attempts.append(kwargs)
+        if len(attempts) == 1:
+            raise httpx.ReadTimeout("synthetic")
+        return httpx.Response(200, json={"success": True, "data": {"agent_id": agent, "box": "box-3"}})
+
+    monkeypatch.setattr(pairing.httpx, "post", post)
+    with pytest.raises(pairing.PairingError):
+        pairing.pair(server="https://example.test", code="ABCDE", env_file=target)
+    assert settings_file.read_settings(target) == original
+    assert pairing.resume_pairing(env_file=target) == "box-3"
+    assert attempts[0] == attempts[1]
+    assert token.encode() not in target.read_bytes()
+    monkeypatch.setenv("PSYCODE_ENV_FILE", str(target))
+    monkeypatch.setenv("PSYCODE_AGENT_TOKEN", "unrelated-token")
+    config = AgentConfig.from_env()
+    assert config.agent_token == token
+    assert config.obs_password == original["OBSW_PASSWORD"]
+
+
+def test_upgrade_preserves_state_and_restarts_only_enabled_task(protected_file, monkeypatch):
+    target = protected_file
+    state = target.parent.parent / "state"
+    state.mkdir()
+    wav = state / "fragment.wav"
+    wav.write_bytes(b"pending synthetic bytes")
+    windows_install._save(target, {"AGENT_STATE_ROOT": str(state), "PSYCODE_AGENT_TOKEN": "old-token"})
+    original = target.read_bytes()
+    start = Mock()
+    monkeypatch.setattr(windows_install, "_quiesce", Mock())
+    monkeypatch.setattr(windows_install, "_enabled", Mock(side_effect=[True, False]))
+    monkeypatch.setattr(windows_install, "start_agent", start)
+    windows_install.maintenance(target, "maintenance-stop")
+    windows_install.maintenance(target, "maintenance-resume")
+    start.assert_called_once_with(target)
+    start.reset_mock()
+    windows_install.maintenance(target, "maintenance-stop")
+    windows_install.maintenance(target, "maintenance-resume")
+    start.assert_not_called()
+    assert target.read_bytes() == original
+    assert wav.read_bytes() == b"pending synthetic bytes"
+
+
+def test_uninstall_keeps_registration_when_coordinated_stop_fails(protected_file, monkeypatch):
+    quiesce = Mock(side_effect=pairing.PairingError("synthetic timeout"))
+    scheduler = Mock()
+    monkeypatch.setattr(windows_install, "_quiesce", quiesce)
+    monkeypatch.setattr(windows_install, "_powershell", scheduler)
+    with pytest.raises(pairing.PairingError, match="synthetic timeout"):
+        windows_install.maintenance(protected_file, "maintenance-remove")
+    scheduler.assert_not_called()
+
+
+def test_legacy_import_preserves_state_path_and_identity(protected_file, tmp_path, monkeypatch):
+    legacy = tmp_path / "agent.env"
+    settings = {
+        "PSYCODE_INTERNAL_BASE_URL": "https://example.test", "PSYCODE_AGENT_TOKEN": "synthetic.token",
+        "BOX_ID": "box-3", "OBSW_PASSWORD": "synthetic", "STREAM_URL": "rtsp://127.0.0.1:8554/box3",
+        "AGENT_STATE_ROOT": str(tmp_path / "previous-state"),
+    }
+    original = settings_file.with_settings("", settings)
+    legacy.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(windows_install, "_powershell", Mock())
+    stop = Mock()
+    monkeypatch.setattr(windows_install, "_wait_stop", stop)
+    windows_install.import_legacy(protected_file, legacy)
+    stop.assert_called_once_with(legacy, "$legacy")
+    assert settings_file.read_settings(protected_file) == settings
+    assert legacy.read_text(encoding="utf-8") == original
+
+
+@pytest.mark.skipif(os.name != "nt", reason="DPAPI solo está disponible en Windows")
+def test_dpapi_windows_round_trip(tmp_path):
+    target = tmp_path / "probe.dpapi"
+    settings_file.write_private_text(target, "synthetic private value", protected=True)
+    assert b"synthetic private value" not in target.read_bytes()
+    assert settings_file.read_private_text(target, protected=True) == "synthetic private value"
+
+
+def test_profile_only_imports_smile_credentials_on_designated_collector(protected_file, tmp_path):
+    source = tmp_path / "private.env"
+    source.write_text(
+        "SMILE_USER=synthetic\nSMILE_PASSWORD=fixture-only\n"
+        "SMILE_URL=https://smile.example.test/index.php/\nPSYCODE_AGENT_TOKEN=other.pc\n"
+        "OBSW_PASSWORD=other-app\n", encoding="utf-8",
+    )
+    target = protected_file.with_name("profile.dpapi")
+    parameters = dict(box="box-3", stream="rtsp://media.example.test/sala3", source=source)
+    windows_install.stage_profile(protected_file, **parameters)
+    assert settings_file.read_settings(target) == {"BOX_ID": "box-3", "STREAM_URL": parameters["stream"]}
+    windows_install.stage_profile(protected_file, **parameters, smile_source="test-collector")
+    saved = settings_file.read_settings(target)
+    assert saved["SMILE_USER"] == "synthetic"
+    assert saved["SMILE_PASSWORD"] == "fixture-only"
+    assert saved["SMILE_SOURCE"] == "test-collector"
+    assert "PSYCODE_AGENT_TOKEN" not in saved
+    assert "OBSW_PASSWORD" not in saved
+    assert b"fixture-only" not in target.read_bytes()
+    assert not protected_file.exists()
+
+
+@pytest.mark.parametrize("use_profile", [False, True])
+def test_apply_assigns_box_from_central_and_recovers_audio_settings(protected_file, tmp_path, monkeypatch, use_profile):
+    box = "box-3" if use_profile else "box-18"
+    stream = "rtsp://media.example.test:8554/sala3" if use_profile else "rtsp://127.0.0.1:8554/sala18"
+    if use_profile:
+        windows_install.stage_profile(protected_file, box=box, stream=stream)
+    monkeypatch.setattr(windows_install, "obs_executable", Mock(return_value=tmp_path / "obs64.exe"))
+    monkeypatch.setattr(windows_install, "capture_bin_dir", Mock(return_value=tmp_path))
+    monkeypatch.setattr(windows_install, "obs_settings", Mock(return_value={
+        "OBSW_HOST": "127.0.0.1", "OBSW_PORT": "4455", "OBSW_PASSWORD": "fixture-only",
+    }))
+    monkeypatch.setattr(windows_install, "_powershell", Mock(return_value="False"))
+    monkeypatch.setattr(windows_install, "_quiesce", Mock())
+    monkeypatch.setattr(windows_install, "_audio_status", Mock(return_value="synthetic"))
+    start = Mock()
+    monkeypatch.setattr(windows_install, "start_agent", start)
+    agent = "a3c3ec51-77c7-4d53-aaf9-ea64e54ddf99"
+    confirm = Mock(side_effect=[
+        httpx.ReadTimeout("synthetic"),
+        httpx.Response(200, json={"success": True, "data": {"agent_id": agent, "box": box}}),
+    ])
+
+    def post(url, **kwargs):
+        if url.endswith("/vincular"):
+            assert kwargs["json"].get("expected_box") == (box if use_profile else None)
+            return httpx.Response(200, json={"success": True, "data": {
+                "agent_id": agent, "box": box, "api_key": agent + "." + "Z" * 43,
+                "installation_id": kwargs["json"]["installation_id"], "confirmation_required": True,
+            }})
+        candidate = protected_file.with_name(".agent.dpapi.candidate")
+        assert stream in settings_file.read_private_text(candidate, protected=True)
+        return confirm(**kwargs)
+
+    monkeypatch.setattr(pairing.httpx, "post", post)
+    with pytest.raises(pairing.PairingError):
+        windows_install.apply(protected_file, "https://example.test", "ABCDE")
+    start.assert_not_called()
+    assert settings_file.read_settings(protected_file).get("STREAM_URL") == (stream if use_profile else None)
+    assert not protected_file.with_name("profile.dpapi").exists()
+    windows_install.apply(protected_file, recover=True)
+    start.assert_called_once_with(protected_file)
+    assert confirm.call_args_list[0] == confirm.call_args_list[1]
+    installed = settings_file.read_settings(protected_file)
+    assert installed["BOX_ID"] == box
+    assert installed["STREAM_URL"] == stream
+
+    replacement = "rtsp://other-media.example.test:8554/" + box
+    windows_install.apply(protected_file, stream_override=replacement)
+    updated = settings_file.read_settings(protected_file)
+    assert updated["STREAM_URL"] == replacement
+    assert updated["PSYCODE_AGENT_TOKEN"] == installed["PSYCODE_AGENT_TOKEN"]
+    assert updated["AGENT_STATE_ROOT"] == installed["AGENT_STATE_ROOT"]
+    assert confirm.call_count == 2
+
+
+def test_audio_diagnostic_only_checks_the_configured_tcp_endpoint(monkeypatch):
+    connect = Mock(side_effect=ConnectionRefusedError())
+    monkeypatch.setattr(windows_install.socket, "create_connection", connect)
+    assert "asignará" in windows_install._audio_status("")
+    connect.assert_not_called()
+    assert "no responde" in windows_install._audio_status("rtsp://127.0.0.1:8554/sala3")
+    connect.assert_called_once_with(("127.0.0.1", 8554), timeout=2)
+
+
+def test_obs_sets_up_secure_websocket_and_preserves_existing_settings(tmp_path, monkeypatch):
+    import json
+
+    from psycode_agent.windows_dependencies import obs_settings
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    executable = tmp_path / "obs" / "bin" / "64bit" / "obs64.exe"
+    path = tmp_path / "obs-studio" / "plugin_config" / "obs-websocket" / "config.json"
+    connection = obs_settings({}, executable, is_running=lambda _: False)
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    assert settings["server_enabled"] is settings["auth_required"] is True
+    assert settings["server_password"] == connection["OBSW_PASSWORD"]
+    assert len(settings["server_password"]) >= 24
+    assert obs_settings({}, executable, is_running=lambda _: True) == connection
+    settings["server_enabled"] = False
+    path.write_text(json.dumps(settings), encoding="utf-8")
+    with pytest.raises(pairing.PairingError, match="Cierra OBS Studio"):
+        obs_settings({}, executable, is_running=lambda _: True)
+    assert json.loads(path.read_text(encoding="utf-8")) == settings

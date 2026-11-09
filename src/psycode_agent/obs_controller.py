@@ -1,3 +1,4 @@
+import os
 import subprocess
 import threading
 from functools import wraps
@@ -134,6 +135,8 @@ class OBSController:
                 result = subprocess.run(
                     command,
                     capture_output=True,
+                    stdin=subprocess.DEVNULL,
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
                     text=True,
                     timeout=min(3.0, max(0.1, remaining)),
                 )

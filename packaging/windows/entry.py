@@ -1,0 +1,86 @@
+"""Punto de entrada del ejecutable Windows y sus subprocesos internos."""
+
+import argparse
+import ctypes
+import os
+import sys
+from importlib.metadata import version
+from pathlib import Path
+
+
+def main():
+    if sys.stdin is None:
+        sys.stdin = open(os.devnull, "r")
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w")
+
+    from psycode_agent.__main__ import main as cli_main
+    from psycode_agent.settings_file import protected_config, read_settings
+    from psycode_agent.smile_scraper import main as smile_main
+    from psycode_agent.supervisor_worker import main as supervisor_main
+    from psycode_agent.windows_assistant import create_window, launch
+    from psycode_agent.windows_install import installed_config, maintenance, stage_profile
+
+    # Restaurar la búsqueda de DLL de Windows para OBS, FFmpeg y PowerShell.
+    if not ctypes.windll.kernel32.SetDllDirectoryW(None):
+        raise ctypes.WinError()
+    arguments = sys.argv[1:]
+    if not arguments:
+        launch(installed_config())
+    elif arguments == ["self-check-ui"]:
+        window = create_window(installed_config())
+        try:
+            window.update()
+            assert window.winfo_viewable() and window.title().endswith(version("psycode-agent"))
+        finally:
+            window.destroy()
+    elif arguments == ["self-check"]:
+        import tkinter as tk
+        from zoneinfo import ZoneInfo
+        version("psycode-agent")
+        ZoneInfo("America/Santiago")
+        tk.Tcl().eval("info patchlevel")
+    elif arguments[0] == "provision":
+        parser = argparse.ArgumentParser(prog="PsycodeAgent.exe provision")
+        parser.add_argument("--box", required=True)
+        parser.add_argument("--stream-url")
+        parser.add_argument("--smile-source")
+        parser.add_argument("--env-file", type=Path)
+        args = parser.parse_args(arguments[1:])
+        stage_profile(installed_config(), box=args.box, stream=args.stream_url,
+                      source=args.env_file, smile_source=args.smile_source)
+    elif arguments[0] in {"maintenance-stop", "maintenance-resume", "maintenance-remove"}:
+        maintenance(installed_config(), arguments[0])
+    elif arguments[:2] == ["-m", "psycode_agent.smile_scraper"]:
+        sys.argv = [arguments[1], *arguments[2:]]
+        if sys.argv[1:2] == ["--env-file"] and protected_config(sys.argv[2]):
+            # Solo el extractor recibe variables Smile. El .env que espera su
+            # CLI histórica apunta al dispositivo nulo en Windows.
+            values = read_settings(sys.argv[2])
+            os.environ.update({key: val for key, val in values.items() if key.startswith("SMILE_") and val is not None})
+            sys.argv[2] = os.devnull
+        return smile_main()
+    elif arguments[:2] == ["-m", "psycode_agent.supervisor_worker"]:
+        sys.argv = [arguments[1], *arguments[2:]]
+        supervisor_main()
+    else:
+        cli_main()
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception:
+        # Registrar únicamente la comprobación sintética pedida al empaquetar.
+        build_log = os.environ.get("PSYCODE_BUILD_CHECK_LOG")
+        if build_log and sys.argv[1:] in (["self-check"], ["self-check-ui"]):
+            import traceback
+            with open(build_log, "w", encoding="utf-8") as stream:
+                traceback.print_exc(file=stream)
+        if len(sys.argv) == 1:
+            ctypes.windll.user32.MessageBoxW(None, "No se pudo abrir el asistente de Psycode Agent.",
+                                            "Psycode Agent", 0x10)
+        sys.exit(1)

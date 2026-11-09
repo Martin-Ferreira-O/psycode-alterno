@@ -1,12 +1,15 @@
 """CLI sin comandos manuales de inicio de captura."""
 import argparse
+import os
 import json
 import signal
+import sys
 import threading
 from dataclasses import replace
 from pathlib import Path
 from datetime import datetime, timezone
 from .config import AgentConfig, state_root
+from .settings_file import read_settings
 from .command_journal import CommandJournal
 from .fragment_store import FragmentStore
 from .runtime import run, process_lock, validate_config
@@ -19,14 +22,58 @@ from uuid import UUID
 
 def main():
     parser = argparse.ArgumentParser(prog="psycode-agent")
-    parser.add_argument("action", choices=["run", "status", "diagnose", "recover", "retry-uploads", "inventory-recordings", "cleanup-recordings", "stop", "retry-smile"])
+    parser.add_argument("action", choices=["supervise", "resume-installation", "vincular", "run", "status", "diagnose", "recover", "retry-uploads", "inventory-recordings", "cleanup-recordings", "stop", "retry-smile"])
+    parser.add_argument("--server", help="Dirección HTTPS del servidor para vincular")
+    parser.add_argument("--env-file", default=os.getenv("PSYCODE_ENV_FILE", ".env"), help="Archivo privado de configuración")
     args = parser.parse_args()
+    if args.action == "supervise":
+        from .process_supervision import supervise
+        stop = threading.Event()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *args: stop.set())
+        supervise(args.env_file, stop)
+        return
+    if args.action == "resume-installation":
+        from .pairing import resume_pairing
+        resume_pairing(env_file=args.env_file)
+        return
+    if args.action == "vincular":
+        from .pairing import pair_interactive, PairingError
+        try:
+            box = pair_interactive(server=args.server, env_file=args.env_file)
+        except PairingError as exc:
+            parser.exit(1, str(exc) + "\n")
+        except OSError:
+            parser.exit(1, "No se pudo guardar la vinculación. Comprueba HTTPS, permisos y vigencia del código; solicita uno nuevo si no se confirmó.\n")
+        print(f"PC vinculado a {box}. Credencial guardada automáticamente en la configuración privada.")
+        return
+    if args.action == "run":
+        from .pairing import resume_pairing, PairingError
+        try:
+            resume_pairing(env_file=args.env_file)
+        except (PairingError, OSError):
+            if not read_settings(args.env_file).get('PSYCODE_AGENT_TOKEN'):
+                parser.exit(75, "Instalación pendiente de recuperar; reintentaremos automáticamente.\n")
+    values = read_settings(args.env_file)
+    if os.name == "nt" and getattr(sys, "frozen", False):
+        from .windows_dependencies import capture_bin_dir
+        binaries = capture_bin_dir(values)
+    else:
+        binaries = values.get('CAPTURE_BIN_DIR')
+    if binaries:
+        os.environ['PATH'] = str(Path(binaries).absolute()) + os.pathsep + os.environ.get('PATH', '')
+    os.environ["PSYCODE_ENV_FILE"] = args.env_file
     config = AgentConfig.from_env()
     if args.action == "run":
         stop = threading.Event()
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *args: stop.set())
-        run(config, stop)
+        from .control import ControlRejected
+        try:
+            run(config, stop)
+        except ControlRejected as exc:
+            parser.exit(78 if str(exc) == 'CONTROL_HANDSHAKE_REJECTED' else 75,
+                        "El servidor no autorizó la conexión o requiere revisión técnica.\n")
         return
     if args.action == "retry-smile":
         (state_root(config) / config.box_id / "smile" / "review-required").unlink(missing_ok=True)
@@ -34,7 +81,6 @@ def main():
         return
     if args.action == "stop":
         from .filesystem import open_private, private_directory
-        import os
         root = state_root(config)
         private_directory(root)
         os.close(open_private(root / "stop.request", os.O_CREAT | os.O_WRONLY))

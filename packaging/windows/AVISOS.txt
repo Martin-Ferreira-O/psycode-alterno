@@ -1,0 +1,21 @@
+﻿Psycode Agent · Avisos de instalación
+
+Créditos: proyecto Psycode y colaboradores del agente local.
+Los avisos de los componentes distribuidos se incluyen en la carpeta Licencias.
+
+Uso: configurar este equipo para operar con el servidor y box autorizados.
+El servidor autoriza cada captura. El programa local controla OBS, conserva
+temporalmente el audio y entrega los fragmentos al servidor por HTTPS.
+En el colector designado, sincroniza también la agenda de Smile por HTTPS.
+
+Privacidad: usa la cuenta de Windows asignada al equipo. La configuración
+privada se cifra con DPAPI. El audio y los journals se guardan en directorios
+privados del equipo. Verifica el cifrado del volumen y aplica la política de
+acceso y retención aprobada por la institución. No copies estado o credenciales
+a otro equipo ni los adjuntes a solicitudes de soporte.
+
+Alertas: el asistente muestra diagnósticos operativos de este computador.
+El servidor central gestiona las alertas y notificaciones clínicas.
+
+La desinstalación retira programa, accesos e inicio automático. Conserva
+configuración protegida, confirmaciones y audio pendiente para recuperación.
