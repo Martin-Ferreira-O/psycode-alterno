@@ -21,7 +21,7 @@ Agente local instalado en las computadoras de las salas de psicología. El mismo
 
 El control usa **WSS**; los WAV y reportes se envían por **HTTPS**. El agente inicia las conexiones hacia el servidor. La captura comienza únicamente por una orden central vigente y se limita a su ventana autorizada. No hay un comando de inicio manual de grabación en la CLI operativa.
 
-El paquete funciona sin Django, bases de datos, claves de proveedores ni un checkout del servidor. En Windows, el instalador detecta y prepara OBS, FFmpeg y ffprobe. El asistente local vincula el box y ofrece diagnóstico. Smile se consulta por HTTPS.
+El paquete funciona sin Django, bases de datos, claves de proveedores ni un checkout del servidor. En Windows, el instalador detecta y prepara OBS, FFmpeg, ffprobe y el relay local MediaMTX. El asistente local vincula el box y ofrece diagnóstico. Smile se consulta por HTTPS.
 
 ## Requisitos
 

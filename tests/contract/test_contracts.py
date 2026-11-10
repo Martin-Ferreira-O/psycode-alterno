@@ -17,6 +17,10 @@ def test_pinned_contracts_and_synthetic_examples():
     assert list(validator.iter_errors(json.loads((ROOT/'control-invalid.json').read_text())))
     Draft202012Validator(json.loads((ROOT/'smile-native-v1.schema.json').read_text()),format_checker=FormatChecker()).validate(
         json.loads((ROOT/'smile-native-synthetic.json').read_text()))
+    smile_check = Draft202012Validator(json.loads((ROOT/'smile-collector-check-v1.schema.json').read_text()))
+    for sample in json.loads((ROOT/'smile-collector-check-valid.json').read_text()):
+        smile_check.validate(sample)
+    assert not smile_check.is_valid({"action": "claim", "password": "synthetic"})
 
 
 def test_no_forbidden_runtime_imports():

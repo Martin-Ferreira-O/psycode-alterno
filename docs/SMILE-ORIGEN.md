@@ -115,6 +115,14 @@ prevalece sobre ese archivo. Las cookies no se persisten; no se registran claves
 HTML, XLSX ni respuestas libres del servidor. Los fallos de la CLI activan el
 bloqueo de revisión existente: corregir la causa antes de `psycode-agent retry-smile`.
 
+En **Gestión de PCs**, **Probar colector** verifica desde el equipo designado
+que el perfil integrado permite iniciar sesión y leer el selector de salas.
+La prueba no ejecuta `SMILE_COMMAND`, no consulta citas ni publica el catálogo
+y no retira un bloqueo de revisión. El servidor recibe solo un código de
+resultado. La función se anuncia como `agenda.smile-check.v1` y requiere una
+versión compatible del servidor y del agente; las versiones anteriores
+mantienen su sincronización normal.
+
 ## Certificado institucional y migración
 
 HTTPS y la verificación del certificado son obligatorios. Se bloquean acciones

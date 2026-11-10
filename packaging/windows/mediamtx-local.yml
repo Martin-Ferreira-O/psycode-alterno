@@ -1,0 +1,27 @@
+# Relay del agente. Solo acepta publicación SRT y lectura RTSP en esta PC.
+logLevel: warn
+api: false
+metrics: false
+pprof: false
+playback: false
+rtmp: false
+hls: false
+webrtc: false
+moq: false
+rtsp: true
+rtspTransports: [tcp]
+rtspAddress: 127.0.0.1:8554
+srt: true
+srtAddress: 127.0.0.1:8890
+authInternalUsers:
+  - user: any
+    ips: [127.0.0.1]
+    permissions:
+      - action: publish
+      - action: read
+pathDefaults:
+  record: false
+  overridePublisher: false
+paths:
+  '~^sala[1-9][0-9]{0,11}$':
+    source: publisher

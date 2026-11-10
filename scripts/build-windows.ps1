@@ -5,7 +5,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'Construye el instalador en Windows x64.' }
-if (-not (Test-Path -LiteralPath $Iscc -PathType Leaf)) { throw 'Indica la ruta de ISCC.exe de Inno Setup 6.4 o posterior.' }
+if (-not (Test-Path -LiteralPath $Iscc -PathType Leaf)) { throw 'Indica la ruta de ISCC.exe de Inno Setup 6.5 o posterior.' }
 $Iscc = (Resolve-Path -LiteralPath $Iscc).Path
 if ($TclTkNotices) { $TclTkNotices = (Resolve-Path -LiteralPath $TclTkNotices).Path }
 $Root = Split-Path $PSScriptRoot -Parent

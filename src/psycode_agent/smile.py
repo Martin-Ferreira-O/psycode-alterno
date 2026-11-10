@@ -24,6 +24,7 @@ class SmileCollector:
     def __init__(self, config):
         self.config = config
         self.stop = threading.Event()
+        self.check_lock = threading.Lock()
         self.last_sync = None
         self.error = None
         self.root = state_root(config) / config.box_id / "smile"
@@ -125,7 +126,10 @@ class SmileCollector:
     def run(self):
         while not self.stop.is_set():
             try:
-                self.collect_once()
+                with self.check_lock:
+                    if self.stop.is_set():
+                        break
+                    self.collect_once()
             except subprocess.CalledProcessError:
                 # La CLI no distingue acceso rechazado de otros fallos de datos.
                 # Conservar su política: no repetir credenciales a ciegas.

@@ -15,6 +15,7 @@ from .domain import Command
 from .filesystem import private_directory, open_private, atomic_write_json, durable_unlink, durable_replace
 from .protocol import MAX_BYTES, decode, envelope, instant, identifier
 from .config import state_root
+from .smile_check import CAPABILITY as SMILE_CHECK_CAPABILITY
 
 class ControlRejected(RuntimeError):
     pass
@@ -60,7 +61,9 @@ class WebSocketControl:
             additional_headers={"Authorization": "Agent " + self.config.agent_token},
             open_timeout=self.config.http_timeout, close_timeout=2,
             max_size=MAX_BYTES, max_queue=16, ping_interval=20, ping_timeout=20, proxy=None)
-        hello = envelope("hello", {"agent_version": version("psycode-agent"), "capabilities": ["audio.v1", "audio.v2", "agenda.excel.v1", "agenda.smile-json.v1"]})
+        hello = envelope("hello", {"agent_version": version("psycode-agent"), "capabilities": [
+            "audio.v1", "audio.v2", "agenda.excel.v1", "agenda.smile-json.v1", SMILE_CHECK_CAPABILITY,
+        ]})
         self.connection.send(json.dumps(hello))
         message = decode(self.connection.recv(timeout=self.config.http_timeout))
         if message["type"] != "ready" or message.get("correlation_id") != hello["message_id"]:

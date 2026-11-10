@@ -163,10 +163,10 @@ Las siguientes casillas están **pendientes**, no son resultados aprobados.
    firewall, autenticación por box, carga máxima, desconexión y reconexión. Las
    pruebas locales no verifican el certificado ni la red del despliegue real.
    Mantener validación TLS; nunca incluir credenciales en URLs.
-10. [ ] **Smile real, solo colector designado.** Instalar su navegador; verificar
+10. [ ] **Smile real, solo colector designado.** Con el extractor HTTP incluido, verificar
     login, zona horaria, campos y boxes asignados, reporte vacío válido frente a
     descarga fallida, antigüedad de revisiones y reintento de los mismos bytes.
-    Probar permisos y cierre del navegador en Windows. Si se usa `SMILE_COMMAND`,
+    Probar red institucional, TLS y acceso al perfil bajo la cuenta operadora. Si se usa `SMILE_COMMAND`,
     revisar expresamente rutas Windows con espacios/comillas: su tokenización
     usa `shlex` y no fue validada con CreateProcess. El camino incluido usa una
     lista de argumentos separada y también requiere validación institucional.

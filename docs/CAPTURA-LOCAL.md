@@ -1,20 +1,36 @@
-# Topología y alternativa local de MediaMTX
+# Topología de captura y MediaMTX local
 
 La fuente SCRUM-72 describe OBS → SRT → MediaMTX → RTSP y observó versiones de
 laboratorio Windows 11, OBS 32.2.1, MediaMTX 1.20.1 y FFmpeg 8.0.1. Son antecedentes,
 no versiones verificadas en esta ejecución. No se encontró configuración que
 identifique la ubicación institucional efectiva de MediaMTX.
 
-Alternativa si el servidor RTSP remoto no resulta accesible: ejecutar MediaMTX
-en la misma PC, publicar desde OBS a su listener SRT local y configurar
-`STREAM_URL=rtsp://127.0.0.1:8554/sala3` (cambiar sala por box). Mantener el mismo
-perfil de audio OBS y la ruta del stream que ya funcione. Validar la configuración
-con la versión de MediaMTX instalada; no se incluyó un YAML supuesto ni se cambió
-la instalación existente.
+El instalador Windows prepara MediaMTX 1.21.3 con una configuración local.
+El supervisor lo inicia al detectar la fuente predeterminada del box, por
+ejemplo `rtsp://127.0.0.1:8554/sala3`. El relay recibe SRT por UDP en
+`127.0.0.1:8890` y entrega RTSP por TCP en `127.0.0.1:8554`. Si ya hay un
+servidor escuchando en el puerto RTSP, el supervisor utiliza la fuente
+configurada sin iniciar otro relay. Para una topología existente con otra
+fuente, configura su URL en **Soporte → Cambiar fuente de audio**.
+
+## Configurar la emisión SRT de OBS
+
+Para usar el relay local, abre **Ajustes → Emisión** en OBS Studio. Selecciona
+el servicio **Personalizado**, deja vacía la clave y usa el servidor siguiente.
+
+```text
+srt://127.0.0.1:8890?streamid=publish:sala3&pkt_size=1316
+```
+
+Cambia `sala3` por `salaN` según el box que muestra el asistente. En el perfil
+de la sala, verifica el micrófono y la pista de audio seleccionada para emitir.
+El agente inicia la emisión y la grabación al recibir una orden autorizada.
+[Guía SRT de OBS](https://obsproject.com/kb/srt-protocol-streaming-guide).
+[Publicación SRT en MediaMTX](https://mediamtx.org/docs/publish/srt).
 
 Comprobación local bajo la cuenta de OBS:
 
-1. Iniciar OBS/MediaMTX y comprobar listeners limitados a loopback o firewall local.
+1. Iniciar el agente desde el asistente y comprobar que MediaMTX atienda solo en loopback.
 2. Ejecutar `psycode-agent diagnose` para OBS/ffmpeg/ffprobe.
 3. Con una sesión sintética autorizada por el servidor, verificar pista RTSP,
    primer audio, muestras WAV 16000/mono/PCM16 y ventana de corte.

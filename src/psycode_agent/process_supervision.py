@@ -1,5 +1,5 @@
 """Arranque permanente y parada coordinada; no ejecuta captura desde la interfaz."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import errno
 import hashlib
@@ -8,12 +8,12 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import sys
 import threading
 import time
 
 from .settings_file import protected_config, read_settings
 from .filesystem import atomic_write_json, lock_file, open_private, private_directory
+from .windows_media import LocalMediaRelay
 
 
 def runtime_root(env_file):
@@ -118,16 +118,18 @@ def supervise(env_file, stop=None):
     env_file = Path(env_file).absolute()
     root = runtime_root(env_file)
     stop = stop or threading.Event()
-    with supervisor_lock(root):
+    with supervisor_lock(root), closing(LocalMediaRelay()) as relay:
         (root / 'stop.request').unlink(missing_ok=True)
         failures = 0
         while not stop.is_set() and not (root / 'stop.request').exists():
             child_env = dict(os.environ)
-            for key in read_settings(env_file):
+            values = read_settings(env_file)
+            for key in values:
                 child_env.pop(key, None)
             child_env['PSYCODE_SUPERVISED'] = '1'
             started = time.monotonic()
             fingerprint = hashlib.sha256(env_file.read_bytes()).digest()
+            relay.ensure_running(values)
             try:
                 ensure_obs(env_file)
             except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -139,6 +141,7 @@ def supervise(env_file, stop=None):
                 while child.poll() is None:
                     _status(root, 'running')
                     if time.monotonic() >= next_obs_check:
+                        relay.ensure_running(read_settings(env_file))
                         try:
                             ensure_obs(env_file)
                         except (OSError, ValueError, subprocess.TimeoutExpired):

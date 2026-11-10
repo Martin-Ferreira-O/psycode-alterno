@@ -21,6 +21,7 @@ from .process_supervision import application_command, process_options, request_s
 from .runtime import validate_config
 from .settings_file import protected_config, read_private_text, read_settings, with_settings, write_private_text
 from .windows_dependencies import capture_bin_dir, obs_executable, obs_settings
+from .windows_media import mediamtx_command, uses_local_relay
 
 TASK = r"""
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -177,8 +178,8 @@ if ($v.ProtectionStatus -eq 'On' -and $v.VolumeStatus -eq 'FullyEncrypted') {{ '
 else {{ 'Unprotected' }}
 """)
     except (OSError, subprocess.TimeoutExpired):
-        return "No verificable con esta cuenta"
-    return "Protegido" if state == "Protected" else "Protección completa sin confirmar"
+        return f"No verificable con esta cuenta ({drive})"
+    return f"{'Protegido' if state == 'Protected' else 'Protección completa sin confirmar'} ({drive})"
 
 
 PROFILE_KEYS = ("SMILE_USER", "SMILE_PASSWORD", "SMILE_URL", "SMILE_CA_FILE")
@@ -328,8 +329,11 @@ def apply(env_file, server="", code="", *, recover=False, stream_override=None):
             raise
         start_agent(env_file)
         durable_unlink(env_file.parent / "resume-after-update")
+        stream = installed.get("STREAM_URL")
+        audio = ("El agente prepara el relay local. Revisa el resultado en Diagnóstico cuando el inicio automático esté en ejecución."
+                 if uses_local_relay(stream) and mediamtx_command() else _audio_status(stream))
         return ("El agente se inicia en segundo plano. Comprueba su conexión en Gestión de PCs. "
-                + _audio_status(installed.get("STREAM_URL")))
+                + audio)
 
 
 def configure_smile(env_file, source, smile_source):
@@ -369,9 +373,14 @@ def _audio_status(value):
     source = urlsplit(value)
     try:
         with socket.create_connection((source.hostname, source.port or 554), timeout=2):
-            return "MediaMTX responde por TCP. La pista de audio se verifica durante una sesión autorizada."
+            return "El servidor RTSP acepta conexiones TCP. La pista de audio se verifica durante una sesión autorizada."
     except OSError:
-        return "MediaMTX no responde. Comprueba que esté iniciado o ajusta la URL en Soporte."
+        if uses_local_relay(value):
+            if not mediamtx_command():
+                return "MediaMTX local no responde y falta su instalación. Vuelve a ejecutar el instalador de Psycode Agent."
+            return ("MediaMTX local no responde. Comprueba el inicio automático y que estén disponibles "
+                    "el puerto TCP 8554 y el puerto UDP 8890 de este equipo.")
+        return "El servidor RTSP no responde. Comprueba que esté iniciado o ajusta la URL en Soporte."
 
 
 def diagnose(env_file):
@@ -390,16 +399,18 @@ def diagnose(env_file):
         state = task_state()
         status = {"Missing": "Sin registrar", "Disabled": "En pausa", "Ready": "En espera",
                   "Queued": "En cola", "Running": "En ejecución"}.get(state, "Indeterminado")
+        volume = _volume_state(root)
         lines = [f"Box registrado: {values.get('BOX_ID') or 'Pendiente'}",
                  f"Credencial individual: {'Guardada con DPAPI' if values.get('PSYCODE_AGENT_TOKEN') else 'Pendiente'}",
                  f"Inicio automático: {status}",
                  "Configuración y datos: directorios privados accesibles, prueba DPAPI correcta.",
-                 f"BitLocker en el volumen de datos: {_volume_state(root)}. "
-                 "Si la protección no se puede verificar, solicita comprobación al administrador.",
+                 f"BitLocker en el volumen de datos: {volume}.",
                  f"OBS Studio: {'Detectado' if obs_executable(values) else 'Reparar con el instalador'}.",
                  f"FFmpeg y ffprobe: {'Detectados' if capture_bin_dir(values) else 'Reparar con el instalador'}.",
-                 f"Smile: {'Perfil de colector configurado' if values.get('SMILE_SOURCE') else 'Sin perfil de colector'}.",
+                 f"Smile: {'Perfil de colector configurado' if values.get('SMILE_SOURCE') else 'Sin perfil local; solo se requiere en el colector designado'}.",
                  f"Audio RTSP · {_audio_status(values.get('STREAM_URL'))}"]
+        if not volume.startswith("Protegido"):
+            lines.append("Solicita al administrador que compruebe el volumen de datos con Get-BitLockerVolume desde Windows PowerShell como administrador.")
         if values.get("PSYCODE_AGENT_TOKEN"):
             config = AgentConfig.from_values(values)
             obs = OBSController(config)

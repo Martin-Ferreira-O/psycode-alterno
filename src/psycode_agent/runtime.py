@@ -21,6 +21,7 @@ from .filesystem import atomic_write_json, lock_file, open_private, private_dire
 from .fragment_store import FragmentStore
 from .process_supervision import update_gate
 from .smile import SmileCollector
+from .smile_check import CAPABILITY as SMILE_CHECK_CAPABILITY, SmileCheckWorker
 from .storage_guard import StorageGuard
 from .upload_queue import UploadQueue
 from .upload_worker import UploadWorker
@@ -97,6 +98,7 @@ def run(config, stop):
         uploader.start()
         heartbeat_stop = threading.Event()
         monitor_stop = threading.Event()
+        smile_check_stop = None
         gate_held = False
         uses_update_gate = getattr(sys, "frozen", False)
 
@@ -283,6 +285,10 @@ def run(config, stop):
                             gate_held = False
                         control.close()
                         ready = control.open()
+                        if SMILE_CHECK_CAPABILITY in ready["capabilities"] and smile_check_stop is None:
+                            smile_check_stop = threading.Event()
+                            worker = SmileCheckWorker(config, smile_check_stop, collector)
+                            threading.Thread(target=worker.run, name="smile-check", daemon=True).start()
                         try:
                             connectivity.record("wss", True)
                         except Exception:
@@ -362,6 +368,8 @@ def run(config, stop):
             monitor_stop.set()
             obs_stop.set()
             heartbeat_stop.set()
+            if smile_check_stop is not None:
+                smile_check_stop.set()
             if collector:
                 collector.stop.set()
             storage.release_for_close()

@@ -17,14 +17,16 @@ candidata con alcance del usuario actual. Las ACL limitan el acceso a la
 cuenta propietaria, SYSTEM y administradores. Los datos de captura requieren
 cifrado del volumen conforme a la política institucional. Diagnóstico indica
 si pudo comprobar BitLocker. Si no dispone de acceso para comprobarlo, un
-administrador debe verificarlo antes de usar datos reales.
+administrador debe verificarlo antes de usar datos reales. Consulta
+[cómo verificar BitLocker y otros bloqueos de una PC limpia](DIAGNOSTICO-WINDOWS.md).
 
 ## Instalar y vincular
 
-1. Ejecuta `PsycodeAgent-Setup-1.3.0-x64.exe` con la cuenta operadora. El
-   instalador detecta OBS Studio, FFmpeg y ffprobe. Si faltan, descarga
-   versiones fijadas y verifica su SHA-256. Windows puede pedir permiso de
-   administrador para instalar OBS.
+1. Ejecuta `PsycodeAgent-Setup-1.4.0-x64.exe` con la cuenta operadora. El
+   instalador prepara OBS Studio, FFmpeg, ffprobe y MediaMTX. Descarga
+   las dependencias que faltan con versiones fijas y verifica su SHA-256.
+   Windows puede pedir permiso de administrador para instalar OBS. MediaMTX
+   se instala en la carpeta del agente y usa los permisos de la cuenta operadora.
 2. En **Gestión de PCs**, genera el código temporal para ese box. En
    **Vinculación**, introduce el servidor HTTPS y el código. Pulsa
    **Vincular e iniciar**. El servidor asigna el box y la clave individual,
@@ -34,9 +36,11 @@ administrador debe verificarlo antes de usar datos reales.
    anteriores. En un alta nueva, prepara automáticamente
    `rtsp://127.0.0.1:8554/salaN` con el número del box confirmado por el
    servidor. OBS se conecta por su WebSocket local autenticado. Si necesita
-   habilitarlo, el asistente pide cerrar OBS durante el ajuste.
+   habilitarlo, el asistente pide cerrar OBS durante el ajuste. Para el relay
+   local, configura la emisión SRT de OBS con la ruta de ese box como se
+   indica en [Topología de captura](CAPTURA-LOCAL.md#configurar-la-emisión-srt-de-obs).
 4. Confirma la conexión del equipo en **Gestión de PCs**. En **Soporte**,
-   el diagnóstico distingue la conexión TCP con MediaMTX de la presencia
+   el diagnóstico distingue la conexión TCP con el servidor RTSP de la presencia
    de audio. Comprueba la pista y la entrega de WAV con una sesión sintética
    autorizada en el servidor.
 
@@ -48,7 +52,7 @@ de control para conservar la sesión vigente.
 
 ## Ajustar audio o Smile desde Soporte
 
-- Si el MediaMTX del box está en otro equipo o publica en una ruta diferente,
+- Si el servidor RTSP del box está en otro equipo o publica en una ruta diferente,
   abre **Cambiar fuente de audio** después de vincular e indica la URL
   RTSP real. El asistente aplica el ajuste con una parada coordinada. La escena,
   el dispositivo de audio y la publicación SRT/RTSP forman parte de la
@@ -58,6 +62,11 @@ de control para conservar la sesión vigente.
   aporta `SMILE_USER`, `SMILE_PASSWORD`, `SMILE_URL` y, si corresponde,
   `SMILE_CA_FILE`. El agente guarda estos datos con DPAPI. Smile usa HTTPS
   y cookies en memoria. [Integración de Smile](SMILE-ORIGEN.md).
+  Los demás equipos pueden mostrar «Sin perfil local»: es el estado esperado.
+  En **Gestión de PCs**, un administrador puede pulsar **Probar colector** en
+  la tarjeta del equipo designado cuando el servidor y el agente admiten la
+  prueba. El PC comprueba el acceso a Smile y el selector de salas; la web
+  muestra el resultado sin recibir credenciales ni descargar citas.
 
 ## Reparación, actualización y desinstalación
 
@@ -81,15 +90,15 @@ de control para conservar la sesión vigente.
   pausar, abre el asistente y usa **Guardar e iniciar** al terminar la reparación.
 - Desinstala desde Aplicaciones instaladas. Primero se comprueba el cierre y
   se retira la tarea. La desinstalación conserva configuración, confirmaciones
-  y audio pendiente. Retira el FFmpeg administrado por el instalador y conserva
-  OBS como programa independiente. La siguiente instalación con la misma cuenta
+  y audio pendiente. Retira FFmpeg y MediaMTX administrados por el instalador
+  y conserva OBS como programa independiente. La siguiente instalación con la misma cuenta
   puede reanudar el agente. Para retirar un PC definitivamente, coordina la
   revocación en Gestión de PCs y resuelve los pendientes según la política de
   retención.
 
 ## Actualizaciones desde Psycode
 
-Instala manualmente 1.3.0 desde **Gestión de PCs** una vez en cada equipo con
+Instala manualmente la versión vigente desde **Gestión de PCs** una vez en cada equipo con
 1.2.1. Con la misma cuenta operadora se conserva la vinculación existente. Tras
 esa instalación, el asistente usa la dirección HTTPS y la credencial individual
 del perfil protegido para consultar a Psycode. El administrador puede revocar
@@ -101,9 +110,9 @@ tamaño y SHA-256 antes de ejecutar el instalador. El instalador vuelve a abrir
 el asistente y conserva el perfil, los journals, los ACK y los WAV pendientes.
 Si hay una captura en curso o se está atendiendo una orden, aplaza el reemplazo.
 Vuelve a abrir el asistente o usa **Buscar actualización** para reintentar.
-La actualización automática conserva las dependencias y reanuda el inicio
-automático si estaba habilitado. Para reparar OBS o FFmpeg, ejecuta el
-instalador manualmente.
+La actualización automática conserva las dependencias, prepara MediaMTX si
+falta y reanuda el inicio automático si estaba habilitado. Para reparar OBS o
+FFmpeg, ejecuta el instalador manualmente.
 
 La consulta de actualización usa `GET /api/v1/internal/agent-updates/windows-x64`
 con `Authorization: Agent <credencial-individual>`. Devuelve `version`,
@@ -123,13 +132,13 @@ identidad visual y aplica la firma Authenticode institucional. Tras firmar,
 genera el manifiesto sobre los bytes definitivos.
 
 ```powershell
-$Setup = Get-Item -LiteralPath 'PsycodeAgent-Setup-1.3.0-x64.exe'
+$Setup = Get-Item -LiteralPath 'PsycodeAgent-Setup-1.4.0-x64.exe'
 $Hash = (Get-FileHash -LiteralPath $Setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 "$Hash  $($Setup.Name)" | Set-Content -LiteralPath "$($Setup.FullName).sha256" -Encoding ascii
 ```
 
 Crea una publicación en GitHub Releases con una etiqueta que coincida con la
-versión, por ejemplo `v1.3.0`. Adjunta el `.exe` firmado y su `.exe.sha256`
+versión, por ejemplo `v1.4.0`. Adjunta el `.exe` firmado y su `.exe.sha256`
 antes de publicar como estable. El workflow **Publish stable Windows installer
 to Psycode** valida la versión interna, los hashes y la firma, y entrega el par
 al VPS. Para reintentar, ejecuta ese workflow en `main` con la etiqueta estable.
@@ -147,7 +156,7 @@ la credencial incorporada y revoca ese token en GitHub si sigue vigente.
 ### Compilación local
 
 Se requiere Windows x64, CPython 3.12 o 3.13 x64 con Tcl/Tk, uv e Inno Setup
-6.4 o posterior. Ejecuta desde la raíz del repositorio.
+6.5 o posterior. Ejecuta desde la raíz del repositorio.
 
 ```powershell
 .\scripts\build-windows.ps1 -Python 'C:\Ruta\Python312\python.exe' -Iscc 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
@@ -174,14 +183,15 @@ duración y evidencia sintética.
 | --- | --- |
 | Instalación limpia sin Python ni uv, con cuenta operadora | Ejecutable y accesos instalados, asistente abre, configuración separada. |
 | Alta sin perfil previo y respuesta perdida de activación | El asistente deriva el RTSP del box asignado y recupera el mismo canje. Un perfil anterior solo se usa para el box al que pertenece. |
-| Dependencias ausentes | El instalador verifica las descargas, instala OBS y copia FFmpeg y ffprobe. Reutiliza dependencias existentes en una reparación. |
+| Dependencias ausentes | El instalador verifica las descargas, instala OBS y copia FFmpeg, ffprobe y MediaMTX. Reutiliza los componentes instalados en una reparación. |
+| Relay local y fuente personalizada | En el alta local, MediaMTX escucha SRT en UDP `127.0.0.1:8890` y RTSP en TCP `127.0.0.1:8554`. Tras una caída vuelve a iniciarse. La pausa y la desinstalación cierran el relay administrado. Una fuente externa o un relay ya activo conserva su configuración. |
 | Descarga o TLS inválidos | Se cancela antes de detener una instalación activa. Se rechazan el certificado y el hash inválidos. |
 | Diagnóstico de seguridad | La cuenta operadora lee su configuración cifrada, otra cuenta carece de acceso y se comprueba BitLocker del volumen. |
 | Cierre y reapertura del asistente, varias horas de operación y caída del proceso | El agente sigue activo al cerrar la ventana, se recupera al fallar y conserva una sola instancia. |
 | Pausa local durante una sesión sintética | Cierra OBS de forma coordinada y el inicio automático queda en pausa. |
 | Suspensión, reanudación y reinicio de Windows | Reconecta tras la reanudación y arranca al entrar la cuenta operadora. Una autorización vencida durante la suspensión no revive. |
 | Actualización y reparación con WAV y ACK pendientes | Conserva identidad, configuración, journal y bytes. Respeta el estado previo del inicio automático. |
-| Instalación manual de 1.3.0 desde 1.2.1 | Conserva la identidad, el perfil y los pendientes. La búsqueda usa la credencial individual que ya estaba guardada. |
+| Instalación manual de 1.4.0 desde 1.2.1 | Conserva la identidad, el perfil y los pendientes. La búsqueda usa la credencial individual que ya estaba guardada. |
 | Actualización automática entre dos versiones de prueba en Psycode de ensayo | Avisa al abrir sin configurar credenciales en la PC, ofrece Sí y No, descarga al aceptar, conserva el estado y reabre el asistente con la nueva versión. Una descarga interrumpida se puede reintentar. |
 | Actualización automática durante una sesión sintética autorizada | El instalador aplaza el reemplazo y la captura sigue. Un segundo intento tras finalizar instala la actualización. |
 | Desinstalación, reinstalación y recuperación | Retira programa, accesos y tarea. Conserva el estado para la reinstalación. |
@@ -191,4 +201,5 @@ Referencias de construcción y operación. [PyInstaller](https://pyinstaller.org
 [BitLocker](https://learn.microsoft.com/en-us/powershell/module/bitlocker/get-bitlockervolume).
 
 Fuentes de las descargas. [OBS Studio 32.2.2](https://github.com/obsproject/obs-studio/releases/tag/32.2.2),
-[FFmpeg 9.0.2 Essentials para Windows](https://github.com/GyanD/codexffmpeg/releases/tag/9.0.2).
+[FFmpeg 9.0.2 Essentials para Windows](https://github.com/GyanD/codexffmpeg/releases/tag/9.0.2),
+[MediaMTX 1.21.3](https://github.com/bluenviron/mediamtx/releases/tag/v1.21.3).

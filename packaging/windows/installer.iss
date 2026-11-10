@@ -8,6 +8,10 @@
 #define FFmpegArchive FFmpegFolder + ".7z"
 #define FFmpegUrl "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/" + FFmpegArchive
 #define FFmpegHash "4705843ccaaf54257c16ad90f3e952ece33c17df964ecf7bfdbb0f49c7171077"
+#define MediaMTXVersion "v1.21.3"
+#define MediaMTXArchive "mediamtx_" + MediaMTXVersion + "_windows_amd64.zip"
+#define MediaMTXUrl "https://github.com/bluenviron/mediamtx/releases/download/" + MediaMTXVersion + "/" + MediaMTXArchive
+#define MediaMTXHash "b2f5246b07cb72961df03b8d5e8cad43dc657bcf3f49a87bb031bdf22721af74"
 [Setup]
 AppId={{BEFB3D94-359C-42D3-83F3-B098419AD4A5}
 AppName=Psycode Agent
@@ -26,7 +30,7 @@ InfoBeforeFile=AVISOS.txt
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern dynamic
-ArchiveExtraction=basic
+ArchiveExtraction=full
 CloseApplications=no
 RestartApplications=no
 DisableDirPage=yes
@@ -39,6 +43,9 @@ Source: "..\..\dist\PsycodeAgent\*"; DestDir: "{app}"; Flags: ignoreversion recu
 Source: "AVISOS.txt"; DestDir: "{app}"
 Source: "..\..\build\windows-notices\*"; DestDir: "{app}\Licencias"; Flags: recursesubdirs createallsubdirs
 Source: "{tmp}\{#FFmpegFolder}\*"; DestDir: "{app}\FFmpeg"; Flags: external ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "mediamtx-local.yml"; DestDir: "{app}\MediaMTX"; Flags: ignoreversion
+Source: "{tmp}\mediamtx-release\mediamtx.exe"; DestDir: "{app}\MediaMTX"; Flags: external ignoreversion skipifsourcedoesntexist
+Source: "{tmp}\mediamtx-release\LICENSE"; DestDir: "{app}\Licencias\MediaMTX"; Flags: external ignoreversion skipifsourcedoesntexist
 [Icons]
 Name: "{userprograms}\Psycode Agent"; Filename: "{app}\PsycodeAgent.exe"
 Name: "{userprograms}\Psycode Agent - Avisos"; Filename: "{app}\AVISOS.txt"
@@ -102,15 +109,23 @@ begin
     ((Found <> '') and FFmpegInFolder(ExtractFileDir(Found)));
 end;
 
-function PrepareDependencies: String;
+function MediaMTXInstalled: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\MediaMTX\mediamtx.exe')) and
+    FileExists(ExpandConstant('{app}\Licencias\MediaMTX\LICENSE'));
+end;
+
+function PrepareDependencies(AllowOBSAndFFmpegInstall: Boolean): String;
 var
-  NeedOBS, NeedFFmpeg: Boolean;
+  NeedOBS, NeedFFmpeg, NeedMediaMTX: Boolean;
+  MediaMTXFolder: String;
   ExitCode: Integer;
 begin
   Result := '';
-  NeedOBS := not OBSInstalled;
-  NeedFFmpeg := not FFmpegInstalled;
-  if not (NeedOBS or NeedFFmpeg) then
+  NeedOBS := AllowOBSAndFFmpegInstall and not OBSInstalled;
+  NeedFFmpeg := AllowOBSAndFFmpegInstall and not FFmpegInstalled;
+  NeedMediaMTX := not MediaMTXInstalled;
+  if not (NeedOBS or NeedFFmpeg or NeedMediaMTX) then
     Exit;
 
   DownloadPage.Clear;
@@ -118,13 +133,16 @@ begin
     DownloadPage.Add('{#OBSUrl}', '{#OBSInstaller}', '{#OBSHash}');
   if NeedFFmpeg then
     DownloadPage.Add('{#FFmpegUrl}', '{#FFmpegArchive}', '{#FFmpegHash}');
+  if NeedMediaMTX then
+    DownloadPage.Add('{#MediaMTXUrl}', '{#MediaMTXArchive}', '{#MediaMTXHash}');
   DownloadPage.Show;
   try
     try
       DownloadPage.Download;
     except
       Log(GetExceptionMessage);
-      Result := 'No se pudo descargar o verificar OBS o FFmpeg. Comprueba la conexión y vuelve a intentar.';
+      Result := Format('No se pudo descargar o verificar %s. Comprueba la conexión y vuelve a intentar.',
+        [DownloadPage.LastBaseNameOrUrl]);
     end;
   finally
     DownloadPage.Hide;
@@ -132,6 +150,21 @@ begin
   if Result <> '' then
     Exit;
 
+  if NeedMediaMTX then begin
+    MediaMTXFolder := ExpandConstant('{tmp}\mediamtx-release');
+    try
+      if not ForceDirectories(MediaMTXFolder) then
+        RaiseException('No se pudo crear el directorio temporal de MediaMTX.');
+      ExtractArchive(ExpandConstant('{tmp}\{#MediaMTXArchive}'), MediaMTXFolder, '', True, nil);
+      if not (FileExists(AddBackslash(MediaMTXFolder) + 'mediamtx.exe') and
+        FileExists(AddBackslash(MediaMTXFolder) + 'LICENSE')) then
+        RaiseException('El ZIP verificado no contiene el ejecutable o la licencia de MediaMTX.');
+    except
+      Log(GetExceptionMessage);
+      Result := 'No se pudo preparar MediaMTX. Comprueba el espacio disponible y vuelve a intentar.';
+      Exit;
+    end;
+  end;
   if NeedFFmpeg then begin
     try
       ExtractArchive(ExpandConstant('{tmp}\{#FFmpegArchive}'), ExpandConstant('{tmp}'), '', True, nil);
@@ -182,8 +215,14 @@ begin
       and StrToVersion(InstalledText, InstalledVersion)
       and StrToVersion('{#AppVersion}', PackageVersion)
       and (ComparePackedVersion(InstalledVersion, PackageVersion) > 0) then
-    Result := 'Ya hay una versión más reciente de Psycode Agent instalada.'
-  else if AutomaticUpdate then begin
+  begin
+    Result := 'Ya hay una versión más reciente de Psycode Agent instalada.';
+    Exit;
+  end;
+  Result := PrepareDependencies(not AutomaticUpdate);
+  if Result <> '' then
+    Exit;
+  if AutomaticUpdate then begin
     StopCode := AgentMaintenanceCode('maintenance-stop-idle');
     if StopCode = 2 then
       Result := 'El agente está atendiendo una sesión o una orden. Reabre el asistente y actualiza cuando termine.'
@@ -191,11 +230,8 @@ begin
       Result := 'No se pudo confirmar el cierre del agente. Reabre el asistente y comprueba el diagnóstico.'
     else
       ResumeOnExit := True;
-  end else begin
-    Result := PrepareDependencies;
-    if (Result = '') and not AgentMaintenance('maintenance-stop') then
-      Result := 'No se pudo confirmar el cierre del agente. Comprueba el diagnóstico y vuelve a intentarlo.';
-  end;
+  end else if not AgentMaintenance('maintenance-stop') then
+    Result := 'No se pudo confirmar el cierre del agente. Comprueba el diagnóstico y vuelve a intentarlo.';
 end;
 
 procedure RemoveObsoleteMetadata;
