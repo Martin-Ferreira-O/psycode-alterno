@@ -4,11 +4,17 @@ from contextlib import contextmanager
 from importlib.metadata import version
 from pathlib import Path
 from queue import Empty, Queue
+import sys
 import threading
+
+import httpx
 
 from .pairing import PairingError
 from .settings_file import read_settings
 from .windows_install import _stream_ready, apply, configure_smile, diagnose, import_legacy, maintenance
+from .windows_updates import (
+    Update, UpdateError, UpdateUnavailable, check_for_update, download_update, installed_for_updates, start_update,
+)
 
 
 @contextmanager
@@ -33,9 +39,23 @@ def assistant_lock():
 
 
 def launch(env_file):
+    installer = None
+
+    def install(path):
+        nonlocal installer
+        installer = path
+
     with assistant_lock() as first:
         if first:
-            create_window(env_file).mainloop()
+            callback = install if installed_for_updates(sys.executable) else None
+            create_window(env_file, on_update=callback).mainloop()
+    if installer is not None:
+        try:
+            start_update(installer, sys.executable)
+        except OSError:
+            from tkinter import messagebox
+            messagebox.showerror("Actualización de Psycode Agent",
+                                 "Windows no pudo abrir el instalador. Reabre Psycode Agent y vuelve a intentarlo.")
 
 
 def _theme(ttk, window):
@@ -66,7 +86,7 @@ def _theme(ttk, window):
     style.configure("Horizontal.TProgressbar", background="#2854B8", troughcolor="#E0E7F3", borderwidth=0)
 
 
-def create_window(env_file):
+def create_window(env_file, *, on_update=None):
     import tkinter as tk
     from tkinter import filedialog, messagebox, simpledialog, ttk
 
@@ -184,10 +204,16 @@ def create_window(env_file):
 
     results = Queue()
     busy = False
+    update_results = Queue()
+    checking = False
+    report_update_check = False
+    update_button = None
 
     def update_controls():
         for widget in controls:
             widget.state(["disabled" if busy else "!disabled"])
+        if update_button is not None:
+            update_button.state(["disabled" if busy or checking else "!disabled"])
         if not busy:
             save_button.configure(text="Guardar e iniciar" if linked else "Vincular e iniciar")
             save_button.state(["disabled" if recoverable or unreadable else "!disabled"])
@@ -196,19 +222,19 @@ def create_window(env_file):
             for widget in (audio_button, smile_button):
                 widget.state(["!disabled" if linked and not recoverable and not unreadable else "disabled"])
 
-    def work(callback, target, message, *, refresh_server=False):
+    def work(callback, target, message, *, refresh_server=False, progress_target=None):
         nonlocal busy
         if busy:
             return
         busy = True
-        target(message)
+        (progress_target or target)(message)
         update_controls()
         progress.start(13)
 
         def execute():
             try:
                 result = callback()
-            except PairingError as exc:
+            except (PairingError, UpdateError) as exc:
                 result = str(exc)
             except Exception:
                 result = "No se completó la operación. Vuelve a intentarlo o ejecuta el diagnóstico desde Soporte."
@@ -263,6 +289,59 @@ def create_window(env_file):
         if source and source.strip():
             work(lambda: configure_smile(env_file, Path(path), source.strip()), show_report, "Importando el perfil Smile…")
 
+    def check_updates(*, manual=False):
+        nonlocal checking, report_update_check
+        if checking:
+            return
+        checking = True
+        report_update_check = manual
+        if manual:
+            show_report("Buscando una nueva versión en Psycode…")
+        update_controls()
+
+        def execute():
+            try:
+                with httpx.Client(timeout=8) as client:
+                    result = check_for_update(env_file, release, client)
+            except UpdateError as exc:
+                result = str(exc)
+            except Exception:
+                result = "No se pudo comprobar si hay una actualización. Vuelve a intentarlo."
+            update_results.put(result)
+
+        threading.Thread(target=execute, daemon=True).start()
+
+    def offer_update(update):
+        if not messagebox.askyesno(
+            "Nueva actualización",
+            f"Psycode Agent {update.version} está disponible. ¿Quieres actualizar?\n\n"
+            "El asistente se cerrará para instalarla. Si hay una captura en curso, la instalación se aplazará.",
+            parent=window,
+        ):
+            if report_update_check:
+                show_report(f"La versión {update.version} sigue disponible en Psycode.")
+            return
+
+        def download():
+            try:
+                with httpx.Client(timeout=15) as client:
+                    return download_update(env_file, update, client)
+            except UpdateUnavailable as exc:
+                return exc
+
+        def finish(result):
+            if isinstance(result, Path):
+                on_update(result)
+                window.after_idle(window.destroy)
+            elif isinstance(result, UpdateUnavailable):
+                show_report(str(result))
+            else:
+                show_report(result)
+                messagebox.showerror("Actualización de Psycode Agent", result, parent=window)
+
+        tabs.select(support)
+        work(download, finish, "Descargando y verificando el instalador de Psycode…", progress_target=show_report)
+
     save_button = button(setup_actions, "Vincular e iniciar", save, primary=True)
     recover_button = button(setup_actions, "Recuperar vinculación", recover)
     button(support_actions, "Ejecutar diagnóstico",
@@ -271,9 +350,12 @@ def create_window(env_file):
     import_button = button(support_actions, "Importar instalación anterior", migrate)
     audio_button = button(setup_tools, "Cambiar fuente de audio", change_audio)
     smile_button = button(setup_tools, "Importar perfil Smile", import_smile)
+    if on_update is not None:
+        update_button = button(setup_tools, "Buscar actualización", lambda: check_updates(manual=True))
+        window.after_idle(check_updates)
 
     def poll():
-        nonlocal busy
+        nonlocal busy, checking
         try:
             target, result, refresh = results.get_nowait()
         except Empty:
@@ -285,6 +367,18 @@ def create_window(env_file):
             code.set("")
             target(result)
             load_status(refresh_server=refresh)
+        if checking and not busy:
+            try:
+                update = update_results.get_nowait()
+            except Empty:
+                pass
+            else:
+                checking = False
+                update_controls()
+                if isinstance(update, Update):
+                    offer_update(update)
+                elif report_update_check:
+                    show_report(update or "Psycode Agent ya está actualizado.")
         window.after(100, poll)
 
     window.protocol("WM_DELETE_WINDOW", lambda: None if busy else window.destroy())

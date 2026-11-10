@@ -3,9 +3,10 @@ import json
 import os
 import random
 import shutil
+import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
 from .obs_controller import OBSController
@@ -18,6 +19,7 @@ from .control import WebSocketControl, ControlRejected
 from .events import ConnectivityJournal
 from .filesystem import atomic_write_json, lock_file, open_private, private_directory
 from .fragment_store import FragmentStore
+from .process_supervision import update_gate
 from .smile import SmileCollector
 from .storage_guard import StorageGuard
 from .upload_queue import UploadQueue
@@ -52,7 +54,7 @@ def validate_config(config):
 
 def run(config, stop):
     validate_config(config)
-    with process_lock(config):
+    with process_lock(config), ExitStack() as command_gate:
         if os.getenv("PSYCODE_SUPERVISED") != "1":
             (state_root(config) / "stop.request").unlink(missing_ok=True)
         from .recovery import recover_local_state
@@ -95,6 +97,8 @@ def run(config, stop):
         uploader.start()
         heartbeat_stop = threading.Event()
         monitor_stop = threading.Event()
+        gate_held = False
+        uses_update_gate = getattr(sys, "frozen", False)
 
         obs_stop = threading.Event()
         obs_lock = threading.Lock()
@@ -274,6 +278,9 @@ def run(config, stop):
             while not stop.is_set():
                 try:
                     if control.connection is None or control._error is not None:
+                        if gate_held and not loop.coordinator.capture_in_progress:
+                            command_gate.close()
+                            gate_held = False
                         control.close()
                         ready = control.open()
                         try:
@@ -301,7 +308,18 @@ def run(config, stop):
                                         pass
                             threading.Thread(target=heartbeats, name="session-heartbeat", daemon=True).start()
                     loop.capture_allowed = not storage_status["must_stop"]
-                    loop.tick()
+                    if uses_update_gate and not gate_held:
+                        gate_held = command_gate.enter_context(update_gate(state_root(config)))
+                        if not gate_held:
+                            command_gate.close()
+                            stop.wait(config.control_tick_interval)
+                            continue
+                    try:
+                        loop.tick()
+                    finally:
+                        if gate_held and not loop.coordinator.capture_in_progress:
+                            command_gate.close()
+                            gate_held = False
                     failures = 0
                     pending = len(FragmentStore(state_root(config) / "fragments").pending())
                     if time.monotonic() - getattr(control, "last_status", 0) > 30:

@@ -84,6 +84,19 @@ def test_upgrade_preserves_state_and_restarts_only_enabled_task(protected_file, 
     assert wav.read_bytes() == b"pending synthetic bytes"
 
 
+def test_automatic_upgrade_keeps_task_running_while_capture_gate_is_held(protected_file, monkeypatch):
+    root = windows_install.runtime_root(protected_file)
+    private_directory(root)
+    maintenance = Mock()
+    monkeypatch.setattr(windows_install, "maintenance", maintenance)
+    with windows_install.update_gate(root) as acquired:
+        assert acquired
+        assert not windows_install.stop_for_update(protected_file)
+    maintenance.assert_not_called()
+    assert windows_install.stop_for_update(protected_file)
+    maintenance.assert_called_once_with(protected_file, "maintenance-stop")
+
+
 def test_uninstall_keeps_registration_when_coordinated_stop_fails(protected_file, monkeypatch):
     quiesce = Mock(side_effect=pairing.PairingError("synthetic timeout"))
     scheduler = Mock()

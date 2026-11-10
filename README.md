@@ -32,7 +32,7 @@ El paquete funciona sin Django, bases de datos, claves de proveedores ni un chec
 - Servidor central con soporte de `/ws/v1/agents`, credencial de máquina y reloj sincronizado.
 - Solo para el colector Smile: extra Python `smile` y acceso a la red y cuenta de Smile.
 
-Los workflows de CI fueron retirados de este repositorio. Las menciones a una matriz Linux/Windows en los reportes de separación son históricas; ejecutar las pruebas explícitamente y registrar el sistema utilizado. Una ejecución local no acredita OBS, audio o red institucional en otro sistema.
+GitHub Actions ofrece una ejecución manual para construir el instalador de Windows. Las menciones a una matriz Linux/Windows en los reportes de separación son históricas. Ejecutar las pruebas explícitamente y registrar el sistema utilizado. Una ejecución local no acredita OBS, audio o red institucional en otro sistema.
 
 ## Registro y recuperación
 
@@ -172,7 +172,7 @@ Una confirmación HTTP válida de aceptación durable permite eliminar el WAV lo
 
 El journal usa estados `prepared`, `executed`, `acknowledged`. Un journal inconcluso puede impedir el arranque hasta reconciliar con el servidor e inspeccionar OBS. Un lock impide dos agentes sobre la misma raíz. Se aplican permisos privados con 0700 en POSIX y ACL en Windows.
 
-Para actualizar: solicitar parada, comprobar que terminó, respaldar el estado, instalar la nueva versión y conservar `PSYCODE_ENV_FILE` y `AGENT_STATE_ROOT`. Actualizar el código no debe vaciar esas carpetas. Las copias completas vencidas se limpian al arrancar en condiciones seguras o por el comando explícito; los pendientes de upload tienen otro ciclo de vida.
+En Windows, el asistente ofrece [actualizaciones desde Psycode](docs/INSTALACION-WINDOWS.md#actualizaciones-desde-psycode). Para actualizar por CLI, solicitar parada, comprobar que terminó, respaldar el estado, instalar la nueva versión y conservar `PSYCODE_ENV_FILE` y `AGENT_STATE_ROOT`. Actualizar el código no debe vaciar esas carpetas. Las copias completas vencidas se limpian al arrancar en condiciones seguras o por el comando explícito; los pendientes de upload tienen otro ciclo de vida.
 
 Para copiar fragmentos de una instalación anterior, con ambos procesos detenidos:
 

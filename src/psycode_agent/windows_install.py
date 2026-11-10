@@ -17,7 +17,7 @@ from .config import AgentConfig, local_stream_url
 from .filesystem import durable_unlink, lock_file, open_private, private_directory
 from .obs_controller import OBSController
 from .pairing import PairingError, _installation_lock, _validate_server, pair, resume_pairing
-from .process_supervision import application_command, process_options, request_stop, runtime_root
+from .process_supervision import application_command, process_options, request_stop, runtime_root, update_gate
 from .runtime import validate_config
 from .settings_file import protected_config, read_private_text, read_settings, with_settings, write_private_text
 from .windows_dependencies import capture_bin_dir, obs_executable, obs_settings
@@ -120,6 +120,15 @@ while (Get-Process -Name PsycodeAgent -ErrorAction SilentlyContinue | Where-Obje
 
 def _enabled():
     return _powershell(TASK + "[bool]($task -and $task.Settings.Enabled)") == "True"
+
+
+def stop_for_update(env_file):
+    root = runtime_root(env_file)
+    private_directory(root)
+    with update_gate(root) as idle:
+        if idle:
+            maintenance(env_file, "maintenance-stop")
+        return idle
 
 
 def maintenance(env_file, action):

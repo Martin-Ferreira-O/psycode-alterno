@@ -21,7 +21,7 @@ def main():
     from psycode_agent.smile_scraper import main as smile_main
     from psycode_agent.supervisor_worker import main as supervisor_main
     from psycode_agent.windows_assistant import create_window, launch
-    from psycode_agent.windows_install import installed_config, maintenance, stage_profile
+    from psycode_agent.windows_install import installed_config, maintenance, stage_profile, stop_for_update
 
     # Restaurar la búsqueda de DLL de Windows para OBS, FFmpeg y PowerShell.
     if not ctypes.windll.kernel32.SetDllDirectoryW(None):
@@ -39,6 +39,9 @@ def main():
     elif arguments == ["self-check"]:
         import tkinter as tk
         from zoneinfo import ZoneInfo
+        from importlib.util import find_spec
+
+        assert find_spec("_psycode_update_token") is None, "Se empaquetó el módulo de credenciales antiguo."
         version("psycode-agent")
         ZoneInfo("America/Santiago")
         tk.Tcl().eval("info patchlevel")
@@ -51,6 +54,8 @@ def main():
         args = parser.parse_args(arguments[1:])
         stage_profile(installed_config(), box=args.box, stream=args.stream_url,
                       source=args.env_file, smile_source=args.smile_source)
+    elif arguments == ["maintenance-stop-idle"]:
+        return 0 if stop_for_update(installed_config()) else 2
     elif arguments[0] in {"maintenance-stop", "maintenance-resume", "maintenance-remove"}:
         maintenance(installed_config(), arguments[0])
     elif arguments[:2] == ["-m", "psycode_agent.smile_scraper"]:

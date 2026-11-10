@@ -13,11 +13,12 @@ from psycode_agent.audio_chunker import save_fragment
 from psycode_agent.config import AgentConfig
 from psycode_agent.domain import Command
 from psycode_agent.fragment_store import FragmentStore
+from psycode_agent.process_supervision import update_gate
 from psycode_agent.upload_worker import UploadWorker
 
 
-@pytest.mark.parametrize("lost_receipt", [False, True])
-def test_runtime_preserves_pending_audio_until_start_receipt(tmp_path, monkeypatch, lost_receipt):
+@pytest.mark.parametrize(("lost_receipt", "frozen"), [(False, False), (True, False), (True, True)])
+def test_runtime_preserves_pending_audio_until_start_receipt(tmp_path, monkeypatch, lost_receipt, frozen):
     config = AgentConfig("box-3", "127.0.0.1", 4455, "synthetic", "rtsp://synthetic", 10, 1,
         backend_url="http://127.0.0.1", websocket_url="ws://127.0.0.1/ws/v1/agents",
         agent_token="synthetic", agent_state_root=str(tmp_path), control_tick_interval=.01)
@@ -81,6 +82,7 @@ def test_runtime_preserves_pending_audio_until_start_receipt(tmp_path, monkeypat
     monkeypatch.setattr(runtime, "OBSController", lambda cfg: controller)
     monkeypatch.setattr(runtime, "BackendClient", lambda cfg: client)
     monkeypatch.setattr(runtime, "UploadWorker", global_worker)
+    monkeypatch.setattr(runtime, "sys", SimpleNamespace(frozen=frozen))
     monkeypatch.setattr(runtime.random, "uniform", lambda *args: 0)
     monkeypatch.setattr("psycode_agent.session_coordinator.OBSController", lambda cfg: controller)
     monkeypatch.setattr("psycode_agent.capture_runner.BackendClient", lambda cfg: client)
@@ -98,6 +100,9 @@ def test_runtime_preserves_pending_audio_until_start_receipt(tmp_path, monkeypat
         assert ack_entered.wait(timeout)
         assert audio_saved.wait(timeout)
         assert reviewed.wait(timeout)
+        if frozen:
+            with update_gate(tmp_path) as idle:
+                assert not idle
         store = FragmentStore(tmp_path / "fragments")
         assert calls == []
         item, = store.pending()
@@ -105,11 +110,17 @@ def test_runtime_preserves_pending_audio_until_start_receipt(tmp_path, monkeypat
         assert item["metadata"]["attempts"] == 0
         release_ack.set()
         assert uploaded.wait(timeout)
+        if frozen:
+            with update_gate(tmp_path) as idle:
+                assert not idle
     finally:
         release_ack.set()
         stop.set()
         thread.join(timeout)
     assert not thread.is_alive() and errors == []
+    if frozen:
+        with update_gate(tmp_path) as idle:
+            assert idle
     assert len(calls) == 1
     assert len(original_bytes) > 32000
     assert store.pending() == []

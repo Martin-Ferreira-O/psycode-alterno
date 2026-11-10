@@ -75,6 +75,11 @@ class SessionCoordinator:
         self._output_close_lock = threading.RLock()
         self._supervisor = None
 
+    @property
+    def capture_in_progress(self):
+        with self._capture_state_lock:
+            return self._starting_session is not None or self.session_id is not None
+
     def _local_end(self, session_id, runner=None, *, reason_code="RECOVERY_STOPPED"):
         existing = self.local_state.get(session_id) if self.local_state is not None else None
         if existing is not None and existing["final_sequence"] is not None:
