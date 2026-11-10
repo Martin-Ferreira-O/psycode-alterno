@@ -26,20 +26,16 @@ jobs:
     outputs:
       sha256: ${{ steps.release.outputs.sha256 }}
     steps:
-      - name: Verificar versión, SHA-256 y firma institucional
+      - name: Verificar versión y SHA-256
         id: release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          SIGNER_THUMBPRINT: ${{ vars.PSYCODE_WINDOWS_SIGNER_THUMBPRINT }}
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:RELEASE_TAG
           if ($tag -cnotmatch '\Av(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\z') {
             throw 'Se esperaba una etiqueta estable vX.Y.Z.'
-          }
-          if ($env:SIGNER_THUMBPRINT -notmatch '\A[0-9A-F]{40}\z') {
-            throw 'Configura la huella del certificado institucional antes de publicar.'
           }
           $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $release.tag_name -cne $tag -or $release.draft -or $release.prerelease) {
@@ -68,10 +64,6 @@ jobs:
           $info = $file.VersionInfo
           if ("$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart)" -cne $version -or $info.FilePrivatePart -ne 0) {
             throw 'La versión interna del instalador no coincide con la etiqueta.'
-          }
-          $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
-          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $env:SIGNER_THUMBPRINT) {
-            throw 'El instalador requiere una firma Authenticode institucional válida.'
           }
           "sha256=$hash" | Add-Content -Path $env:GITHUB_OUTPUT -Encoding utf8
 

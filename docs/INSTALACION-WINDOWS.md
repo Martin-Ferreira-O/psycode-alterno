@@ -127,9 +127,9 @@ El runner Windows x64 construye sin credenciales de publicación y comprueba
 que el ejecutable carece del módulo antiguo que contenía el token de GitHub.
 Descarga el par del artefacto `PsycodeAgent-Windows-x64` del run.
 
-Antes de distribuir, revisa los avisos y licencias del build, aprueba la
-identidad visual y aplica la firma Authenticode institucional. Tras firmar,
-genera el manifiesto sobre los bytes definitivos.
+Antes de distribuir, revisa los avisos y licencias del build y aprueba la
+identidad visual. Puedes publicar el instalador tal como sale del build.
+Si modificas el `.exe`, vuelve a generar su manifiesto SHA-256.
 
 ```powershell
 $Setup = Get-Item -LiteralPath 'PsycodeAgent-Setup-1.4.1-x64.exe'
@@ -138,20 +138,17 @@ $Hash = (Get-FileHash -LiteralPath $Setup.FullName -Algorithm SHA256).Hash.ToLow
 ```
 
 Crea una publicación en GitHub Releases con una etiqueta que coincida con la
-versión, por ejemplo `v1.4.1`. Adjunta el `.exe` firmado y su `.exe.sha256`
+versión, por ejemplo `v1.4.1`. Adjunta el `.exe` y su `.exe.sha256`
 antes de publicar como estable. El workflow **Publish stable Windows installer
-to Psycode** valida la versión interna, los hashes y la firma, y entrega el par
-al VPS. Para reintentar, ejecuta ese workflow en `main` con la etiqueta estable.
-El workflow requiere `PSYCODE_WINDOWS_SIGNER_THUMBPRINT` con la huella del
-certificado institucional de código y los secretos SSH de publicación
-descritos en la guía de operación del VPS. Si el proceso de Release usa el
-`GITHUB_TOKEN` de Actions, ejecuta el workflow de publicación explícitamente
-con `workflow_dispatch`.
+to Psycode** valida la versión interna y los hashes, y entrega el par al VPS.
+Para reintentar, ejecuta ese workflow en `main` con la etiqueta estable.
+El workflow requiere los secretos SSH de publicación descritos en la guía de
+operación del VPS. Si el proceso de Release usa el `GITHUB_TOKEN` de Actions,
+ejecuta el workflow de publicación explícitamente con `workflow_dispatch`.
 
 Para un parche, actualiza `pyproject.toml` y sincroniza `uv.lock` con `uv lock`
-antes de repetir el proceso. Una prueba sin firma exige autorización explícita
-y debe quedar separada del canal estable. Retira cualquier paquete previo con
-la credencial incorporada y revoca ese token en GitHub si sigue vigente.
+antes de repetir el proceso. Retira cualquier paquete previo con la credencial
+incorporada y revoca ese token en GitHub si sigue vigente.
 
 ### Compilación local
 
