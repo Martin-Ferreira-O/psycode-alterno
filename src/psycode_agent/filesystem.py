@@ -68,6 +68,8 @@ def lock_file(file, *, exclusive=True, blocking=True):
     if os.name == "nt":
         import msvcrt
         fd = file if isinstance(file, int) else file.fileno()
+        if os.fstat(fd).st_size == 0:
+            os.write(fd, b"\0")
         os.lseek(fd, 0, os.SEEK_SET)
         mode = msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK
         msvcrt.locking(fd, mode, 1)
