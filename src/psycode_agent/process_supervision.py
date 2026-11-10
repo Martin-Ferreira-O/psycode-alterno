@@ -1,6 +1,7 @@
 """Arranque permanente y parada coordinada; no ejecuta captura desde la interfaz."""
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import errno
 import hashlib
 import base64
 import os
@@ -68,6 +69,20 @@ def supervisor_lock(root):
     with os.fdopen(open_private(root / 'supervisor.lock', os.O_CREAT | os.O_RDWR), 'r+b') as stream:
         lock_file(stream, blocking=False)
         yield
+
+
+@contextmanager
+def update_gate(root):
+    """Excluir nuevas órdenes mientras el instalador solicita la parada."""
+    with os.fdopen(open_private(root / 'update.lock', os.O_CREAT | os.O_RDWR), 'r+b') as stream:
+        try:
+            lock_file(stream, blocking=False)
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                raise
+            yield False
+        else:
+            yield True
 
 
 def _status(root, state):

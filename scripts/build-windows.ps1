@@ -9,6 +9,7 @@ if (-not (Test-Path -LiteralPath $Iscc -PathType Leaf)) { throw 'Indica la ruta 
 $Iscc = (Resolve-Path -LiteralPath $Iscc).Path
 if ($TclTkNotices) { $TclTkNotices = (Resolve-Path -LiteralPath $TclTkNotices).Path }
 $Root = Split-Path $PSScriptRoot -Parent
+$BuildWorkspace = $null
 Push-Location $Root
 try {
     & uv sync --locked --no-editable --extra smile --group windows-build --python $Python --reinstall-package psycode-agent
@@ -26,8 +27,12 @@ try {
     & uv run --no-sync python @NoticeArgs
     if ($LASTEXITCODE -ne 0) { throw 'Falta recopilar avisos del runtime.' }
 
+    $BuildWorkspace = Join-Path ([IO.Path]::GetTempPath()) ('psycode-build-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $BuildWorkspace | Out-Null
+
     $Icon = Join-Path $Root 'packaging\windows\psycode.ico'
-    & uv run --no-sync pyinstaller --noconfirm --clean --onedir --windowed --noupx --specpath build --name PsycodeAgent `
+    & uv run --no-sync pyinstaller --noconfirm --clean --onedir --windowed --noupx --name PsycodeAgent `
+        --specpath $BuildWorkspace --workpath (Join-Path $BuildWorkspace 'work') --distpath (Join-Path $Root 'dist') `
         --icon $Icon --copy-metadata psycode-agent --collect-data tzdata --hidden-import psycode_agent.__main__ `
         --add-data "${Icon}:psycode_agent" packaging/windows/entry.py
     if ($LASTEXITCODE -ne 0) { throw 'Fallo el empaquetado del ejecutable.' }
@@ -59,8 +64,17 @@ try {
     }
     & $Iscc "/DAppVersion=$Version" packaging/windows/installer.iss
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion del instalador.' }
-    Get-FileHash -LiteralPath "dist\PsycodeAgent-Setup-$Version-x64.exe" -Algorithm SHA256
+    $Setup = Get-Item -LiteralPath "dist\PsycodeAgent-Setup-$Version-x64.exe"
+    $Hash = (Get-FileHash -LiteralPath $Setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$Hash  $($Setup.Name)" | Set-Content -LiteralPath "$($Setup.FullName).sha256" -Encoding ascii
+    Write-Host "$Hash  $($Setup.Name)"
 } finally {
-    Remove-Item Env:PSYCODE_BUILD_CHECK_LOG -ErrorAction SilentlyContinue
-    Pop-Location
+    try {
+        if ($BuildWorkspace -and (Test-Path -LiteralPath $BuildWorkspace)) {
+            Remove-Item -LiteralPath $BuildWorkspace -Recurse -Force
+        }
+    } finally {
+        Remove-Item Env:PSYCODE_BUILD_CHECK_LOG -ErrorAction SilentlyContinue
+        Pop-Location
+    }
 }

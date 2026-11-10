@@ -1,0 +1,117 @@
+name: Publish stable Windows installer to Psycode
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Etiqueta estable que se quiere reintentar (vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  verify:
+    if: >-
+      (github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease)
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: windows-2025
+    timeout-minutes: 10
+    outputs:
+      sha256: ${{ steps.release.outputs.sha256 }}
+    steps:
+      - name: Verificar versión, SHA-256 y firma institucional
+        id: release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNER_THUMBPRINT: ${{ vars.PSYCODE_WINDOWS_SIGNER_THUMBPRINT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
+          if ($tag -cnotmatch '\Av(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\z') {
+            throw 'Se esperaba una etiqueta estable vX.Y.Z.'
+          }
+          if ($env:SIGNER_THUMBPRINT -notmatch '\A[0-9A-F]{40}\z') {
+            throw 'Configura la huella del certificado institucional antes de publicar.'
+          }
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $release.tag_name -cne $tag -or $release.draft -or $release.prerelease) {
+            throw 'La etiqueta debe corresponder a una publicación estable.'
+          }
+          $version = $tag.Substring(1)
+          $name = "PsycodeAgent-Setup-$version-x64.exe"
+          $asset = @($release.assets | Where-Object { $_.name -ceq $name -and $_.state -ceq 'uploaded' })
+          if ($asset.Count -ne 1 -or $asset[0].size -le 0 -or $asset[0].size -gt 512MB) {
+            throw 'Falta el instalador o su tamaño está fuera de rango.'
+          }
+          $checksum = @($release.assets | Where-Object { $_.name -ceq "$name.sha256" -and $_.state -ceq 'uploaded' })
+          if ($checksum.Count -ne 1 -or $checksum[0].size -le 0 -or $checksum[0].size -gt 256) {
+            throw 'Falta el manifiesto SHA-256 o su tamaño está fuera de rango.'
+          }
+          gh release download $tag --repo $env:GITHUB_REPOSITORY --pattern $name --pattern "$name.sha256"
+          if ($LASTEXITCODE -ne 0) { throw 'Falló la descarga de los adjuntos.' }
+
+          $file = Get-Item -LiteralPath $name
+          $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $manifest = Get-Content -LiteralPath "$name.sha256" -Raw -Encoding ascii
+          $expected = "\A$hash [ *]$([regex]::Escape($name))\r?\n\z"
+          if ($manifest -notmatch $expected -or $asset[0].digest -cne "sha256:${hash}" -or $file.Length -ne $asset[0].size) {
+            throw 'El instalador no coincide con GitHub y su manifiesto.'
+          }
+          $info = $file.VersionInfo
+          if ("$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart)" -cne $version -or $info.FilePrivatePart -ne 0) {
+            throw 'La versión interna del instalador no coincide con la etiqueta.'
+          }
+          $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $env:SIGNER_THUMBPRINT) {
+            throw 'El instalador requiere una firma Authenticode institucional válida.'
+          }
+          "sha256=$hash" | Add-Content -Path $env:GITHUB_OUTPUT -Encoding utf8
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Enviar al VPS el mismo instalador verificado
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA256: ${{ needs.verify.outputs.sha256 }}
+          VPS_KEY: ${{ secrets.AGENT_INSTALLER_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.AGENT_INSTALLER_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${VPS_KEY:?Falta AGENT_INSTALLER_SSH_KEY}"
+          : "${VPS_KNOWN_HOSTS:?Falta AGENT_INSTALLER_KNOWN_HOSTS}"
+          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){2}$ ]]
+          umask 077
+          upload=$(mktemp -d)
+          trap 'rm -rf "$upload"' EXIT
+          cd "$upload"
+
+          version=${RELEASE_TAG#v}
+          exe=PsycodeAgent-Setup-$version-x64.exe
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" |
+            jq -e --arg tag "$RELEASE_TAG" --arg exe "$exe" --arg digest "sha256:$EXPECTED_SHA256" '
+              .tag_name == $tag and .draft == false and .prerelease == false
+              and any(.assets[]; .name == $exe and .state == "uploaded" and .digest == $digest and .size > 0 and .size <= 536870912)
+              and any(.assets[]; .name == ($exe + ".sha256") and .state == "uploaded" and .size > 0 and .size <= 256)
+            ' >/dev/null
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$exe" --pattern "$exe.sha256"
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$exe" | sha256sum --check --strict
+          printf '%s\n' "$VPS_KEY" > key
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > known_hosts
+          unset VPS_KEY VPS_KNOWN_HOSTS GH_TOKEN
+          { printf '%s\n%s\n' "$version" "$(stat -c %s "$exe")"; cat "$exe.sha256" "$exe"; } > upload
+          ssh -T -i key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o HostKeyAlgorithms=ssh-ed25519 -o UserKnownHostsFile="$upload/known_hosts" \
+            -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+            psycode-installer@144.22.56.52 < upload

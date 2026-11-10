@@ -44,9 +44,23 @@ Name: "{userprograms}\Psycode Agent"; Filename: "{app}\PsycodeAgent.exe"
 Name: "{userprograms}\Psycode Agent - Avisos"; Filename: "{app}\AVISOS.txt"
 [Registry]
 Root: HKCU; Subkey: "Software\Psycode\Agent"; ValueType: string; ValueName: "Version"; ValueData: "{#AppVersion}"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Psycode\Agent"; ValueType: string; ValueName: "InstallDir"; ValueData: "{app}"; Flags: uninsdeletevalue uninsdeletekeyifempty
 [Code]
 var
   DownloadPage: TDownloadWizardPage;
+  ResumeOnExit: Boolean;
+
+function AutomaticUpdate(): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/PSYCODEUPDATE') = 0 then begin
+      Result := True;
+      Exit;
+    end;
+end;
 
 procedure InitializeWizard;
 begin
@@ -138,22 +152,30 @@ begin
   end;
 end;
 
-function AgentMaintenance(Action: String): Boolean;
+function AgentMaintenanceCode(Action: String): Integer;
 var
   ExitCode: Integer;
   ProgramPath: String;
 begin
   ProgramPath := ExpandConstant('{app}\PsycodeAgent.exe');
-  Result := not FileExists(ProgramPath);
-  if not Result then
-    Result := Exec(ProgramPath, Action, '', SW_HIDE, ewWaitUntilTerminated, ExitCode)
-      and (ExitCode = 0);
+  Result := 0;
+  if FileExists(ProgramPath) then begin
+    Result := 1;
+    if Exec(ProgramPath, Action, '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+      Result := ExitCode;
+  end;
+end;
+
+function AgentMaintenance(Action: String): Boolean;
+begin
+  Result := AgentMaintenanceCode(Action) = 0;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   InstalledVersion, PackageVersion: Int64;
   InstalledText: String;
+  StopCode: Integer;
 begin
   Result := '';
   if RegQueryStringValue(HKCU, 'Software\Psycode\Agent', 'Version', InstalledText)
@@ -161,18 +183,62 @@ begin
       and StrToVersion('{#AppVersion}', PackageVersion)
       and (ComparePackedVersion(InstalledVersion, PackageVersion) > 0) then
     Result := 'Ya hay una versión más reciente de Psycode Agent instalada.'
-  else
+  else if AutomaticUpdate then begin
+    StopCode := AgentMaintenanceCode('maintenance-stop-idle');
+    if StopCode = 2 then
+      Result := 'El agente está atendiendo una sesión o una orden. Reabre el asistente y actualiza cuando termine.'
+    else if StopCode <> 0 then
+      Result := 'No se pudo confirmar el cierre del agente. Reabre el asistente y comprueba el diagnóstico.'
+    else
+      ResumeOnExit := True;
+  end else begin
     Result := PrepareDependencies;
-  if (Result = '') and not AgentMaintenance('maintenance-stop') then
-    Result := 'No se pudo confirmar el cierre del agente. Comprueba el diagnóstico y vuelve a intentarlo.';
+    if (Result = '') and not AgentMaintenance('maintenance-stop') then
+      Result := 'No se pudo confirmar el cierre del agente. Comprueba el diagnóstico y vuelve a intentarlo.';
+  end;
+end;
+
+procedure RemoveObsoleteMetadata;
+var
+  Directory: String;
+  Found: TFindRec;
+begin
+  Directory := ExpandConstant('{app}\_internal\');
+  if FileExists(Directory + 'psycode_agent-{#AppVersion}.dist-info\METADATA') and
+     FindFirst(Directory + 'psycode_agent-*.dist-info', Found) then begin
+    try
+      repeat
+        if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and
+           (Found.Name <> 'psycode_agent-{#AppVersion}.dist-info') then
+          if not DelTree(Directory + Found.Name, True, True, True) then
+            Log('No se pudo retirar metadatos obsoletos de Psycode Agent.');
+      until not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ExitCode: Integer;
 begin
-  if CurStep = ssPostInstall then
-    if not AgentMaintenance('maintenance-resume') then
+  if CurStep = ssPostInstall then begin
+    RemoveObsoleteMetadata;
+    if AgentMaintenance('maintenance-resume') then
+      ResumeOnExit := False
+    else
       SuppressibleMsgBox('Abre el asistente y usa Guardar e iniciar para recuperar el inicio automático.',
         mbInformation, MB_OK, IDOK);
+  end else if (CurStep = ssDone) and AutomaticUpdate then
+    if not Exec(ExpandConstant('{app}\PsycodeAgent.exe'), '', '', SW_SHOWNORMAL, ewNoWait, ExitCode) then
+      SuppressibleMsgBox('La actualización terminó. Abre Psycode Agent desde Inicio.', mbInformation, MB_OK, IDOK);
+end;
+
+procedure DeinitializeSetup;
+begin
+  if ResumeOnExit then
+    AgentMaintenance('maintenance-resume');
 end;
 
 function InitializeUninstall(): Boolean;

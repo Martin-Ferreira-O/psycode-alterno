@@ -21,7 +21,7 @@ administrador debe verificarlo antes de usar datos reales.
 
 ## Instalar y vincular
 
-1. Ejecuta `PsycodeAgent-Setup-1.2.1-x64.exe` con la cuenta operadora. El
+1. Ejecuta `PsycodeAgent-Setup-1.3.0-x64.exe` con la cuenta operadora. El
    instalador detecta OBS Studio, FFmpeg y ffprobe. Si faltan, descarga
    versiones fijadas y verifica su SHA-256. Windows puede pedir permiso de
    administrador para instalar OBS.
@@ -74,7 +74,7 @@ de control para conservar la sesión vigente.
   y la carpeta de estado. Si el equipo usa un lanzador personalizado,
   desactívalo antes de importar. Pulsa **Guardar e iniciar**. Protege el
   archivo legado y gestiona su retiro según la política local.
-- Para actualizar o reparar con el mismo instalador, cierra el asistente y
+- Para actualizar manualmente o reparar con el mismo instalador, cierra el asistente y
   ejecuta el paquete. El instalador espera la detención y restaura el inicio
   automático cuando estaba habilitado. Si falla el cierre, conserva los
   archivos y pide reintentar. Si la actualización se interrumpió después de
@@ -87,25 +87,77 @@ de control para conservar la sesión vigente.
   revocación en Gestión de PCs y resuelve los pendientes según la política de
   retención.
 
-## Construir el .exe
+## Actualizaciones desde Psycode
 
-Solo la máquina de construcción requiere Windows x64, CPython 3.12 o 3.13
-x64 con Tcl/Tk, uv e Inno Setup 6.4 o posterior. Desde la raíz del repositorio:
+Instala manualmente 1.3.0 desde **Gestión de PCs** una vez en cada equipo con
+1.2.1. Con la misma cuenta operadora se conserva la vinculación existente. Tras
+esa instalación, el asistente usa la dirección HTTPS y la credencial individual
+del perfil protegido para consultar a Psycode. El administrador puede revocar
+esa credencial desde Gestión de PCs.
+
+Al abrir el asistente se busca una versión posterior en segundo plano. Si
+aparece **Nueva actualización**, elige **Sí** para descargar y verificar el
+tamaño y SHA-256 antes de ejecutar el instalador. El instalador vuelve a abrir
+el asistente y conserva el perfil, los journals, los ACK y los WAV pendientes.
+Si hay una captura en curso o se está atendiendo una orden, aplaza el reemplazo.
+Vuelve a abrir el asistente o usa **Buscar actualización** para reintentar.
+La actualización automática conserva las dependencias y reanuda el inicio
+automático si estaba habilitado. Para reparar OBS o FFmpeg, ejecuta el
+instalador manualmente.
+
+La consulta de actualización usa `GET /api/v1/internal/agent-updates/windows-x64`
+con `Authorization: Agent <credencial-individual>`. Devuelve `version`,
+`size` y `sha256`. El mismo endpoint seguido de `/<version>` sirve los bytes
+de la versión activa. Si la versión cambió entre consulta y descarga,
+comprueba de nuevo. El asistente solo contacta el origen HTTPS configurado.
+
+## Construir y publicar el .exe
+
+En GitHub, ejecuta **Actions → Windows installer → Run workflow** en `main`.
+El runner Windows x64 construye sin credenciales de publicación y comprueba
+que el ejecutable carece del módulo antiguo que contenía el token de GitHub.
+Descarga el par del artefacto `PsycodeAgent-Windows-x64` del run.
+
+Antes de distribuir, revisa los avisos y licencias del build, aprueba la
+identidad visual y aplica la firma Authenticode institucional. Tras firmar,
+genera el manifiesto sobre los bytes definitivos.
+
+```powershell
+$Setup = Get-Item -LiteralPath 'PsycodeAgent-Setup-1.3.0-x64.exe'
+$Hash = (Get-FileHash -LiteralPath $Setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+"$Hash  $($Setup.Name)" | Set-Content -LiteralPath "$($Setup.FullName).sha256" -Encoding ascii
+```
+
+Crea una publicación en GitHub Releases con una etiqueta que coincida con la
+versión, por ejemplo `v1.3.0`. Adjunta el `.exe` firmado y su `.exe.sha256`
+antes de publicar como estable. El workflow **Publish stable Windows installer
+to Psycode** valida la versión interna, los hashes y la firma, y entrega el par
+al VPS. Para reintentar, ejecuta ese workflow en `main` con la etiqueta estable.
+El workflow requiere `PSYCODE_WINDOWS_SIGNER_THUMBPRINT` con la huella del
+certificado institucional de código y los secretos SSH de publicación
+descritos en la guía de operación del VPS. Si el proceso de Release usa el
+`GITHUB_TOKEN` de Actions, ejecuta el workflow de publicación explícitamente
+con `workflow_dispatch`.
+
+Para un parche, actualiza `pyproject.toml` y sincroniza `uv.lock` con `uv lock`
+antes de repetir el proceso. Una prueba sin firma exige autorización explícita
+y debe quedar separada del canal estable. Retira cualquier paquete previo con
+la credencial incorporada y revoca ese token en GitHub si sigue vigente.
+
+### Compilación local
+
+Se requiere Windows x64, CPython 3.12 o 3.13 x64 con Tcl/Tk, uv e Inno Setup
+6.4 o posterior. Ejecuta desde la raíz del repositorio.
 
 ```powershell
 .\scripts\build-windows.ps1 -Python 'C:\Ruta\Python312\python.exe' -Iscc 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
 ```
 
-El script reinstala el paquete con el lock, prueba el agente, reúne los avisos
-de los componentes, empaqueta el ejecutable y comprueba Tcl, husos horarios,
-Smile y el supervisor empaquetados. Luego genera
-`dist\PsycodeAgent-Setup-1.2.1-x64.exe` e imprime su SHA-256. Si la distribución
-de Python no trae los avisos Tcl/Tk, pasa `-TclTkNotices` con una carpeta que
-contenga `tcl-license.terms` y `tk-license.terms` de las versiones incluidas.
-
-Antes de distribuir, revisar los avisos y licencias de ese build, aprobar la
-identidad visual y aplicar la firma Authenticode institucional. El icono y los
-avisos del repositorio son provisionales.
+El script reinstala el paquete con el lock, prueba el agente, reúne los avisos,
+empaqueta el ejecutable y verifica Tcl, husos horarios, Smile y el supervisor.
+Escribe el instalador y su SHA-256 en `dist`. Si Python carece de los avisos
+Tcl/Tk, indica con `-TclTkNotices` la carpeta con `tcl-license.terms` y
+`tk-license.terms` de las versiones incluidas.
 
 ## Validación de aceptación en Windows
 
@@ -129,6 +181,9 @@ duración y evidencia sintética.
 | Pausa local durante una sesión sintética | Cierra OBS de forma coordinada y el inicio automático queda en pausa. |
 | Suspensión, reanudación y reinicio de Windows | Reconecta tras la reanudación y arranca al entrar la cuenta operadora. Una autorización vencida durante la suspensión no revive. |
 | Actualización y reparación con WAV y ACK pendientes | Conserva identidad, configuración, journal y bytes. Respeta el estado previo del inicio automático. |
+| Instalación manual de 1.3.0 desde 1.2.1 | Conserva la identidad, el perfil y los pendientes. La búsqueda usa la credencial individual que ya estaba guardada. |
+| Actualización automática entre dos versiones de prueba en Psycode de ensayo | Avisa al abrir sin configurar credenciales en la PC, ofrece Sí y No, descarga al aceptar, conserva el estado y reabre el asistente con la nueva versión. Una descarga interrumpida se puede reintentar. |
+| Actualización automática durante una sesión sintética autorizada | El instalador aplaza el reemplazo y la captura sigue. Un segundo intento tras finalizar instala la actualización. |
 | Desinstalación, reinstalación y recuperación | Retira programa, accesos y tarea. Conserva el estado para la reinstalación. |
 
 Referencias de construcción y operación. [PyInstaller](https://pyinstaller.org/en/stable/),
