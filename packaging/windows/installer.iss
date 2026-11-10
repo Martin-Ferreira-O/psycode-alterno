@@ -141,8 +141,7 @@ begin
       DownloadPage.Download;
     except
       Log(GetExceptionMessage);
-      Result := Format('No se pudo descargar o verificar %s. Comprueba la conexión y vuelve a intentar.',
-        [DownloadPage.LastBaseNameOrUrl]);
+      Result := Format('No se pudo descargar o verificar %s. Comprueba la conexión y vuelve a intentar.', [DownloadPage.LastBaseNameOrUrl]);
     end;
   finally
     DownloadPage.Hide;
