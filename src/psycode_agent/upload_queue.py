@@ -1,5 +1,6 @@
 """Cola persistente: cada sesión conserva su orden sin bloquear las demás."""
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .backend_client import BackendClient, FragmentUploadError
@@ -7,6 +8,20 @@ from .command_journal import CommandJournal
 from .config import state_root
 from .filesystem import open_private, lock_file
 from .fragment_store import FragmentStore, FragmentStoreError
+
+
+def _audio_v2_ready_at(metadata: dict) -> datetime:
+    temporal = metadata["temporal"]
+    try:
+        captured_at = datetime.fromisoformat(metadata["captured_at"])
+        samples = temporal["session_end_sample"] - temporal["session_start_sample"]
+        sample_rate = temporal["sample_rate"]
+        if captured_at.utcoffset() is None or samples <= 0 or sample_rate <= 0:
+            raise ValueError
+        # Margen breve antes de que el servidor evalúe el fin del intervalo.
+        return captured_at + timedelta(seconds=samples / sample_rate, milliseconds=200)
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise FragmentStoreError("Intervalo de audio v2 inválido") from exc
 
 
 class UploadQueue:
@@ -68,10 +83,14 @@ class UploadQueue:
                 blocked_sessions.add(session_id)
                 continue
 
-            # MAX_RETRIES limita una solicitud, nunca la vida de un pendiente.
-            self.store.record_attempt(metadata_path)
             try:
                 extra = {"temporal": metadata["temporal"]} if "temporal" in metadata else {}
+                if extra and _audio_v2_ready_at(metadata) > datetime.now(timezone.utc):
+                    # Reconsiderar en la próxima pasada sin bloquear otras sesiones.
+                    blocked_sessions.add(session_id)
+                    continue
+                # MAX_RETRIES limita una solicitud, nunca la vida de un pendiente.
+                self.store.record_attempt(metadata_path)
                 self.network_attempted = True
                 receipt = self.client.upload_fragment(
                     **extra, file_path=audio_path, session_id=session_id,
@@ -91,7 +110,7 @@ class UploadQueue:
                     self.intervention_sessions.add(session_id)
                 continue
             except FragmentStoreError:
-                # Una confirmación ambigua conserva bytes y permite las otras sesiones.
+                # Un intervalo o recibo inválido conserva bytes y aísla la sesión.
                 updated = self.store._read_metadata(metadata_path)
                 updated["operational_status"] = "intervention"
                 self.store._write_metadata(metadata_path, updated)

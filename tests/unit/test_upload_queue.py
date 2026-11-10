@@ -5,9 +5,11 @@ import tempfile
 import unittest
 import wave
 
+from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
+from psycode_agent.audio_chunker import save_fragment
 from psycode_agent.backend_client import FragmentUploadError
 from psycode_agent.fragment_store import FragmentStore, FragmentStoreError
 from psycode_agent.upload_queue import UploadQueue
@@ -133,6 +135,41 @@ class UploadQueueTests(unittest.TestCase):
             pendientes[0]["metadata"]["sequence"],
             0,
         )
+
+    def test_audio_v2_espera_el_fin_sin_bloquear_otras_sesiones(self):
+        captured_at = datetime.fromisoformat(self.metadata["captured_at"])
+        temporal = {
+            "session_start_sample": 0, "session_end_sample": 16000,
+            "new_audio_start_sample": 0, "sample_rate": 16000,
+            "chunk_samples": 160000, "overlap_samples": 16000,
+        }
+        self.metadata["temporal"] = temporal
+        self.store._write_metadata(self.metadata_path, self.metadata)
+        self.client.config.audio_v2 = True
+        other_session = "33333333-3333-4333-8333-333333333333"
+        save_fragment(self.root / other_session, "box-5", other_session, 0,
+                      b"\0\0" * 16000, captured_at - timedelta(seconds=5), temporal)
+        self.client.upload_fragment.side_effect = [
+            dict(self.receipt, session_id=other_session), self.receipt,
+        ]
+
+        with patch("psycode_agent.upload_queue.datetime", wraps=datetime) as clock:
+            clock.now.return_value = captured_at + timedelta(milliseconds=950)
+            self.assertEqual(self.queue.process_pending(), 1)
+            self.assertEqual(self.client.upload_fragment.call_args.kwargs["session_id"], other_session)
+            self.assertEqual(self.leer_metadata(), self.metadata)
+            self.assertEqual(self.wav_path.read_bytes(), self.original_bytes)
+            self.assertFalse(self.queue.transient_failure)
+
+            clock.now.return_value = captured_at + timedelta(milliseconds=1200)
+            self.assertEqual(self.queue.process_pending(), 1)
+            self.client.upload_fragment.assert_called_with(
+                file_path=self.wav_path, session_id=self.session_id, sequence=0,
+                captured_at=self.metadata["captured_at"], checksum=self.checksum,
+                temporal=temporal,
+            )
+        self.assertEqual(self.leer_metadata()["attempts"], 1)
+        self.assertFalse(self.wav_path.exists())
 
     def test_rechaza_fragmento_de_otro_box(self):
         """Un agente no debe enviar fragmentos de otro box."""

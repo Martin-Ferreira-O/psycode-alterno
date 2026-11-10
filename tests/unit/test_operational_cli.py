@@ -45,7 +45,7 @@ def test_cleanup_does_not_remove_recording_without_proven_idle_obs(tmp_path, mon
 
 def test_retry_uploads_negotiates_v2_before_resetting_attempts(tmp_path, monkeypatch, capsys):
     config = configuration(tmp_path, monkeypatch, 'retry-uploads')
-    now = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc) - timedelta(minutes=2)
     command = Command(uuid4(), uuid4(), config.box_id, 'inicio', now, now + timedelta(minutes=1))
     journal = CommandJournal(tmp_path, config.box_id)
     journal.prepare(command)

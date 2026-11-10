@@ -150,7 +150,8 @@ def test_start_delivered_after_stop_cannot_reopen_same_session(tmp_path):
         restarted.shutdown_after_control_failure()
 
 
-def test_revocation_keeps_only_authorized_partial_with_new_audio():
+@pytest.mark.parametrize("seconds_since_launch, expected_samples", [(2, 56000), (0.25, 44000)])
+def test_revocation_keeps_only_authorized_partial_with_new_audio(seconds_since_launch, expected_samples):
     import io
     import json
     from unittest.mock import patch
@@ -162,14 +163,19 @@ def test_revocation_keeps_only_authorized_partial_with_new_audio():
     with tempfile.TemporaryDirectory() as root:
         cfg=SimpleNamespace(box_id='box-3',agent_state_root=root,stream_url='rtsp://synthetic',
                             chunk_duration=10,chunk_overlap=1,audio_v2=True,min_free_bytes=0)
-        now=datetime.now(timezone.utc)
+        now=datetime(2026, 10, 24, 15, tzinfo=timezone.utc)
+        launch = now - timedelta(seconds=seconds_since_launch)
         runner=SimpleNamespace(authorized_end=now+timedelta(seconds=60),cut_at=now+timedelta(seconds=2.5),
                                audio_ready=threading.Event(),first_audio_at=None)
         sid=uuid4()
-        with patch('psycode_agent.audio_chunker.subprocess.Popen',return_value=Process()):
-            output=capture_audio(cfg,12,sid,now,runner=runner)
+        with (patch('psycode_agent.audio_chunker.subprocess.Popen', return_value=Process()),
+              patch('psycode_agent.audio_chunker.datetime', wraps=datetime) as clock):
+            clock.now.return_value = now
+            output=capture_audio(cfg,12,sid,launch,runner=runner)
         manifests=[json.loads(p.read_text()) for p in output.glob('*.json')]
         assert len(manifests)==1
-        assert 38000<manifests[0]['temporal']['session_end_sample']<=40000
+        assert manifests[0]['temporal']['session_end_sample'] == expected_samples
         assert manifests[0]['temporal']['new_audio_start_sample']==0
+        assert runner.first_audio_at == max(launch, now - timedelta(seconds=1))
+        assert datetime.fromisoformat(manifests[0]['captured_at']) == runner.first_audio_at
         assert runner.audio_ready.is_set()

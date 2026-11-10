@@ -119,8 +119,8 @@ def capture_audio(
         Notifica después de guardar un fragmento completo.
 
     captured_at_start:
-        Referencia temporal de laboratorio.
-        No representa necesariamente el PTS real del audio.
+        Referencia temporal de captura y límite inferior para estimar
+        el inicio del primer bloque PCM en modo autónomo.
     """
 
     if seconds is not None and seconds <= 0:
@@ -315,16 +315,23 @@ def capture_audio(
             if not block:
                 break
 
-            if runner is not None and received_bytes == 0:
-                acquisition_base = datetime.now(timezone.utc)
-                runner.first_audio_at = acquisition_base
-                runner.audio_ready.set()
+            block = block[:len(block) - len(block) % SAMPLE_WIDTH]
+            if not block:
+                continue
+            first_block = runner is not None and received_bytes == 0
+            if first_block:
+                # La lectura entrega un bloque ya acumulado en la salida de FFmpeg.
+                acquisition_base = max(captured_at_start, datetime.now(timezone.utc) - timedelta(
+                    seconds=len(block) / bytes_per_second,
+                ))
             if runner is not None:
                 limits = [x for x in (runner.authorized_end, runner.cut_at) if x is not None]
                 if limits:
                     max_bytes = max(0, int((min(limits) - acquisition_base).total_seconds() * SAMPLE_RATE)) * 2
                     block = block[:max(0, max_bytes - received_bytes)]
-            block = block[:len(block) - len(block) % 2]
+            if first_block and block:
+                runner.first_audio_at = acquisition_base
+                runner.audio_ready.set()
             received_bytes += len(block)
             if pcm_monitor is not None and block:
                 pcm_monitor.observe_pcm(block)
