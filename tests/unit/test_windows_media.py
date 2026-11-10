@@ -75,12 +75,13 @@ def test_media_relay_leaves_custom_and_running_sources_in_place(media_processes)
 @pytest.mark.skipif(os.name != "nt", reason="Los Job Objects son una API de Windows")
 def test_windows_job_closes_a_synthetic_child():
     job = windows_media._ProcessJob()
-    with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"]) as child:
+    # Usar el intérprete base evita asociar solo el lanzador del venv.
+    with subprocess.Popen([sys._base_executable, "-c", "import time; time.sleep(30)"]) as child:
         try:
             job.assign(child.pid)
             assert child.poll() is None
             job.close()
-            assert child.wait(timeout=3) != 0
+            child.wait(timeout=3)  # El cierre del Job puede devolver código cero.
         finally:
             job.close()
             if child.poll() is None:
