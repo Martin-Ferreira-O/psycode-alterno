@@ -155,9 +155,12 @@ while True:
 
         while time.monotonic() < ready_deadline:
             if spawn.exists():
-                worker_pid = json.loads(
-                    spawn.read_text(encoding="utf-8")
-                )["pid"]
+                try:
+                    worker_pid = json.loads(
+                        spawn.read_text(encoding="utf-8")
+                    )["pid"]
+                except (OSError, ValueError, KeyError):
+                    worker_pid = None
 
             try:
                 hb = json.loads(heartbeat.read_text(encoding="utf-8"))
