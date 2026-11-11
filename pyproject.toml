@@ -1,6 +1,6 @@
 [project]
 name = "psycode-agent"
-version = "1.5.0"
+version = "1.5.1"
 description = "Agente autónomo de captura por sala"
 requires-python = ">=3.12,<3.14"
 dependencies = ["httpx>=0.28,<0.29", "python-dotenv>=1.1,<2", "obsws-python==1.8.0", "websockets>=16,<17"]
@@ -14,6 +14,9 @@ psycode-agent = "psycode_agent.__main__:main"
 [build-system]
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.package-data]
+psycode_agent = ["demo_audio/*.pcm.gz"]
 
 [dependency-groups]
 dev = ["pytest>=8,<9", "jsonschema>=4,<5"]

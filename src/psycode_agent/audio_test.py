@@ -1,11 +1,11 @@
-"""Reproduce el audio de un clip local con el perfil de fragmentación del agente."""
+"""Reproduce los clips incluidos con el perfil de fragmentación del agente."""
 
 from datetime import datetime, timedelta
-import os
+import gzip
 from pathlib import Path
-import subprocess
 from time import monotonic, sleep
 from uuid import uuid4
+import zlib
 
 import httpx
 
@@ -14,10 +14,9 @@ from .backend_client import BackendClient, FragmentUploadError
 from .config import AgentConfig
 from .pairing import _validate_server
 from .settings_file import read_settings
-from .windows_dependencies import capture_bin_dir
 
 SCENARIOS = {"neutral": "Sin alerta esperada", "alerta": "Con alerta esperada"}
-CLIP_FORMATS = {".mp4": "mov", ".m4a": "mov", ".wav": "wav"}
+DEMO_AUDIO_DIR = Path(__file__).with_name("demo_audio")
 MAX_SECONDS = 60
 CHUNK = 10 * SAMPLE_RATE
 OVERLAP = SAMPLE_RATE
@@ -28,27 +27,17 @@ class AudioTestError(Exception):
     pass
 
 
-def decode_clip(path: Path, ffmpeg: Path) -> bytes:
-    demuxer = CLIP_FORMATS.get(path.suffix.lower())
-    if not demuxer or not path.is_file():
-        raise AudioTestError("Selecciona un clip local MP4, M4A o WAV.")
-    command = [
-        str(ffmpeg), "-nostdin", "-loglevel", "error", "-xerror",
-        "-protocol_whitelist", "file", "-f", demuxer, "-i", str(path.absolute()),
-        "-map", "0:a:0", "-vn", "-t", str(MAX_SECONDS + 1), "-ac", "1",
-        "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1",
-    ]
+def load_demo_audio(scenario: str) -> bytes:
+    if scenario not in SCENARIOS:
+        raise AudioTestError("El escenario de prueba no está disponible.")
+    limit = MAX_SECONDS * SAMPLE_RATE * SAMPLE_WIDTH
     try:
-        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, timeout=25, check=True,
-                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-    except (OSError, subprocess.SubprocessError):
-        raise AudioTestError("FFmpeg no pudo leer la pista de audio del clip.") from None
-    pcm = result.stdout
-    if not pcm or len(pcm) % SAMPLE_WIDTH:
-        raise AudioTestError("El clip no contiene audio utilizable.")
-    if len(pcm) > MAX_SECONDS * SAMPLE_RATE * SAMPLE_WIDTH:
-        raise AudioTestError(f"Selecciona un clip de hasta {MAX_SECONDS} segundos.")
+        with gzip.open(DEMO_AUDIO_DIR / f"{scenario}.pcm.gz", "rb") as clip:
+            pcm = clip.read(limit + 1)
+    except (OSError, EOFError, zlib.error):
+        raise AudioTestError("No se pudo abrir el audio incluido. Repara la instalación de Psycode Agent.") from None
+    if not 0 < len(pcm) <= limit or len(pcm) % SAMPLE_WIDTH:
+        raise AudioTestError("El audio de prueba incluido está dañado.")
     return pcm
 
 
@@ -169,7 +158,7 @@ def stream_test(config, pcm, scenario, report, client):
     return _report(state, pending=True)
 
 
-def run_audio_test(env_file, clip, scenario, report):
+def run_audio_test(env_file, scenario, report):
     try:
         values = read_settings(env_file)
         config = AgentConfig.from_values(values)
@@ -178,10 +167,7 @@ def run_audio_test(env_file, clip, scenario, report):
             raise ValueError
     except (OSError, ValueError):
         raise AudioTestError("Vincula el equipo con Psycode antes de iniciar la prueba.") from None
-    binaries = capture_bin_dir(values)
-    if binaries is None:
-        raise AudioTestError("FFmpeg no está disponible. Repara la instalación de Psycode Agent.")
-    pcm = decode_clip(clip, binaries / "ffmpeg.exe")
+    pcm = load_demo_audio(scenario)
     with httpx.Client(headers={"Authorization": f"Agent {config.agent_token}"},
                       timeout=config.http_timeout, follow_redirects=False) as client:
         return stream_test(config, pcm, scenario, report, client)

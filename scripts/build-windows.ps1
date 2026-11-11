@@ -33,7 +33,8 @@ try {
     $Icon = Join-Path $Root 'packaging\windows\psycode.ico'
     & uv run --no-sync pyinstaller --noconfirm --clean --onedir --windowed --noupx --name PsycodeAgent `
         --specpath $BuildWorkspace --workpath (Join-Path $BuildWorkspace 'work') --distpath (Join-Path $Root 'dist') `
-        --icon $Icon --copy-metadata psycode-agent --collect-data tzdata --hidden-import psycode_agent.__main__ `
+        --icon $Icon --copy-metadata psycode-agent --collect-data tzdata --collect-data psycode_agent `
+        --hidden-import psycode_agent.__main__ `
         --add-data "${Icon}:psycode_agent" packaging/windows/entry.py
     if ($LASTEXITCODE -ne 0) { throw 'Fallo el empaquetado del ejecutable.' }
     $Agent = Join-Path $Root 'dist\PsycodeAgent\PsycodeAgent.exe'

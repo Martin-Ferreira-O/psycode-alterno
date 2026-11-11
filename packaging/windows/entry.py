@@ -52,10 +52,14 @@ def main():
         from zoneinfo import ZoneInfo
         from importlib.util import find_spec
 
+        from psycode_agent.audio_test import SCENARIOS, load_demo_audio
+
         assert find_spec("_psycode_update_token") is None, "Se empaquetó el módulo de credenciales antiguo."
         version("psycode-agent")
         ZoneInfo("America/Santiago")
         tk.Tcl().eval("info patchlevel")
+        for scenario in SCENARIOS:
+            assert load_demo_audio(scenario)
     elif arguments[0] == "provision":
         parser = argparse.ArgumentParser(prog="PsycodeAgent.exe provision")
         parser.add_argument("--box", required=True)

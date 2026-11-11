@@ -283,13 +283,8 @@ def create_window(env_file, *, on_update=None):
             work(lambda: apply(env_file, stream_override=url.strip()), show_report, "Configurando el audio…")
 
     def test_audio(scenario):
-        path = filedialog.askopenfilename(
-            parent=window, title=f"Selecciona un clip ficticio · {SCENARIOS[scenario]}",
-            filetypes=[("Audio o video (hasta 60 s)", ("*.mp4", "*.m4a", "*.wav"))],
-        )
-        if path:
-            work(lambda: run_audio_test(env_file, Path(path), scenario, audio_progress.put),
-                 show_report, "Preparando la pista de audio del clip…")
+        work(lambda: run_audio_test(env_file, scenario, audio_progress.put),
+             show_report, "Preparando el audio de prueba…")
 
     def import_smile():
         path = filedialog.askopenfilename(parent=window, title="Archivo privado de la cuenta Smile")
@@ -368,7 +363,7 @@ def create_window(env_file, *, on_update=None):
     audio_test_button.configure(menu=menu)
     audio_test_button.pack(side="left")
     controls.append(audio_test_button)
-    ttk.Label(audio_test_actions, text="Envía un clip ficticio al servidor sin usar OBS.",
+    ttk.Label(audio_test_actions, text="Envía el audio incluido al servidor sin usar OBS.",
               style="Muted.TLabel").pack(side="left", padx=10)
     audio_button = button(setup_tools, "Cambiar fuente de audio", change_audio)
     smile_button = button(setup_tools, "Importar perfil Smile", import_smile)

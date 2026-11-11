@@ -1,8 +1,10 @@
 from datetime import datetime, timezone
+import gzip
 import hashlib
 import io
-import subprocess
-from types import SimpleNamespace
+from queue import Queue
+import sys
+from time import monotonic, sleep
 from uuid import UUID
 import wave
 
@@ -13,26 +15,55 @@ from psycode_agent import audio_test
 from psycode_agent.config import AgentConfig
 
 
-def test_windows_media_command_decodes_only_local_audio(tmp_path, monkeypatch):
-    clip = tmp_path / "Una prueba de audio.MP4"
-    clip.touch()
-    ffmpeg = tmp_path / "FFmpeg" / "ffmpeg.exe"
-    seen = []
+def test_bundled_clips_decompress_to_distinct_audio():
+    neutral = audio_test.load_demo_audio("neutral")
+    alert = audio_test.load_demo_audio("alerta")
+    assert neutral != alert
+    for pcm in (neutral, alert):
+        assert len(pcm) >= audio_test.SAMPLE_RATE * audio_test.SAMPLE_WIDTH
+        assert any(pcm)
 
-    def decode(command, **options):
-        seen.append(command)
-        assert options["stdin"] == subprocess.DEVNULL
-        assert options["timeout"] == 25
-        assert options["creationflags"] == getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        return SimpleNamespace(stdout=b"\x01\x00" * 160)
 
-    monkeypatch.setattr(audio_test.subprocess, "run", decode)
-    assert len(audio_test.decode_clip(clip, ffmpeg)) == 320
-    command, = seen
-    assert command[0] == str(ffmpeg)
-    assert command[command.index("-i") + 1] == str(clip)
-    assert command[command.index("-protocol_whitelist") + 1] == "file"
-    assert command[-2:] == ["s16le", "pipe:1"]
+def test_only_the_selected_clip_is_read_and_corrupt_audio_is_reported(tmp_path, monkeypatch):
+    monkeypatch.setattr(audio_test, "DEMO_AUDIO_DIR", tmp_path)
+    pcm = b"\x01\x00" * 16000
+    (tmp_path / "neutral.pcm.gz").write_bytes(gzip.compress(pcm))
+    assert audio_test.load_demo_audio("neutral") == pcm
+    (tmp_path / "alerta.pcm.gz").write_bytes(gzip.compress(pcm)[:-5])
+    with pytest.raises(audio_test.AudioTestError, match="No se pudo abrir el audio incluido"):
+        audio_test.load_demo_audio("alerta")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Asistente Tk de Windows")
+def test_audio_menu_starts_the_selected_demo_without_a_file_dialog(tmp_path, monkeypatch):
+    from tkinter import filedialog, ttk
+
+    from psycode_agent import windows_assistant
+
+    env_file = tmp_path / "agent.env"
+    selections = Queue()
+    monkeypatch.setattr(windows_assistant, "read_settings",
+                        lambda _: {"BOX_ID": "box-3", "PSYCODE_AGENT_TOKEN": "synthetic"})
+    monkeypatch.setattr(windows_assistant, "run_audio_test",
+                        lambda config, scenario, report: selections.put((config, scenario)) or "Prueba terminada")
+    monkeypatch.setattr(filedialog, "askopenfilename", lambda **_: pytest.fail("Se abrió un selector de archivos"))
+    window = windows_assistant.create_window(env_file)
+    try:
+        widgets = [window]
+        for widget in widgets:
+            widgets.extend(widget.winfo_children())
+        button, = (widget for widget in widgets if isinstance(widget, ttk.Menubutton))
+        menu = window.nametowidget(button.cget("menu"))
+        for index, scenario in enumerate(audio_test.SCENARIOS):
+            menu.invoke(index)
+            assert selections.get(timeout=3) == (env_file, scenario)
+            deadline = monotonic() + 3
+            while button.instate(["disabled"]) and monotonic() < deadline:
+                window.update()
+                sleep(0.01)
+            assert button.instate(["!disabled"])
+    finally:
+        window.destroy()
 
 
 @pytest.mark.parametrize("samples, counts", [
