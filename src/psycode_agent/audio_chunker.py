@@ -24,6 +24,16 @@ SAMPLE_WIDTH = 2
 FFMPEG_STOP_TIMEOUT = 2.0
 
 
+def encode_wav(audio: bytes) -> bytes:
+    content = io.BytesIO()
+    with wave.open(content, "wb") as wav:
+        wav.setnchannels(CHANNELS)
+        wav.setsampwidth(SAMPLE_WIDTH)
+        wav.setframerate(SAMPLE_RATE)
+        wav.writeframes(audio)
+    return content.getvalue()
+
+
 def save_fragment(
     folder: Path,
     box: str,
@@ -48,13 +58,7 @@ def save_fragment(
     temporary = folder / f"{filename}.part"
     metadata_path = folder / f"{sequence:06d}.json"
     intent = folder / f"{sequence:06d}.intent"
-    content = io.BytesIO()
-    with wave.open(content, "wb") as wav:
-        wav.setnchannels(CHANNELS)
-        wav.setsampwidth(SAMPLE_WIDTH)
-        wav.setframerate(SAMPLE_RATE)
-        wav.writeframes(audio)
-    wav_bytes = content.getvalue()
+    wav_bytes = encode_wav(audio)
     metadata = {
         "box": box, "session_id": str(session_id), "sequence": sequence,
         "filename": filename, "checksum_sha256": hashlib.sha256(wav_bytes).hexdigest(),

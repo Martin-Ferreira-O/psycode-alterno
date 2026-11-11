@@ -9,6 +9,7 @@ import threading
 
 import httpx
 
+from .audio_test import AudioTestError, SCENARIOS, run_audio_test
 from .pairing import PairingError
 from .settings_file import read_settings
 from .windows_install import _stream_ready, apply, configure_smile, diagnose, import_legacy, maintenance
@@ -195,6 +196,8 @@ def create_window(env_file, *, on_update=None):
     show_report("Ejecuta el diagnóstico para comprobar el inicio automático, OBS, FFmpeg y la protección de los datos.")
     support_actions = ttk.Frame(support)
     support_actions.pack(fill="x")
+    audio_test_actions = ttk.Frame(support)
+    audio_test_actions.pack(fill="x", pady=(8, 0))
     setup_tools = ttk.Frame(support)
     setup_tools.pack(fill="x", pady=(8, 0))
     progress = ttk.Progressbar(body, mode="indeterminate")
@@ -203,6 +206,7 @@ def create_window(env_file, *, on_update=None):
               style="Muted.TLabel", background="#EEF2F8", wraplength=640).pack(anchor="w")
 
     results = Queue()
+    audio_progress = Queue()
     busy = False
     update_results = Queue()
     checking = False
@@ -219,7 +223,7 @@ def create_window(env_file, *, on_update=None):
             save_button.state(["disabled" if recoverable or unreadable else "!disabled"])
             recover_button.state(["!disabled" if recoverable and not unreadable else "disabled"])
             import_button.state(["disabled" if linked or recoverable or unreadable else "!disabled"])
-            for widget in (audio_button, smile_button):
+            for widget in (audio_button, smile_button, audio_test_button):
                 widget.state(["!disabled" if linked and not recoverable and not unreadable else "disabled"])
 
     def work(callback, target, message, *, refresh_server=False, progress_target=None):
@@ -234,7 +238,7 @@ def create_window(env_file, *, on_update=None):
         def execute():
             try:
                 result = callback()
-            except (PairingError, UpdateError) as exc:
+            except (AudioTestError, PairingError, UpdateError) as exc:
                 result = str(exc)
             except Exception:
                 result = "No se completó la operación. Vuelve a intentarlo o ejecuta el diagnóstico desde Soporte."
@@ -277,6 +281,15 @@ def create_window(env_file, *, on_update=None):
         )
         if url is not None and url.strip() != audio_url:
             work(lambda: apply(env_file, stream_override=url.strip()), show_report, "Configurando el audio…")
+
+    def test_audio(scenario):
+        path = filedialog.askopenfilename(
+            parent=window, title=f"Selecciona un clip ficticio · {SCENARIOS[scenario]}",
+            filetypes=[("Audio o video (hasta 60 s)", ("*.mp4", "*.m4a", "*.wav"))],
+        )
+        if path:
+            work(lambda: run_audio_test(env_file, Path(path), scenario, audio_progress.put),
+                 show_report, "Preparando la pista de audio del clip…")
 
     def import_smile():
         path = filedialog.askopenfilename(parent=window, title="Archivo privado de la cuenta Smile")
@@ -348,6 +361,15 @@ def create_window(env_file, *, on_update=None):
            lambda: work(lambda: diagnose(env_file), show_report, "Comprobando el equipo…"), primary=True)
     button(support_actions, "Pausar agente", pause)
     import_button = button(support_actions, "Importar instalación anterior", migrate)
+    audio_test_button = ttk.Menubutton(audio_test_actions, text="Probar conexión con audio")
+    menu = tk.Menu(audio_test_button, tearoff=False)
+    for scenario, label in SCENARIOS.items():
+        menu.add_command(label=label, command=lambda selected=scenario: test_audio(selected))
+    audio_test_button.configure(menu=menu)
+    audio_test_button.pack(side="left")
+    controls.append(audio_test_button)
+    ttk.Label(audio_test_actions, text="Envía un clip ficticio al servidor sin usar OBS.",
+              style="Muted.TLabel").pack(side="left", padx=10)
     audio_button = button(setup_tools, "Cambiar fuente de audio", change_audio)
     smile_button = button(setup_tools, "Importar perfil Smile", import_smile)
     if on_update is not None:
@@ -356,6 +378,8 @@ def create_window(env_file, *, on_update=None):
 
     def poll():
         nonlocal busy, checking
+        while not audio_progress.empty():
+            show_report(audio_progress.get_nowait())
         try:
             target, result, refresh = results.get_nowait()
         except Empty:

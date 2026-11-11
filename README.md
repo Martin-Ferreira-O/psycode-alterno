@@ -43,6 +43,11 @@ reinicia el proceso ante fallos y respeta la parada coordinada. La
 [guía del instalador Windows](docs/INSTALACION-WINDOWS.md) describe el asistente,
 la construcción del `.exe` y la validación de aceptación.
 
+Desde **Soporte → Probar conexión con audio**, un equipo vinculado puede enviar
+un clip ficticio para comprobar la recepción, el análisis y las alertas de
+prueba sin una cita. Requiere un servidor con el diagnóstico de audio habilitado.
+[Recorrido de la prueba en Windows](docs/INSTALACION-WINDOWS.md#probar-conexión-con-audio).
+
 ## Instalación en una sala
 
 En Windows, usa el [instalador con asistente](docs/INSTALACION-WINDOWS.md).

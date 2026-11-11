@@ -120,6 +120,25 @@ con `Authorization: Agent <credencial-individual>`. Devuelve `version`,
 de la versión activa. Si la versión cambió entre consulta y descarga,
 comprueba de nuevo. El asistente solo contacta el origen HTTPS configurado.
 
+## Probar conexión con audio
+
+1. Abre **Soporte → Probar conexión con audio** desde un equipo vinculado.
+2. Elige **Sin alerta esperada** o **Con alerta esperada** y abre un clip
+   ficticio en MP4, M4A o WAV de hasta 60 segundos. Para el segundo escenario,
+   selecciona un fragmento simulado con una expresión en primera persona
+   que pueda evaluar el clasificador.
+3. Comprueba que el servidor autoriza la prueba y que el contador de fragmentos
+   aceptados avanza mientras se envía el audio.
+4. Espera a que termine el análisis y comprueba la cantidad de alertas de prueba.
+   Un resultado indeterminado indica que el servidor se abstuvo de clasificar
+   uno o más fragmentos.
+
+El asistente extrae la pista de audio con FFmpeg y reproduce el ritmo del
+agente con fragmentos de 10 segundos y un segundo de solapamiento. La prueba
+usa la versión del servidor con `/api/v1/internal/audio-tests` y el worker
+de fragmentos activo. El resultado aparece en Soporte y las alertas de prueba
+quedan fuera de las notificaciones clínicas.
+
 ## Construir y publicar el .exe
 
 En GitHub, ejecuta **Actions → Windows installer → Run workflow** en `main`.
