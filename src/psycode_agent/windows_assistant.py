@@ -13,7 +13,9 @@ from .audio_test import SCENARIOS
 from .windows_demo_player import show_audio_player
 from .pairing import PairingError
 from .settings_file import read_settings
-from .windows_install import _stream_ready, apply, configure_smile, diagnose, import_legacy, maintenance
+from .windows_install import (
+    _pending, _retained_box, _stream_ready, apply, configure_smile, diagnose, import_legacy, maintenance, unlink,
+)
 from .windows_updates import (
     Update, UpdateError, UpdateUnavailable, check_for_update, download_update, installed_for_updates, start_update,
 )
@@ -123,6 +125,7 @@ def create_window(env_file, *, on_update=None):
     feedback = tk.StringVar()
     server = tk.StringVar()
     code = tk.StringVar()
+    pairing_help = tk.StringVar()
     linked = False
     recoverable = False
     unreadable = False
@@ -141,18 +144,34 @@ def create_window(env_file, *, on_update=None):
         linked = bool(current.get("PSYCODE_AGENT_TOKEN"))
         audio_url = current["STREAM_URL"] if _stream_ready(current.get("STREAM_URL")) else ""
         smile_source = current.get("SMILE_SOURCE") or ""
-        recoverable = env_file.with_name("." + env_file.name + ".installation.json").exists()
-        if refresh_server:
+        recoverable = _pending(env_file)
+        retained = _retained_box(current)
+        if refresh_server or linked or retained:
             server.set(current.get("PSYCODE_INTERNAL_BASE_URL") or "")
+        if retained:
+            pairing_help.set(f"Genera un código temporal para {retained} en Gestión de PCs.")
+        else:
+            pairing_help.set("Genera un código temporal para esta sala en Gestión de PCs. "
+                             "Introduce la dirección HTTPS de Psycode y el código de 5 caracteres.")
+        server_entry.state(["readonly" if retained else "!readonly"])
         if unreadable:
             status.set("Configuración protegida")
             feedback.set("Abre el asistente con la cuenta de Windows que configuró el agente.")
+            view = None
         elif recoverable:
             status.set("Vinculación pendiente de recuperar")
+            view = recovery_view
         elif linked:
-            status.set(f"Box vinculado   ·   {current.get('BOX_ID') or 'pendiente'}")
+            status.set(f"Vinculado localmente   ·   {current.get('BOX_ID') or 'box pendiente'}")
+            view = linked_view
         else:
             status.set("Equipo sin vincular")
+            view = pairing_view
+        for panel in (pairing_view, linked_view, recovery_view):
+            if panel is view:
+                panel.pack(fill="x")
+            else:
+                panel.pack_forget()
         update_controls()
 
     def button(parent, title, callback, *, primary=False):
@@ -162,17 +181,43 @@ def create_window(env_file, *, on_update=None):
         return widget
 
     ttk.Label(setup, textvariable=status, style="Badge.TLabel").pack(anchor="w")
-    ttk.Label(setup, text="Conecta este PC a Psycode", style="Title.TLabel").pack(anchor="w", pady=(12, 2))
-    ttk.Label(setup, text="Usa el código de Gestión de PCs. El servidor asigna el box y el asistente prepara su fuente de audio.",
-              style="Muted.TLabel", wraplength=600).pack(anchor="w", pady=(0, 10))
-    for caption, value, masked in [("Servidor HTTPS", server, ""), ("Código temporal", code, "•")]:
-        ttk.Label(setup, text=caption).pack(anchor="w")
-        entry = ttk.Entry(setup, textvariable=value, show=masked)
-        entry.pack(fill="x", pady=(3, 9))
-        controls.append(entry)
+    setup_content = ttk.Frame(setup)
+    setup_content.pack(fill="x", pady=(12, 8))
 
-    setup_actions = ttk.Frame(setup)
-    setup_actions.pack(fill="x", pady=(4, 6))
+    pairing_view = ttk.Frame(setup_content)
+    ttk.Label(pairing_view, text="Vincula este PC a Psycode", style="Title.TLabel").pack(anchor="w", pady=(0, 2))
+    ttk.Label(pairing_view, textvariable=pairing_help, style="Muted.TLabel", wraplength=600).pack(anchor="w", pady=(0, 10))
+    ttk.Label(pairing_view, text="Servidor HTTPS").pack(anchor="w")
+    server_entry = ttk.Entry(pairing_view, textvariable=server)
+    server_entry.pack(fill="x", pady=(3, 9))
+    ttk.Label(pairing_view, text="Código temporal").pack(anchor="w")
+    code_entry = ttk.Entry(pairing_view, textvariable=code, show="•")
+    code_entry.pack(fill="x", pady=(3, 9))
+    controls.extend((server_entry, code_entry))
+    pairing_actions = ttk.Frame(pairing_view)
+    pairing_actions.pack(fill="x", pady=(3, 6))
+    ttk.Label(pairing_view, text="Al vincular, el agente comenzará a funcionar en segundo plano.",
+              style="Muted.TLabel", wraplength=600).pack(anchor="w")
+
+    linked_view = ttk.Frame(setup_content)
+    ttk.Label(linked_view, text="Servidor de Psycode").pack(anchor="w")
+    ttk.Label(linked_view, textvariable=server, style="Muted.TLabel", wraplength=600).pack(anchor="w", pady=(2, 14))
+    ttk.Label(linked_view, text="Inicio del agente", style="Title.TLabel").pack(anchor="w", pady=(0, 2))
+    ttk.Label(linked_view,
+              text="Guardar e iniciar aplica la configuración y deja el agente en segundo plano. "
+                   "Puedes cerrar el asistente. El agente volverá a iniciarse al entrar en esta cuenta de Windows.",
+              style="Muted.TLabel", wraplength=600).pack(anchor="w", pady=(0, 10))
+    linked_actions = ttk.Frame(linked_view)
+    linked_actions.pack(fill="x", pady=(0, 8))
+    ttk.Label(linked_view, text="Comprueba en Gestión de PCs que el box aparezca conectado.",
+              style="Muted.TLabel", wraplength=600).pack(anchor="w")
+
+    recovery_view = ttk.Frame(setup_content)
+    ttk.Label(recovery_view, text="Continúa la vinculación anterior con el código ya guardado.",
+              style="Muted.TLabel", wraplength=600).pack(anchor="w", pady=(0, 8))
+    recovery_actions = ttk.Frame(recovery_view)
+    recovery_actions.pack(fill="x")
+
     ttk.Label(setup, textvariable=feedback, style="Muted.TLabel", wraplength=580).pack(anchor="w")
 
     ttk.Label(support, text="Diagnóstico y mantenimiento", style="Title.TLabel").pack(anchor="w")
@@ -203,8 +248,6 @@ def create_window(env_file, *, on_update=None):
     setup_tools.pack(fill="x", pady=(8, 0))
     progress = ttk.Progressbar(body, mode="indeterminate")
     progress.pack(fill="x", pady=(12, 4))
-    ttk.Label(body, text="Puedes cerrar el asistente cuando termine la operación. El agente sigue en segundo plano.",
-              style="Muted.TLabel", background="#EEF2F8", wraplength=640).pack(anchor="w")
 
     results = Queue()
     busy = False
@@ -219,10 +262,7 @@ def create_window(env_file, *, on_update=None):
         if update_button is not None:
             update_button.state(["disabled" if busy or checking else "!disabled"])
         if not busy:
-            save_button.configure(text="Guardar e iniciar" if linked else "Vincular e iniciar")
-            save_button.state(["disabled" if recoverable or unreadable else "!disabled"])
-            recover_button.state(["!disabled" if recoverable and not unreadable else "disabled"])
-            import_button.state(["disabled" if linked or recoverable or unreadable else "!disabled"])
+            import_button.state(["disabled" if linked or recoverable or unreadable or env_file.exists() else "!disabled"])
             for widget in (audio_button, smile_button, audio_test_button):
                 widget.state(["!disabled" if linked and not recoverable and not unreadable else "disabled"])
 
@@ -247,12 +287,24 @@ def create_window(env_file, *, on_update=None):
         threading.Thread(target=execute, daemon=True).start()
 
     def save():
-        if linked and not messagebox.askokcancel(
+        if not messagebox.askokcancel(
                 "Aplicar configuración", "El agente se detendrá de forma coordinada para aplicar los cambios.",
                 parent=window):
             return
+        work(lambda: apply(env_file), feedback.set, "Preparando el inicio en segundo plano…")
+
+    def link():
         address, temporary = server.get().strip(), code.get().strip()
-        work(lambda: apply(env_file, address, temporary), feedback.set, "Preparando el equipo…")
+        work(lambda: apply(env_file, address, temporary), feedback.set, "Vinculando el equipo…")
+
+    def disconnect():
+        if messagebox.askokcancel(
+                "Desvincular este PC",
+                "El agente se detendrá y se desactivará su inicio automático en este PC. "
+                "Los datos pendientes se conservarán. Para volver a vincular este box, "
+                "genera un código temporal en Gestión de PCs.",
+                parent=window):
+            work(lambda: unlink(env_file), feedback.set, "Deteniendo y desvinculando el equipo…", refresh_server=True)
 
     def recover():
         work(lambda: apply(env_file, recover=True), feedback.set, "Recuperando la vinculación…",
@@ -358,8 +410,10 @@ def create_window(env_file, *, on_update=None):
         tabs.select(support)
         work(download, finish, "Descargando y verificando el instalador de Psycode…", progress_target=show_report)
 
-    save_button = button(setup_actions, "Vincular e iniciar", save, primary=True)
-    recover_button = button(setup_actions, "Recuperar vinculación", recover)
+    button(pairing_actions, "Vincular e iniciar", link, primary=True)
+    button(linked_actions, "Guardar e iniciar", save, primary=True)
+    button(linked_actions, "Desvincular", disconnect)
+    button(recovery_actions, "Recuperar vinculación", recover, primary=True)
     button(support_actions, "Ejecutar diagnóstico",
            lambda: work(lambda: diagnose(env_file), show_report, "Comprobando el equipo…"), primary=True)
     button(support_actions, "Pausar agente", pause)
@@ -400,9 +454,9 @@ def create_window(env_file, *, on_update=None):
             else:
                 checking = False
                 update_controls()
-                if isinstance(update, Update):
+                if isinstance(update, Update) and linked:
                     offer_update(update)
-                elif report_update_check:
+                elif report_update_check and not isinstance(update, Update):
                     show_report(update or "Psycode Agent ya está actualizado.")
         window.after(100, poll)
 

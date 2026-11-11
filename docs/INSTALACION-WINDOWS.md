@@ -22,7 +22,7 @@ administrador debe verificarlo antes de usar datos reales. Consulta
 
 ## Instalar y vincular
 
-1. Ejecuta `PsycodeAgent-Setup-1.4.1-x64.exe` con la cuenta operadora. El
+1. Ejecuta `PsycodeAgent-Setup-1.6.0-x64.exe` con la cuenta operadora. El
    instalador prepara OBS Studio, FFmpeg, ffprobe y MediaMTX. Descarga
    las dependencias que faltan con versiones fijas y verifica su SHA-256.
    Windows puede pedir permiso de administrador para instalar OBS. MediaMTX
@@ -30,7 +30,9 @@ administrador debe verificarlo antes de usar datos reales. Consulta
 2. En **Gestión de PCs**, genera el código temporal para ese box. En
    **Vinculación**, introduce el servidor HTTPS y el código. Pulsa
    **Vincular e iniciar**. El servidor asigna el box y la clave individual,
-   que el asistente guarda con DPAPI antes de confirmar su activación.
+   que el asistente guarda con DPAPI antes de confirmar su activación. Una vez
+   vinculado, el asistente muestra el box y el servidor configurado. Puedes
+   cerrar la ventana cuando termine el inicio en segundo plano.
    [Contrato de vinculación](../contracts/pc-installation-v2.schema.json).
 3. El asistente conserva la fuente RTSP configurada en instalaciones
    anteriores. En un alta nueva, prepara automáticamente
@@ -44,11 +46,19 @@ administrador debe verificarlo antes de usar datos reales. Consulta
    de audio. Comprueba la pista y la entrega de WAV con una sesión sintética
    autorizada en el servidor.
 
-**Recuperar vinculación** continúa un canje interrumpido con la intención
-original. Si cambia la IP del VPS, conserva el nombre HTTPS mediante DNS.
-Un cambio de dominio para un box vinculado requiere una migración técnica
-de la identidad y sus pendientes. El diagnóstico evita una segunda conexión
-de control para conservar la sesión vigente.
+**Recuperar vinculación** aparece si se interrumpe el canje y lo continúa
+con la intención original. **Vinculado localmente** indica que el PC tiene
+una credencial guardada. Comprueba la conexión efectiva en **Gestión de PCs**.
+El diagnóstico evita una segunda conexión de control para conservar la sesión
+vigente.
+
+Para renovar la vinculación desde el asistente, pulsa **Desvincular**. El agente
+se detiene de forma coordinada, se desactiva el inicio automático y se retira
+la credencial de este PC. Los datos pendientes se conservan. Usa un código
+nuevo para el mismo box y servidor. El administrador gestiona la revocación
+de credenciales en **Gestión de PCs**. Si el equipo debe cambiar de box o
+servidor, coordina con soporte la migración de la identidad y sus pendientes.
+Si cambia la IP del VPS, conserva el nombre HTTPS mediante DNS.
 
 ## Ajustar audio o Smile desde Soporte
 
@@ -71,9 +81,10 @@ de control para conservar la sesión vigente.
 ## Reparación, actualización y desinstalación
 
 - Reabre **Psycode Agent** desde Inicio. Para sincronizar los ajustes de OBS,
-  deja vacío el código y pulsa **Guardar e iniciar**. El
-  asistente detiene el proceso de forma coordinada antes de aplicar los cambios. La pausa local deshabilita
-  el inicio automático hasta **Guardar e iniciar**. Esta operación no exige
+  pulsa **Guardar e iniciar**. El asistente detiene el proceso de forma
+  coordinada, aplica los cambios e inicia el agente en segundo plano.
+  Windows lo volverá a iniciar al entrar en la misma cuenta. La pausa local
+  deshabilita el inicio automático hasta **Guardar e iniciar**. Esta operación no exige
   SCRUM-97. Cualquier control futuro debe compartir esta parada y el registro
   central existentes.
 - En una PC que ya usa la CLI, elige **Importar instalación anterior** en
@@ -163,13 +174,13 @@ identidad visual. Puedes publicar el instalador tal como sale del build.
 Si modificas el `.exe`, vuelve a generar su manifiesto SHA-256.
 
 ```powershell
-$Setup = Get-Item -LiteralPath 'PsycodeAgent-Setup-1.4.1-x64.exe'
+$Setup = Get-Item -LiteralPath 'PsycodeAgent-Setup-1.6.0-x64.exe'
 $Hash = (Get-FileHash -LiteralPath $Setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 "$Hash  $($Setup.Name)" | Set-Content -LiteralPath "$($Setup.FullName).sha256" -Encoding ascii
 ```
 
 Crea una publicación en GitHub Releases con una etiqueta que coincida con la
-versión, por ejemplo `v1.4.1`. Adjunta el `.exe` y su `.exe.sha256`
+versión, por ejemplo `v1.6.0`. Adjunta el `.exe` y su `.exe.sha256`
 antes de publicar como estable. El workflow **Publish stable Windows installer
 to Psycode** valida la versión interna y los hashes, y entrega el par al VPS.
 Para reintentar, ejecuta ese workflow en `main` con la etiqueta estable.

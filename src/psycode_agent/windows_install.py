@@ -217,7 +217,7 @@ def stage_profile(env_file, *, box, stream, source=None, smile_source=None):
         if not is_box(box):
             raise PairingError("Indica el box del perfil tal como aparece en Gestión de PCs.")
         previous = read_settings(env_file)
-        if previous.get("PSYCODE_AGENT_TOKEN") and previous.get("BOX_ID") != box:
+        if (previous.get("PSYCODE_AGENT_TOKEN") or _retained_box(previous)) and previous.get("BOX_ID") != box:
             raise PairingError("Este equipo ya tiene una configuración para otro box.")
         if _pending(env_file):
             raise PairingError("Completa la recuperación antes de preparar otro perfil.")
@@ -245,6 +245,29 @@ def _pending(env_file):
     return env_file.with_name("." + env_file.name + ".installation.json").exists()
 
 
+def _retained_box(values):
+    """Una credencial vacía conserva la asignación para recuperar los datos del box."""
+    if values.get("PSYCODE_AGENT_TOKEN") == "" and values.get("PSYCODE_INTERNAL_BASE_URL"):
+        return values.get("BOX_ID")
+    return None
+
+
+def unlink(env_file):
+    with operation(env_file):
+        if _pending(env_file):
+            raise PairingError("Completa la recuperación antes de desvincular el equipo.")
+        if not read_settings(env_file).get("PSYCODE_AGENT_TOKEN"):
+            raise PairingError("Este equipo ya está sin vincular.")
+        _quiesce(env_file)
+        with _installation_lock(env_file):
+            if _pending(env_file):
+                raise PairingError("Completa la recuperación antes de desvincular el equipo.")
+            durable_unlink(env_file.parent / "resume-after-update")
+            original = read_private_text(env_file, protected=True)
+            write_private_text(env_file, with_settings(original, {"PSYCODE_AGENT_TOKEN": ""}), protected=True)
+    return "Equipo desvinculado. El agente está detenido y el inicio automático quedó desactivado."
+
+
 def _obs_running(executable):
     return _powershell(
         "$session = (Get-Process -Id $PID).SessionId; "
@@ -262,6 +285,8 @@ def apply(env_file, server="", code="", *, recover=False, stream_override=None):
         if recover and not pending:
             raise PairingError("No hay una vinculación pendiente de recuperar.")
         linked = bool(previous.get("PSYCODE_AGENT_TOKEN"))
+        if linked and code:
+            raise PairingError("Desvincula este equipo antes de usar otro código temporal.")
         if not (recover or linked or code):
             raise PairingError("Introduce el código temporal que se generó en Gestión de PCs.")
 
@@ -272,16 +297,18 @@ def apply(env_file, server="", code="", *, recover=False, stream_override=None):
             if not linked or not _stream_ready(stream_override):
                 raise PairingError("Indica una URL RTSP sin credenciales para el box vinculado.")
             merged["STREAM_URL"] = stream_override
-        if recover or stream_override is not None:
-            server = previous["PSYCODE_INTERNAL_BASE_URL"]
+        saved_server = (previous.get("PSYCODE_INTERNAL_BASE_URL") or "").strip().rstrip("/")
+        if recover or stream_override is not None or (linked and not server):
+            server = saved_server
         server = server.strip().rstrip("/")
         _validate_server(server)
-        if linked and previous["PSYCODE_INTERNAL_BASE_URL"] != server:
-            raise PairingError("Para mover un box vinculado a otro servidor, pide a soporte que migre su identidad y pendientes.")
+        assigned = linked or _retained_box(previous)
+        if assigned and saved_server != server:
+            raise PairingError("Para cambiar de servidor, pide a soporte que migre la identidad y los datos pendientes.")
         box = merged.get("BOX_ID")
         if (box or linked) and not is_box(box):
             raise PairingError("El perfil local contiene un box inválido.")
-        if linked and merged["BOX_ID"] != previous["BOX_ID"]:
+        if assigned and box != previous.get("BOX_ID"):
             raise PairingError("Este equipo ya tiene una configuración para otro box.")
         if box and not merged.get("STREAM_URL"):
             merged["STREAM_URL"] = local_stream_url(box)

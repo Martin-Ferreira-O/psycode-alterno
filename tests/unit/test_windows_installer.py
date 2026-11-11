@@ -107,6 +107,96 @@ def test_uninstall_keeps_registration_when_coordinated_stop_fails(protected_file
     scheduler.assert_not_called()
 
 
+@pytest.mark.parametrize("pending", [False, True])
+def test_unlink_keeps_credential_if_stop_or_recovery_is_pending(protected_file, monkeypatch, pending):
+    windows_install._save(protected_file, {"BOX_ID": "box-3", "PSYCODE_AGENT_TOKEN": "old-token"})
+    original = protected_file.read_bytes()
+    intent = protected_file.with_name(".agent.dpapi.installation.json")
+    if pending:
+        intent.write_bytes(b"pending synthetic intent")
+    stop = Mock(side_effect=pairing.PairingError("synthetic timeout"))
+    monkeypatch.setattr(windows_install, "_quiesce", stop)
+
+    with pytest.raises(pairing.PairingError, match="recuperación" if pending else "synthetic timeout"):
+        windows_install.unlink(protected_file)
+
+    assert protected_file.read_bytes() == original
+    if pending:
+        assert intent.read_bytes() == b"pending synthetic intent"
+        stop.assert_not_called()
+    else:
+        stop.assert_called_once_with(protected_file)
+
+
+def test_unlink_stops_automatic_start_and_preserves_state_for_relinking(protected_file, tmp_path, monkeypatch):
+    server = "https://psycode.example.test"
+    state = tmp_path / "previous-state"
+    fragment = state / "fragments" / "pending.wav"
+    fragment.parent.mkdir(parents=True)
+    fragment.write_bytes(b"pending synthetic bytes")
+    values = {
+        "BOX_ID": "box-3", "PSYCODE_INTERNAL_BASE_URL": server, "PSYCODE_AGENT_TOKEN": "old-token",
+        "AGENT_STATE_ROOT": str(state), "STREAM_URL": "rtsp://media.example.test/sala3",
+        "OBSW_PASSWORD": "synthetic",
+    }
+    windows_install._save(protected_file, values)
+    marker = protected_file.with_name("resume-after-update")
+    marker.write_text("enabled", encoding="utf-8")
+    start = Mock()
+
+    def stop(env_file, _task):
+        assert settings_file.read_settings(env_file)["PSYCODE_AGENT_TOKEN"] == "old-token"
+
+    wait_stop = Mock(side_effect=stop)
+    scheduler = Mock(return_value="False")
+    monkeypatch.setattr(windows_install, "_wait_stop", wait_stop)
+    monkeypatch.setattr(windows_install, "_powershell", scheduler)
+    monkeypatch.setattr(windows_install, "start_agent", start)
+
+    with pytest.raises(pairing.PairingError, match="Desvincula"):
+        windows_install.apply(protected_file, server, "ABCDE")
+    scheduler.assert_not_called()
+    windows_install.unlink(protected_file)
+    wait_stop.assert_called_once_with(protected_file, "$task")
+    assert "Disable-ScheduledTask" in scheduler.call_args.args[0]
+    windows_install.maintenance(protected_file, "maintenance-resume")
+    start.assert_not_called()
+    assert not marker.exists()
+    assert settings_file.read_settings(protected_file) == {**values, "PSYCODE_AGENT_TOKEN": ""}
+
+    with pytest.raises(pairing.PairingError, match="cambiar de servidor"):
+        windows_install.apply(protected_file, "https://other.example.test", "ABCDE")
+    with pytest.raises(pairing.PairingError, match="otro box"):
+        windows_install.stage_profile(protected_file, box="box-5", stream="rtsp://media.example.test/sala5")
+
+    monkeypatch.setattr(windows_install, "_quiesce", Mock())
+    monkeypatch.setattr(windows_install, "obs_executable", Mock(return_value=tmp_path / "obs64.exe"))
+    monkeypatch.setattr(windows_install, "capture_bin_dir", Mock(return_value=tmp_path))
+    monkeypatch.setattr(windows_install, "obs_settings", Mock(return_value={}))
+    monkeypatch.setattr(windows_install, "_audio_status", Mock(return_value="synthetic"))
+    agent = "a3c3ec51-77c7-4d53-aaf9-ea64e54ddf99"
+    token = agent + "." + "Z" * 43
+
+    def post(url, **kwargs):
+        if url.endswith("/vincular"):
+            assert kwargs["json"]["expected_box"] == "box-3"
+            return httpx.Response(200, json={"success": True, "data": {
+                "agent_id": agent, "box": "box-3", "api_key": token,
+                "installation_id": kwargs["json"]["installation_id"], "confirmation_required": True,
+            }})
+        assert url.endswith("/confirmar")
+        return httpx.Response(200, json={"success": True, "data": {"agent_id": agent, "box": "box-3"}})
+
+    monkeypatch.setattr(pairing.httpx, "post", post)
+    windows_install.apply(protected_file, server, "ABCDE")
+    start.assert_called_once_with(protected_file)
+    installed = settings_file.read_settings(protected_file)
+    assert installed["PSYCODE_AGENT_TOKEN"] == token
+    for key in ("BOX_ID", "PSYCODE_INTERNAL_BASE_URL", "AGENT_STATE_ROOT", "STREAM_URL", "OBSW_PASSWORD"):
+        assert installed[key] == values[key]
+    assert fragment.read_bytes() == b"pending synthetic bytes"
+
+
 def test_legacy_import_preserves_state_path_and_identity(protected_file, tmp_path, monkeypatch):
     legacy = tmp_path / "agent.env"
     settings = {
