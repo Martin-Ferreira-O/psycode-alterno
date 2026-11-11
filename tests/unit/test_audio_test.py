@@ -1,10 +1,12 @@
 from datetime import datetime, timezone
-import gzip
 import hashlib
 import io
+import json
+from pathlib import Path
 from queue import Queue
 import sys
-from time import monotonic, sleep
+from threading import Event
+from types import SimpleNamespace
 from uuid import UUID
 import wave
 
@@ -15,23 +17,30 @@ from psycode_agent import audio_test
 from psycode_agent.config import AgentConfig
 
 
-def test_bundled_clips_decompress_to_distinct_audio():
-    neutral = audio_test.load_demo_audio("neutral")
-    alert = audio_test.load_demo_audio("alerta")
+def test_bundled_clips_are_distinct_compressed_audio():
+    neutral = audio_test.demo_audio_path("neutral").read_bytes()
+    alert = audio_test.demo_audio_path("alerta").read_bytes()
     assert neutral != alert
-    for pcm in (neutral, alert):
-        assert len(pcm) >= audio_test.SAMPLE_RATE * audio_test.SAMPLE_WIDTH
-        assert any(pcm)
+    assert all(0 < len(data) < 600 * 16000 * 2 for data in (neutral, alert))
 
 
 def test_only_the_selected_clip_is_read_and_corrupt_audio_is_reported(tmp_path, monkeypatch):
     monkeypatch.setattr(audio_test, "DEMO_AUDIO_DIR", tmp_path)
-    pcm = b"\x01\x00" * 16000
-    (tmp_path / "neutral.pcm.gz").write_bytes(gzip.compress(pcm))
-    assert audio_test.load_demo_audio("neutral") == pcm
-    (tmp_path / "alerta.pcm.gz").write_bytes(gzip.compress(pcm)[:-5])
-    with pytest.raises(audio_test.AudioTestError, match="No se pudo abrir el audio incluido"):
-        audio_test.load_demo_audio("alerta")
+    clip = tmp_path / "neutral.ogg"
+    clip.write_bytes(b"OggS")
+    pcm = b"\x01\x00" * (600 * 16000)
+
+    def decode(command, **options):
+        assert command[command.index("-i") + 1] == str(clip)
+        assert command[command.index("-ar") + 1] == "16000"
+        assert options["timeout"] == 20
+        return SimpleNamespace(stdout=pcm)
+
+    monkeypatch.setattr(audio_test.subprocess, "run", decode)
+    assert audio_test.load_demo_audio("neutral", Path("ffmpeg.exe")) == pcm
+    (tmp_path / "alerta.ogg").write_bytes(b"invalid")
+    with pytest.raises(audio_test.AudioTestError, match="dañado"):
+        audio_test.load_demo_audio("alerta", Path("ffmpeg.exe"))
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Asistente Tk de Windows")
@@ -44,8 +53,8 @@ def test_audio_menu_starts_the_selected_demo_without_a_file_dialog(tmp_path, mon
     selections = Queue()
     monkeypatch.setattr(windows_assistant, "read_settings",
                         lambda _: {"BOX_ID": "box-3", "PSYCODE_AGENT_TOKEN": "synthetic"})
-    monkeypatch.setattr(windows_assistant, "run_audio_test",
-                        lambda config, scenario, report: selections.put((config, scenario)) or "Prueba terminada")
+    monkeypatch.setattr(windows_assistant, "show_audio_player",
+                        lambda parent, config, scenario: selections.put((config, scenario)))
     monkeypatch.setattr(filedialog, "askopenfilename", lambda **_: pytest.fail("Se abrió un selector de archivos"))
     window = windows_assistant.create_window(env_file)
     try:
@@ -57,13 +66,58 @@ def test_audio_menu_starts_the_selected_demo_without_a_file_dialog(tmp_path, mon
         for index, scenario in enumerate(audio_test.SCENARIOS):
             menu.invoke(index)
             assert selections.get(timeout=3) == (env_file, scenario)
-            deadline = monotonic() + 3
-            while button.instate(["disabled"]) and monotonic() < deadline:
-                window.update()
-                sleep(0.01)
             assert button.instate(["!disabled"])
     finally:
         window.destroy()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Asistente Tk de Windows")
+def test_windows_player_jumps_to_marker_and_stops(tmp_path, monkeypatch):
+    import tkinter as tk
+    from tkinter import ttk
+
+    from psycode_agent import windows_demo_player
+
+    started, stopped = Queue(), Queue()
+    root = tk.Tk()
+    actions = []
+
+    def run(env_file, scenario, position, stop, report, on_playback):
+        started.put(position)
+        assert stop.wait(4)
+        stopped.put(position)
+        return "Prueba detenida"
+
+    def exercise():
+        dialog, = root.winfo_children()
+        widgets = [dialog]
+        for widget in widgets:
+            widgets.extend(widget.winfo_children())
+        buttons = {widget.cget("text"): widget for widget in widgets if isinstance(widget, ttk.Button)}
+        try:
+            actions.append(started.get(timeout=1))
+            buttons["07:49 · Expresión de malestar e ideación"].invoke()
+            dialog.after(250, lambda: finish(dialog, buttons["Parar"]))
+        except Exception as exc:
+            actions.append(exc)
+            dialog.destroy()
+
+    def finish(dialog, button):
+        try:
+            actions.extend((stopped.get(timeout=1), started.get(timeout=1)))
+            button.invoke()
+            actions.append(stopped.get(timeout=1))
+        except Exception as exc:
+            actions.append(exc)
+        dialog.after(200, dialog.destroy)
+
+    monkeypatch.setattr(windows_demo_player, "run_audio_test", run)
+    try:
+        root.after(100, exercise)
+        windows_demo_player.show_audio_player(root, tmp_path / "agent.env", "alerta")
+        assert actions == [0, 0, 469, 469]
+    finally:
+        root.destroy()
 
 
 @pytest.mark.parametrize("samples, counts", [
@@ -125,3 +179,30 @@ def test_replays_in_order_retries_same_audio_and_reports_server_alert(monkeypatc
     assert "esperando transcripción y clasificación" in reports[-1]
     assert "Prueba completada" in final and "Fragmentos analizados: 2/2" in final
     assert "Alertas de prueba: 1" in final
+
+
+def test_stop_interrupts_wait_and_closes_the_test_without_uploading(monkeypatch):
+    config = AgentConfig("box-3", "", 4455, "", "", 10, 1, backend_url="https://test.invalid",
+                         agent_token="test.synthetic")
+    test_id = UUID("5a5317b5-d9b2-49a4-9cbc-8ba661457960")
+    monkeypatch.setattr(audio_test, "uuid4", lambda: test_id)
+    pcm = b"\x01\x00" * (16000 * 600)
+    stop = Event()
+    methods = []
+
+    def server(request):
+        methods.append(request.method)
+        if request.method == "PUT":
+            assert json.loads(request.content)["samples"] == 9600000
+            stop.set()
+        return httpx.Response(200, json={"success": True, "data": {
+            "test_id": str(test_id), "box": "box-3", "scenario": "alerta", "samples": 9600000,
+            "started_at": "2026-11-11T00:00:00Z", "state": "receiving" if request.method == "PUT" else "stopped",
+            "accepted": 0, "analyzed": 0, "indeterminate": 0, "expected": 67, "alerts": [],
+        }})
+
+    with httpx.Client(transport=httpx.MockTransport(server)) as client:
+        result = audio_test.stream_test(config, pcm, "alerta", lambda _: None, client, stop=stop)
+
+    assert methods == ["PUT", "DELETE"]
+    assert result.startswith("Prueba detenida")

@@ -123,28 +123,33 @@ comprueba de nuevo. El asistente solo contacta el origen HTTPS configurado.
 ## Probar conexión con audio
 
 1. Abre **Soporte → Probar conexión con audio** desde un equipo vinculado.
-2. Elige **Sin alerta esperada** o **Con alerta esperada**. La prueba comienza
-   al elegir la opción y utiliza el audio incluido en el instalador.
+2. Elige **Sin alerta esperada** o **Con alerta esperada**. Se abre el
+   reproductor y comienza el audio incluido. Usa **Parar**, la barra de
+   tiempo o los botones de momentos destacados. **Reproducir** continúa
+   desde la posición seleccionada.
 3. Comprueba que el servidor autoriza la prueba y que el contador de fragmentos
    aceptados avanza mientras se envía el audio.
 4. Espera a que termine el análisis y comprueba la cantidad de alertas de prueba.
    Un resultado indeterminado indica que el servidor se abstuvo de clasificar
    uno o más fragmentos.
 
-El asistente descomprime en memoria el audio del escenario elegido y reproduce el
-ritmo del agente con fragmentos de 10 segundos y un segundo de solapamiento. La prueba
-usa la versión del servidor con `/api/v1/internal/audio-tests` y el worker
-de fragmentos activo. El resultado aparece en Soporte y las alertas de prueba
-quedan fuera de las notificaciones clínicas.
+El asistente decodifica con FFmpeg el audio del escenario elegido y reproduce
+el ritmo del agente con fragmentos de 10 segundos y un segundo de solapamiento.
+Saltar a otra posición cierra la recepción del tramo previo y abre una prueba
+desde la posición elegida. Las alertas del nuevo tramo muestran la posición
+dentro del clip. La prueba requiere el servidor con soporte para pruebas de
+diez minutos y su worker de fragmentos activo. Los resultados aparecen en el
+reproductor y las alertas de prueba quedan fuera de las notificaciones clínicas.
 
-El instalador incluye únicamente estos recortes de audio, comprimidos en
-GZIP. La prueba usa los archivos instalados y requiere conexión con Psycode
+El instalador incluye estos tramos de diez minutos en Ogg Opus. La prueba
+usa los archivos instalados y requiere conexión con Psycode
 para analizarlos.
 
 - **Sin alerta esperada.** Easy Spanish, *Slow Spanish Conversation about
-  Coffee*, 00:35.40–00:50.50. [Video de origen](https://www.youtube.com/watch?v=odycH7zxsok&t=35s)
+  Coffee*, 00:00–10:00. [Video de origen](https://www.youtube.com/watch?v=odycH7zxsok)
 - **Con alerta esperada.** Psycast, *Caso 16 | Valeria – Depresión con
-  ideación suicida (Primera parte)*, 08:25.30–08:34.70. [Video de origen](https://www.youtube.com/watch?v=dq63EFOlp14&t=505s)
+  ideación suicida (Primera parte)*, 00:36–10:36. El botón de ideación
+  salta a 07:49 del clip. [Video de origen](https://www.youtube.com/watch?v=dq63EFOlp14&t=36s)
 
 ## Construir y publicar el .exe
 

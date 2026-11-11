@@ -9,7 +9,8 @@ import threading
 
 import httpx
 
-from .audio_test import AudioTestError, SCENARIOS, run_audio_test
+from .audio_test import SCENARIOS
+from .windows_demo_player import show_audio_player
 from .pairing import PairingError
 from .settings_file import read_settings
 from .windows_install import _stream_ready, apply, configure_smile, diagnose, import_legacy, maintenance
@@ -206,7 +207,6 @@ def create_window(env_file, *, on_update=None):
               style="Muted.TLabel", background="#EEF2F8", wraplength=640).pack(anchor="w")
 
     results = Queue()
-    audio_progress = Queue()
     busy = False
     update_results = Queue()
     checking = False
@@ -238,7 +238,7 @@ def create_window(env_file, *, on_update=None):
         def execute():
             try:
                 result = callback()
-            except (AudioTestError, PairingError, UpdateError) as exc:
+            except (PairingError, UpdateError) as exc:
                 result = str(exc)
             except Exception:
                 result = "No se completó la operación. Vuelve a intentarlo o ejecuta el diagnóstico desde Soporte."
@@ -283,8 +283,16 @@ def create_window(env_file, *, on_update=None):
             work(lambda: apply(env_file, stream_override=url.strip()), show_report, "Configurando el audio…")
 
     def test_audio(scenario):
-        work(lambda: run_audio_test(env_file, scenario, audio_progress.put),
-             show_report, "Preparando el audio de prueba…")
+        nonlocal busy
+        if busy:
+            return
+        busy = True
+        update_controls()
+        try:
+            show_audio_player(window, env_file, scenario)
+        finally:
+            busy = False
+            update_controls()
 
     def import_smile():
         path = filedialog.askopenfilename(parent=window, title="Archivo privado de la cuenta Smile")
@@ -373,8 +381,6 @@ def create_window(env_file, *, on_update=None):
 
     def poll():
         nonlocal busy, checking
-        while not audio_progress.empty():
-            show_report(audio_progress.get_nowait())
         try:
             target, result, refresh = results.get_nowait()
         except Empty:

@@ -1,11 +1,15 @@
 """Reproduce los clips incluidos con el perfil de fragmentación del agente."""
 
+from contextlib import contextmanager, nullcontext, suppress
+from dataclasses import replace
 from datetime import datetime, timedelta
-import gzip
+import os
 from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Event, Thread
 from time import monotonic, sleep
 from uuid import uuid4
-import zlib
 
 import httpx
 
@@ -14,10 +18,11 @@ from .backend_client import BackendClient, FragmentUploadError
 from .config import AgentConfig
 from .pairing import _validate_server
 from .settings_file import read_settings
+from .windows_dependencies import capture_bin_dir
 
 SCENARIOS = {"neutral": "Sin alerta esperada", "alerta": "Con alerta esperada"}
 DEMO_AUDIO_DIR = Path(__file__).with_name("demo_audio")
-MAX_SECONDS = 60
+MAX_SECONDS = 600
 CHUNK = 10 * SAMPLE_RATE
 OVERLAP = SAMPLE_RATE
 STEP = CHUNK - OVERLAP
@@ -27,18 +32,71 @@ class AudioTestError(Exception):
     pass
 
 
-def load_demo_audio(scenario: str) -> bytes:
+class PlaybackStopped(Exception):
+    pass
+
+
+def demo_audio_path(scenario: str) -> Path:
     if scenario not in SCENARIOS:
         raise AudioTestError("El escenario de prueba no está disponible.")
-    limit = MAX_SECONDS * SAMPLE_RATE * SAMPLE_WIDTH
+    path = DEMO_AUDIO_DIR / f"{scenario}.ogg"
+    with path.open("rb") as stream:
+        if stream.read(4) != b"OggS":
+            raise AudioTestError("El audio de prueba incluido está dañado.")
+    return path
+
+
+def load_demo_audio(scenario: str, ffmpeg: Path) -> bytes:
     try:
-        with gzip.open(DEMO_AUDIO_DIR / f"{scenario}.pcm.gz", "rb") as clip:
-            pcm = clip.read(limit + 1)
-    except (OSError, EOFError, zlib.error):
+        path = demo_audio_path(scenario)
+        command = [
+            str(ffmpeg), "-nostdin", "-loglevel", "error", "-xerror",
+            "-protocol_whitelist", "file", "-f", "ogg", "-i", str(path.absolute()),
+            "-t", str(MAX_SECONDS + 1), "-ac", "1", "-ar", str(SAMPLE_RATE),
+            "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1",
+        ]
+        pcm = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             timeout=20, check=True,
+                             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0).stdout
+    except (OSError, subprocess.SubprocessError):
         raise AudioTestError("No se pudo abrir el audio incluido. Repara la instalación de Psycode Agent.") from None
-    if not 0 < len(pcm) <= limit or len(pcm) % SAMPLE_WIDTH:
+    if len(pcm) != MAX_SECONDS * SAMPLE_RATE * SAMPLE_WIDTH:
         raise AudioTestError("El audio de prueba incluido está dañado.")
     return pcm
+
+
+@contextmanager
+def _play_windows_audio(pcm, stop):
+    import winsound
+
+    with TemporaryDirectory(prefix="psycode-demo-") as directory:
+        path = Path(directory) / "demo.wav"
+        path.write_bytes(encode_wav(pcm))
+        if stop.is_set():
+            raise PlaybackStopped
+        try:
+            winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+        except RuntimeError:
+            yield False
+            return
+        finished = Event()
+
+        def watch_stop():
+            while not finished.wait(0.05):
+                if stop.is_set():
+                    with suppress(RuntimeError):
+                        winsound.PlaySound(None, 0)
+                    return
+
+        watcher = Thread(target=watch_stop, daemon=True)
+        watcher.start()
+        try:
+            yield True
+        finally:
+            finished.set()
+            watcher.join()
+            with suppress(RuntimeError):
+                winsound.PlaySound(None, 0)
 
 
 def fragments(pcm):
@@ -70,6 +128,8 @@ def _status(client, method, url, identity, expected, **kwargs):
         raise AudioTestError("El servidor no autorizó a este equipo para la prueba. Comprueba la vinculación.")
     if response.status_code == 409:
         raise AudioTestError("El servidor rechazó el inicio. Si hay una prueba en curso, espera y vuelve a intentar.")
+    if response.status_code == 400 and method == "PUT" and identity["samples"] > 60 * SAMPLE_RATE:
+        raise AudioTestError("El servidor requiere la actualización que habilita pruebas de diez minutos.")
     if response.status_code not in (200, 201):
         raise AudioTestError(f"El servidor no confirmó la prueba de audio (HTTP {response.status_code}).")
     try:
@@ -81,7 +141,7 @@ def _status(client, method, url, identity, expected, **kwargs):
                 or started.tzinfo is None or data["expected"] != expected
                 or any(type(n) is not int for n in (accepted, analyzed, uncertain))
                 or not 0 <= uncertain <= analyzed <= accepted <= expected
-                or data["state"] not in {"receiving", "analyzing", "completed", "failed", "expired"}
+                or data["state"] not in {"receiving", "analyzing", "completed", "failed", "expired", "stopped"}
                 or (data["state"] == "completed" and analyzed != expected)):
             raise ValueError
         alerts = data["alerts"]
@@ -96,13 +156,14 @@ def _status(client, method, url, identity, expected, **kwargs):
     return started, data
 
 
-def _report(state, *, pending=False):
+def _report(state, *, pending=False, position=0):
     heading = {
         "receiving": "Conexión autorizada · enviando audio de prueba",
         "analyzing": "Audio recibido · esperando transcripción y clasificación",
         "completed": "Prueba completada",
         "failed": "El análisis encontró un error",
         "expired": "Venció el plazo para enviar el audio",
+        "stopped": "Prueba detenida",
     }[state["state"]]
     if pending:
         heading = "El servidor sigue analizando el audio"
@@ -115,7 +176,8 @@ def _report(state, *, pending=False):
         f"Alertas de prueba: {len(state['alerts'])}"
     )
     for alert in state["alerts"]:
-        text += f"\n• Riesgo suicida · severidad {alert['severity']} · {alert['start']:.1f} s"
+        seconds = position + int(alert["start"])
+        text += f"\n• Riesgo suicida · severidad {alert['severity']} · {seconds // 60:02d}:{seconds % 60:02d}"
     if state["state"] == "completed":
         if bool(state["alerts"]) != (state["scenario"] == "alerta") and not state["indeterminate"]:
             text += "\n\nEl resultado fue distinto al esperado para este escenario."
@@ -124,41 +186,66 @@ def _report(state, *, pending=False):
     return text
 
 
-def stream_test(config, pcm, scenario, report, client):
+def stream_test(config, pcm, scenario, report, client, *, stop=None, position=0, on_playback=None):
     test_id = uuid4()
     url = f"{config.backend_url}{BackendClient.AUDIO_TEST_ENDPOINT}/{test_id}"
     samples = len(pcm) // SAMPLE_WIDTH
-    chunks = list(fragments(pcm))
+    expected = 1 + max(0, (samples - OVERLAP - 1) // STEP)
     identity = {"test_id": str(test_id), "box": config.box_id, "scenario": scenario, "samples": samples}
-    started, state = _status(client, "PUT", url, identity, len(chunks),
-                             json={"scenario": scenario, "samples": samples})
-    playback_start = monotonic()
-    report(_report(state))
-    backend = BackendClient(config)
-    for sequence, wav, temporal in chunks:
-        available_at = playback_start + temporal["session_end_sample"] / SAMPLE_RATE
-        sleep(max(0, available_at - monotonic()))
-        captured_at = started + timedelta(seconds=temporal["session_start_sample"] / SAMPLE_RATE)
+
+    def wait(seconds):
+        if stop is None:
+            sleep(seconds)
+        elif stop.wait(seconds):
+            raise PlaybackStopped
+
+    if stop is not None and stop.is_set():
+        return "Prueba detenida."
+    try:
+        started, state = _status(client, "PUT", url, identity, expected, json={"scenario": scenario, "samples": samples})
+        playback = _play_windows_audio(pcm, stop) if on_playback is not None else nullcontext()
+        with playback as audible:
+            playback_start = monotonic()
+            if on_playback is not None:
+                on_playback(playback_start, audible)
+            terminal = {"completed", "failed", "expired", "stopped"}
+            report(_report(state, position=position))
+            backend = BackendClient(config)
+            for sequence, wav, temporal in fragments(pcm):
+                available_at = playback_start + temporal["session_end_sample"] / SAMPLE_RATE
+                wait(max(0, available_at - monotonic()))
+                captured_at = started + timedelta(seconds=temporal["session_start_sample"] / SAMPLE_RATE)
+                try:
+                    backend.upload_test_fragment(client, wav, test_id, sequence, captured_at.isoformat(), temporal)
+                except FragmentUploadError as exc:
+                    raise AudioTestError(f"No se confirmó el fragmento de prueba {sequence + 1}. {exc}") from None
+                wait(0)
+                _, state = _status(client, "GET", url, identity, expected)
+                if state["state"] in terminal:
+                    return _report(state, position=position)
+                report(_report(state, position=position))
+
+            deadline = monotonic() + 180
+            while monotonic() < deadline:
+                wait(2)
+                _, state = _status(client, "GET", url, identity, expected)
+                if state["state"] in terminal:
+                    return _report(state, position=position)
+                report(_report(state, position=position))
+            return _report(state, pending=True, position=position)
+    except PlaybackStopped:
         try:
-            backend.upload_test_fragment(client, wav, test_id, sequence, captured_at.isoformat(), temporal)
-        except FragmentUploadError as exc:
-            raise AudioTestError(f"No se confirmó el fragmento de prueba {sequence + 1}. {exc}") from None
-        _, state = _status(client, "GET", url, identity, len(chunks))
-        if state["state"] in {"completed", "failed", "expired"}:
-            return _report(state)
-        report(_report(state))
-
-    deadline = monotonic() + 180
-    while monotonic() < deadline:
-        sleep(2)
-        _, state = _status(client, "GET", url, identity, len(chunks))
-        if state["state"] in {"completed", "failed", "expired"}:
-            return _report(state)
-        report(_report(state))
-    return _report(state, pending=True)
+            _, state = _status(client, "DELETE", url, identity, expected)
+        except AudioTestError:
+            return "Reproducción detenida. Psycode no confirmó el cierre de la prueba."
+        return _report(state, position=position)
+    except (AudioTestError, OSError, RuntimeError):
+        with suppress(AudioTestError):
+            _status(client, "DELETE", url, identity, expected)
+        raise
 
 
-def run_audio_test(env_file, scenario, report):
+def run_audio_test(env_file, scenario, position, stop, report, on_playback):
     try:
         values = read_settings(env_file)
         config = AgentConfig.from_values(values)
@@ -167,7 +254,14 @@ def run_audio_test(env_file, scenario, report):
             raise ValueError
     except (OSError, ValueError):
         raise AudioTestError("Vincula el equipo con Psycode antes de iniciar la prueba.") from None
-    pcm = load_demo_audio(scenario)
+    binaries = capture_bin_dir(values)
+    if binaries is None:
+        raise AudioTestError("FFmpeg no está disponible. Repara la instalación de Psycode Agent.")
+    if not 0 <= position < MAX_SECONDS:
+        raise AudioTestError("Elige un punto antes del final del clip.")
+    pcm = load_demo_audio(scenario, binaries / "ffmpeg.exe")[position * SAMPLE_RATE * SAMPLE_WIDTH:]
+    config = replace(config, http_timeout=min(config.http_timeout, 5), max_retries=min(config.max_retries, 2),
+                     retry_backoff=min(config.retry_backoff, 1))
     with httpx.Client(headers={"Authorization": f"Agent {config.agent_token}"},
                       timeout=config.http_timeout, follow_redirects=False) as client:
-        return stream_test(config, pcm, scenario, report, client)
+        return stream_test(config, pcm, scenario, report, client, stop=stop, position=position, on_playback=on_playback)
