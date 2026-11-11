@@ -39,7 +39,7 @@ try {
     $Agent = Join-Path $Root 'dist\PsycodeAgent\PsycodeAgent.exe'
     $env:PSYCODE_BUILD_CHECK_LOG = Join-Path $Root 'build\self-check.log'
     Remove-Item -LiteralPath $env:PSYCODE_BUILD_CHECK_LOG -ErrorAction SilentlyContinue
-    foreach ($Check in @('self-check', '-m psycode_agent.smile_scraper --help', '-m psycode_agent.supervisor_worker --help')) {
+    foreach ($Check in @('self-check', 'self-check-ui', '-m psycode_agent.smile_scraper --help', '-m psycode_agent.supervisor_worker --help')) {
         Write-Host "Comprobando el ejecutable: $Check"
         $Smoke = Start-Process -FilePath $Agent -ArgumentList $Check -PassThru
         if (-not $Smoke.WaitForExit(20000)) {

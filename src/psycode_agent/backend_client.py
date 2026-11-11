@@ -1,5 +1,6 @@
 
 import hashlib
+import io
 import re
 import time
 from pathlib import Path
@@ -20,6 +21,7 @@ class FragmentUploadError(Exception):
 
 class BackendClient:
     ENDPOINT = "/api/v1/internal/fragments"
+    AUDIO_TEST_ENDPOINT = "/api/v1/internal/audio-tests"
 
     def __init__(self, config: AgentConfig):
         if not config.backend_url:
@@ -102,6 +104,27 @@ class BackendClient:
                 "El checksum no corresponde al archivo"
             )
 
+        url = self.url
+        if temporal is not None:
+            if not self.config.audio_v2:
+                raise FragmentUploadError("AUDIO_V2_NOT_NEGOTIATED")
+            url = self.config.backend_url.rstrip("/") + "/api/v2/internal/fragments"
+
+        return self._send_fragment(
+            url, httpx.post, path.name, lambda: path.open("rb"), size_bytes,
+            session_id, sequence, captured_at, checksum, temporal,
+        )
+
+    def upload_test_fragment(self, client, wav_bytes, test_id: UUID, sequence, captured_at, temporal):
+        session_id = str(test_id)
+        url = f"{self.config.backend_url.rstrip('/')}{self.AUDIO_TEST_ENDPOINT}/{session_id}/fragments"
+        return self._send_fragment(
+            url, client.post, f"{sequence:06d}.wav", lambda: io.BytesIO(wav_bytes), len(wav_bytes),
+            session_id, sequence, captured_at, hashlib.sha256(wav_bytes).hexdigest(), temporal,
+        )
+
+    def _send_fragment(self, url, post, filename, open_audio, size_bytes, session_id, sequence, captured_at,
+                       checksum, temporal):
         headers = {
             "Authorization": f"Agent {self.config.agent_token}"
         }
@@ -115,11 +138,7 @@ class BackendClient:
             "captured_at": captured_at,
         }
 
-        url = self.url
         if temporal is not None:
-            if not self.config.audio_v2:
-                raise FragmentUploadError("AUDIO_V2_NOT_NEGOTIATED")
-            url = self.config.backend_url.rstrip("/") + "/api/v2/internal/fragments"
             data.update({k: str(v) for k, v in temporal.items()})
 
         last_error = None
@@ -127,14 +146,14 @@ class BackendClient:
         for attempt in range(1, self.config.max_retries + 1):
             try:
                 # Se abre nuevamente el MISMO WAV en cada intento.
-                with path.open("rb") as audio:
-                    response = httpx.post(
+                with open_audio() as audio:
+                    response = post(
                         url,
                         headers=headers,
                         data=data,
                         files={
                             "archivo": (
-                                path.name,
+                                filename,
                                 audio,
                                 "audio/wav",
                             )

@@ -30,10 +30,21 @@ def main():
     if not arguments:
         launch(installed_config())
     elif arguments == ["self-check-ui"]:
+        from tkinter import ttk
+
         window = create_window(installed_config())
         try:
             window.update()
             assert window.winfo_viewable() and window.title().endswith(version("psycode-agent"))
+            widgets = [window]
+            for widget in widgets:
+                widgets.extend(widget.winfo_children())
+            test_button, = (widget for widget in widgets if isinstance(widget, ttk.Menubutton)
+                            and widget.cget("text") == "Probar conexión con audio")
+            menu = window.nametowidget(test_button.cget("menu"))
+            assert [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)] == [
+                "Sin alerta esperada", "Con alerta esperada",
+            ]
         finally:
             window.destroy()
     elif arguments == ["self-check"]:

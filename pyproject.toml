@@ -1,6 +1,6 @@
 [project]
 name = "psycode-agent"
-version = "1.4.1"
+version = "1.5.0"
 description = "Agente autónomo de captura por sala"
 requires-python = ">=3.12,<3.14"
 dependencies = ["httpx>=0.28,<0.29", "python-dotenv>=1.1,<2", "obsws-python==1.8.0", "websockets>=16,<17"]
