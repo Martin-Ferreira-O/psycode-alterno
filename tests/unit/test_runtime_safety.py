@@ -180,7 +180,7 @@ def test_pcm_gap_discards_late_block_instead_of_compressing_acquisition_time(tmp
     cfg = SimpleNamespace(box_id="box-3", chunk_duration=10, chunk_overlap=1,
                           agent_state_root=str(tmp_path), min_free_bytes=0)
     with pytest.raises(RuntimeError, match="MICROPHONE_DISCONTINUITY"):
-        audio_chunker.capture_audio(cfg, None, sid, now, runner=runner)
+        audio_chunker.capture_audio(cfg, None, sid, now, runner=runner, stop_event=threading.Event())
     wav, = (tmp_path / "fragments" / str(sid)).glob("*.wav")
     with wave.open(str(wav)) as audio:
         assert audio.getnframes() == 16000
