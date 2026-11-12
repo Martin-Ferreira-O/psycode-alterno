@@ -119,6 +119,52 @@ def fragments(pcm, duration=10, overlap=1):
         }
 
 
+FRAGMENT_LABELS = {
+    "queued": "En cola",
+    "analyzing": "En análisis",
+    "no_signal": "Sin señal detectada",
+    "signal": "Señal detectada",
+    "indeterminate": "Indeterminado",
+    "completed": "Analizado · resultado no disponible",
+    "review": "Requiere revisión",
+    "failed": "Análisis fallido",
+}
+FRAGMENT_REASONS = {
+    "ANALYSIS_CONTEXT_LOST": "Falta el contexto de análisis",
+    "CONTEXT_NOT_EVALUABLE": "Contexto insuficiente para evaluar",
+    "FLOW_INTERRUPTED": "El procesamiento se interrumpió",
+    "JEV_CONTEXT_LIMIT": "Se excedió el límite de contexto",
+    "JEV_FAILED": "No se completó la clasificación",
+    "JEV_SUBMISSION_UNCERTAIN": "Clasificación pendiente de confirmar",
+    "NOTIFICATION_UNCERTAIN": "Entrega pendiente de confirmar",
+    "PREVIOUS_FRAGMENT_FAILED": "Un fragmento anterior requiere revisión",
+    "RETENTION_EXPIRED": "Venció el plazo de recuperación",
+    "SPEECHMATICS_DELETE_PENDING": "Limpieza de la transcripción pendiente",
+    "SPEECHMATICS_FAILED": "No se completó la transcripción",
+    "SPEECHMATICS_UNCERTAIN": "Transcripción pendiente de confirmar",
+    "TEXT_NOT_EVALUABLE": "Texto insuficiente para verificar la señal",
+}
+
+
+def _validate_fragment_details(data, chunk, overlap):
+    details = data["fragments"]
+    if not isinstance(details, list) or len(details) != data["accepted"]:
+        raise ValueError
+    finished = uncertain = 0
+    for index, fragment in enumerate(details):
+        start = index * (chunk - overlap)
+        end = min(start + chunk, data["samples"])
+        if (any(type(fragment[key]) is not int for key in ("sequence", "start_sample", "end_sample"))
+                or (fragment["sequence"], fragment["start_sample"], fragment["end_sample"]) != (index, start, end)
+                or fragment["status"] not in FRAGMENT_LABELS
+                or ("reason" in fragment and not isinstance(fragment["reason"], str))):
+            raise ValueError
+        finished += fragment["status"] in {"no_signal", "signal", "indeterminate", "completed"}
+        uncertain += fragment["status"] == "indeterminate"
+    if (finished, uncertain) != (data["analyzed"], data["indeterminate"]):
+        raise ValueError
+
+
 def _status(client, method, url, identity, expected, **kwargs):
     for attempt in range(2):
         try:
@@ -180,9 +226,18 @@ def _status(client, method, url, identity, expected, **kwargs):
             if (type(alert["severity"]) is not int or not 1 <= alert["severity"] <= 3
                     or type(alert["start"]) not in (int, float) or not 0 <= alert["start"] <= MAX_SECONDS):
                 raise ValueError
+        if "fragments" in data:
+            _validate_fragment_details(data, duration * SAMPLE_RATE, overlap)
     except (ValueError, TypeError, KeyError):
         raise AudioTestError("El servidor devolvió un estado de prueba inválido.") from None
     return started, data
+
+
+def _fragment_time(sample, position):
+    seconds, remainder = divmod(sample, SAMPLE_RATE)
+    minutes, seconds = divmod(position + seconds, 60)
+    fraction = f",{remainder * 1000 // SAMPLE_RATE:03d}" if remainder else ""
+    return f"{minutes:02d}:{seconds:02d}{fraction}"
 
 
 def _report(state, *, pending=False, position=0):
@@ -216,12 +271,22 @@ def _report(state, *, pending=False, position=0):
             text += "\n\nEl resultado fue distinto al esperado para este escenario."
         elif state["indeterminate"] and not state["alerts"]:
             text += "\n\nEl análisis no pudo confirmar un resultado para todo el clip."
+    if state.get("fragments"):
+        rows = []
+        for fragment in state["fragments"]:
+            start = _fragment_time(fragment["start_sample"], position)
+            end = _fragment_time(fragment["end_sample"], position)
+            label = FRAGMENT_LABELS[fragment["status"]]
+            reason = FRAGMENT_REASONS.get(fragment.get("reason"))
+            detail = f" · {reason}" if reason else ""
+            rows.append(f"{fragment['sequence'] + 1}. {start}–{end} · {label}{detail}")
+        text += "\n\nResultados por fragmento\n" + "\n".join(rows)
     return text
 
 
 def stream_test(config, pcm, scenario, report, client, *, stop=None, position=0, on_playback=None):
     test_id = uuid4()
-    url = f"{config.backend_url}{BackendClient.AUDIO_TEST_ENDPOINT}/{test_id}?fragment_profile_version=2"
+    url = f"{config.backend_url}{BackendClient.AUDIO_TEST_ENDPOINT}/{test_id}?fragment_profile_version=2&fragment_details=1"
     samples = len(pcm) // SAMPLE_WIDTH
     expected = None
     identity = {"test_id": str(test_id), "box": config.box_id, "scenario": scenario, "samples": samples}

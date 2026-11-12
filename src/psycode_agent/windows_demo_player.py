@@ -8,7 +8,7 @@ from .audio_test import AudioTestError, MAX_SECONDS, SCENARIOS, run_audio_test
 
 MARKERS = {
     "neutral": [(35, "Pedido en la cafetería"), (192, "Preferencias de café")],
-    "alerta": [(51, "Inicio de la consulta"), (469, "Expresión de malestar e ideación")],
+    "alerta": [(51, "Inicio de la consulta"), (420, "Expresión de malestar e ideación")],
 }
 
 
@@ -60,10 +60,12 @@ def show_audio_player(parent, env_file, scenario):
     closing = False
 
     def show_report(text):
+        top = report.index("@0,0") if text else "1.0"
         report.configure(state="normal")
         report.delete("1.0", "end")
         report.insert("1.0", text)
         report.configure(state="disabled")
+        report.yview(top)
 
     def position_at_clock():
         return min(MAX_SECONDS, start_at + monotonic() - clock_start) if clock_start is not None else offset.get()

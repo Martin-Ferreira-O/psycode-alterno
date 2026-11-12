@@ -96,7 +96,7 @@ def test_windows_player_jumps_to_marker_and_stops(tmp_path, monkeypatch):
         buttons = {widget.cget("text"): widget for widget in widgets if isinstance(widget, ttk.Button)}
         try:
             actions.append(started.get(timeout=1))
-            buttons["07:49 · Expresión de malestar e ideación"].invoke()
+            buttons["07:23 · Expresión de malestar e ideación"].invoke()
             dialog.after(250, lambda: finish(dialog, buttons["Parar"]))
         except Exception as exc:
             actions.append(exc)
@@ -115,7 +115,7 @@ def test_windows_player_jumps_to_marker_and_stops(tmp_path, monkeypatch):
     try:
         root.after(100, exercise)
         windows_demo_player.show_audio_player(root, tmp_path / "agent.env", "alerta")
-        assert actions == [0, 0, 469, 469]
+        assert actions == [0, 0, 443, 443]
     finally:
         root.destroy()
 
