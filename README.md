@@ -98,6 +98,38 @@ Cada proceso necesita su propia configuración. No compartir el token, el box ni
 
 Las variables ya definidas en el entorno prevalecen sobre el archivo seleccionado. Cambiar `PSYCODE_ENV_FILE` no elimina valores exportados antes; revisar esto si el proceso sigue usando otro box o servidor. El lector no interpola expresiones `${...}` dentro de las credenciales.
 
+### Duración operativa de fragmentos
+
+Se recomienda mantener `CHUNK_DURATION=60`. El mínimo configurable es 10 segundos;
+`CHUNK_DURATION=600` permite evaluar fragmentos de 10 minutos. Cambiar la duración
+puede alterar la transcripción, la clasificación y los falsos positivos o negativos.
+Los fragmentos más largos retrasan la disponibilidad de resultados. Este ajuste
+local debe realizarlo personal técnico entre sesiones y requiere reiniciar el agente.
+Las instalaciones que ya tengan `CHUNK_DURATION=10` conservan ese valor explícito;
+la actualización no reescribe su configuración privada.
+
+El solapamiento predeterminado sigue siendo de 1 segundo: un fragmento completo
+de 60 segundos aporta 59 segundos nuevos después del primero. El fragmento final
+puede ser más corto para respetar el fin autorizado. Los envíos siguen esperando
+la confirmación del inicio de sesión.
+
+Con un servidor compatible, la configuración operativa de la web prevalece sobre
+`CHUNK_DURATION` en cada nueva sesión. Se negocia la capacidad
+`audio.chunk-config.v1`; la orden `inicio` incluye `audio_chunk_duration` resuelta
+por el servidor (mínimo 10 segundos y como máximo la ventana autorizada, redondeada
+hacia arriba). En modo «sesión completa», se usa la duración de esa ventana:
+el primer audio puede llegar más tarde y el WAV final será parcial. El corte
+local sigue impidiendo capturar fuera del plazo. El perfil permanece fijo y el
+journal conserva la duración recibida; no se modifican archivos pendientes.
+
+Instalar primero el servidor compatible y después este agente. Si uno de ambos
+no anuncia la capacidad, se conserva el contrato anterior y la duración local;
+la web no puede configurar agentes antiguos. No confundir guardar el ajuste con
+verificar su aplicación en todos los PCs. El servidor conserva por sesión el ajuste
+solicitado y el perfil efectivamente recibido. Speechmatics transcribe el WAV y
+JEV conserva su procesamiento por intervenciones y contexto acotado; aumentar el
+WAV no convierte JEV en una clasificación única de toda la sesión.
+
 ### Variables principales
 
 Los nombres y valores completos están en [.env.example](.env.example); su lectura se implementa en [config.py](src/psycode_agent/config.py).
@@ -112,7 +144,7 @@ Los nombres y valores completos están en [.env.example](.env.example); su lectu
 | `OBSW_HOST`, `OBSW_PORT`, `OBSW_PASSWORD` | Conexión OBS; host local y puerto `4455` en los ejemplos. |
 | `STREAM_URL` | Fuente RTSP accesible desde esta cuenta/equipo. |
 | `AGENT_STATE_ROOT` | Raíz absoluta persistente; por defecto `~/.psycode/capture-agent-state`. |
-| `CHUNK_DURATION`, `CHUNK_OVERLAP` | Inicialmente `10` y `1` segundos. No cambiarlos durante una sesión. |
+| `CHUNK_DURATION`, `CHUNK_OVERLAP` | Inicialmente `60` y `1` segundos; duración mínima `10`. Configuración técnica: no cambiarlos durante una sesión. |
 | `HTTP_TIMEOUT`, `MAX_RETRIES`, `RETRY_BACKOFF` | Timeout HTTP, máximo de intentos por envío y base de espera: `15`, `3`, `2`. |
 | `CONTROL_TICK_INTERVAL` | Revisión local de órdenes WS: `0.25` s. No es polling HTTP. |
 | `HEARTBEAT_INTERVAL` | Actividad de sesión: inicialmente `30` s; el servidor también publica su intervalo en la negociación. |

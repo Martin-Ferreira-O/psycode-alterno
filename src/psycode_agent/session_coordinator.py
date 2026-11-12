@@ -2,6 +2,7 @@
 """Ejecucion local de ordenes SCRUM-71 dentro del agente SCRUM-72."""
 
 import json
+from dataclasses import replace
 import threading
 import time
 from datetime import datetime, timezone
@@ -373,6 +374,17 @@ class SessionCoordinator:
                     "Inicio fuera de la ventana autorizada"
                 )
 
+            capture_config = self.config
+            if command.audio_chunk_duration is not None:
+                import math
+                duration = command.audio_chunk_duration
+                limit = max(10, math.ceil((command.scheduled_end - command.scheduled_start).total_seconds()))
+                if type(duration) is not int or not 10 <= duration <= limit:
+                    raise ValueError("INVALID_CHUNK_DURATION")
+                capture_config = replace(self.config, chunk_duration=duration, chunk_overlap=1)
+                if not 0 <= capture_config.chunk_overlap < duration:
+                    raise ValueError("INVALID_CHUNK_OVERLAP")
+
             # Registrar la orden antes de ejecutar OBS.
             if self.journal is not None:
                 existing = self.journal.get(command.command_id)
@@ -387,7 +399,7 @@ class SessionCoordinator:
                 self.journal.prepare(command)
 
             self.capture_error = None
-            runner = self.runner_factory(self.config)
+            runner = self.runner_factory(capture_config)
             self._starting_runner, self._starting_session = runner, command.session_id
             if getattr(self.config, "autonomous", False):
                 runner.authorized_end = command.scheduled_end

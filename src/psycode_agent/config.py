@@ -74,12 +74,12 @@ class AgentConfig:
                 "OBSW_PASSWORD no está configurada"
             )
 
-        duration = int(get("CHUNK_DURATION", "10"))
+        duration = int(get("CHUNK_DURATION", "60"))
         overlap = int(get("CHUNK_OVERLAP", "1"))
 
-        if duration <= 0:
+        if duration < 10:
             raise ValueError(
-                "CHUNK_DURATION debe ser mayor que cero"
+                "CHUNK_DURATION debe ser al menos 10 segundos"
             )
 
         if not 0 <= overlap < duration:

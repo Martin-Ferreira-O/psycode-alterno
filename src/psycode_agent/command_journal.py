@@ -48,6 +48,9 @@ class CommandJournal:
                 or data.get("state") not in {"prepared", "executed", "acknowledged"}
                 or str(UUID(data["session_id"])) != data["session_id"]):
             raise ValueError("AGENT_JOURNAL_INVALID")
+        duration = data.get("audio_chunk_duration")
+        if duration is not None and (type(duration) is not int or duration < 10):
+            raise ValueError("AGENT_JOURNAL_INVALID")
         for key in ("scheduled_start", "scheduled_end"):
             instant = datetime.fromisoformat(data[key])
             if instant.tzinfo is None or instant.utcoffset() is None:
@@ -96,7 +99,7 @@ class CommandJournal:
                 old = self._load(destination)
                 self._validate(old, cid, self.root.name)
                 if any(old.get(k) != data.get(k) for k in
-                       ("command_id", "session_id", "box", "kind", "scheduled_start", "scheduled_end")):
+                       ("command_id", "session_id", "box", "kind", "scheduled_start", "scheduled_end", "audio_chunk_duration")):
                     raise ValueError("AGENT_JOURNAL_CONFLICT")
                 rank = {"prepared": 0, "executed": 1, "acknowledged": 2}
                 if rank[data["state"]] > rank[old["state"]]:
@@ -152,6 +155,7 @@ class CommandJournal:
             if (
                 existing["session_id"] != str(command.session_id)
                 or existing["kind"] != command.kind
+                or existing.get("audio_chunk_duration") != command.audio_chunk_duration
             ):
                 raise ValueError(
                     "El command_id ya pertenece a otra orden"
@@ -171,6 +175,8 @@ class CommandJournal:
             "scheduled_end": command.scheduled_end.isoformat(),
         }
 
+        if command.audio_chunk_duration is not None:
+            data["audio_chunk_duration"] = command.audio_chunk_duration
         self._write(command.command_id, data)
         return data
 
