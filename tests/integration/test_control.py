@@ -32,7 +32,7 @@ def test_lost_receipt_replays_durable_ack_after_connection_replacement():
     with tempfile.TemporaryDirectory() as root,serve(handler,'127.0.0.1',0) as server:
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         port=server.socket.getsockname()[1]
-        cfg=AgentConfig('box-3','127.0.0.1',4455,'test','',10,1,agent_token='synthetic',agent_state_root=root,
+        cfg=AgentConfig('box-3', 10,1,agent_token='synthetic',agent_state_root=root,
                         websocket_url=f'ws://127.0.0.1:{port}',http_timeout=1)
         journal=CommandJournal(root,'box-3');journal.prepare(command);journal.mark_executed(command,now)
         control=WebSocketControl(cfg);control.open()
@@ -54,7 +54,7 @@ def test_connection_closed_before_ready_is_retryable_and_closed(tmp_path):
     with serve(handler, '127.0.0.1', 0) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        cfg = AgentConfig('box-3', '127.0.0.1', 4455, 'synthetic', '', 10, 1,
+        cfg = AgentConfig('box-3', 10, 1,
             agent_token='synthetic', agent_state_root=str(tmp_path), http_timeout=1,
             websocket_url=f'ws://127.0.0.1:{server.socket.getsockname()[1]}')
         control = WebSocketControl(cfg)
@@ -74,7 +74,7 @@ def test_handshake_distinguishes_identity_rejection_from_server_outage(tmp_path,
     def reject(*args, **kwargs):
         raise InvalidStatus(SimpleNamespace(status_code=status))
     monkeypatch.setattr('psycode_agent.control.connect', reject)
-    cfg = AgentConfig('box-3', '127.0.0.1', 4455, 'synthetic', '', 10, 1,
+    cfg = AgentConfig('box-3', 10, 1,
                       agent_token='synthetic', agent_state_root=str(tmp_path))
     control = WebSocketControl(cfg)
     with pytest.raises(ControlRejected if status in {401, 403} else ConnectionError):
@@ -86,7 +86,7 @@ def test_successful_stop_replaces_failed_ack_durably_before_network_retry(tmp_pa
     from unittest.mock import Mock
     now = datetime.now(timezone.utc)
     command = Command(uuid4(), uuid4(), 'box-3', 'detencion', now, now)
-    cfg = AgentConfig('box-3', '127.0.0.1', 4455, 'synthetic', '', 10, 1,
+    cfg = AgentConfig('box-3', 10, 1,
                       agent_token='synthetic', agent_state_root=str(tmp_path))
     journal = CommandJournal(tmp_path, 'box-3')
     journal.prepare(command)

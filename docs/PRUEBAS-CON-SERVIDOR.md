@@ -6,8 +6,8 @@ Para comprobar además su compatibilidad con el servidor, hay que ejecutar la
 
 La guía completa y mantenida está en **`docs/PRUEBAS-SERVIDOR-AGENTE.md` dentro
 del repositorio consultoria-bn**. Empieza allí: contiene instalación, comandos para
-macOS/Linux y PowerShell, resultados esperados, solución de errores y captura
-manual opcional con OBS.
+macOS/Linux y PowerShell, resultados esperados y solución de errores. Para
+comprobar el micrófono local, usa la [guía de captura](CAPTURA-LOCAL.md).
 
 Si guardaste ambos repos como carpetas hermanas, puedes
 [abrir la guía directamente](../../consultoria-bn/docs/PRUEBAS-SERVIDOR-AGENTE.md).
@@ -21,7 +21,7 @@ absoluta al paquete y no depende de los nombres ni de la proximidad de carpetas.
    ```sh
    uv sync --locked --no-editable --extra smile --reinstall-package psycode-agent
    uv run --no-sync pytest -q
-   uv build --wheel
+   uv build
    ```
 
 2. Guarda la ruta absoluta al `.whl` recién generado en `dist/`.
@@ -41,17 +41,15 @@ absoluta al paquete y no depende de los nombres ni de la proximidad de carpetas.
    y las revisiones de ambos repos sin secretos ni datos reales.
 
 No arranques el agente ni el servidor manualmente para esta suite. Ella crea
-bases, credenciales y procesos temporales. No necesita `.env`, OBS, FFmpeg real,
+bases, credenciales y procesos temporales. No necesita `.env`, micrófono físico,
 MongoDB, navegador, Smile institucional ni claves de proveedores. Sí puede
 necesitar Internet para instalar paquetes, y usa conexiones locales HTTP/WS.
 
 Un resultado aprobado comprueba los contratos y el flujo con captura/proveedores
-simulados. No valida el equipo Windows, RTSP real ni cinco boxes simultáneos.
-Para eso, sigue el recorrido manual de la guía completa y
-[las comprobaciones institucionales pendientes](REVISION-FUNCIONAMIENTO.md#lista-para-los-compañeros-windows-y-entorno-real).
+simulados. No valida el equipo Windows, captura real ni cinco boxes simultáneos.
+Para eso, sigue [la validación de aceptación en Windows](INSTALACION-WINDOWS.md#validación-de-aceptación-en-windows).
 
 El fallo de fixture HTTP/ACK registrado en la revisión histórica del agente fue
 corregido posteriormente en el servidor. No desactives la exigencia de inicio
 confirmado para hacer pasar una prueba; actualiza ambos repos y ejecuta la suite.
-Actualmente el agente no tiene workflows de CI y el CI del servidor no ejecuta
-esta integración: hay que lanzarla explícitamente.
+Ejecuta esta integración de forma explícita desde el repositorio del servidor.

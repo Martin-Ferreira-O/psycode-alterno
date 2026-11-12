@@ -1,7 +1,7 @@
 # Instalador de Psycode Agent para Windows
 
 El asistente instala el programa por usuario. Usa la cuenta de Windows que
-opera OBS y que tiene acceso al audio. El agente se inicia al entrar en esa
+tiene acceso al micrófono. El agente se inicia al entrar en esa
 sesión, sigue activo si se cierra el asistente y recupera su proceso mediante
 el supervisor existente. El Programador de tareas y el lock de la raíz de
 estado limitan la ejecución a una instancia.
@@ -10,7 +10,7 @@ estado limitan la ejecución a una instancia.
 | --- | --- |
 | Programa y avisos | `%LOCALAPPDATA%\Programs\Psycode Agent` |
 | Configuración y progreso de vinculación | `%LOCALAPPDATA%\Psycode\config` |
-| Journal, confirmaciones, WAV pendientes y copias completas gestionadas | `%LOCALAPPDATA%\Psycode\state` |
+| Journal, confirmaciones, WAV pendientes | `%LOCALAPPDATA%\Psycode\state` |
 
 DPAPI cifra la configuración, la intención de canje y la configuración
 candidata con alcance del usuario actual. Las ACL limitan el acceso a la
@@ -22,11 +22,8 @@ administrador debe verificarlo antes de usar datos reales. Consulta
 
 ## Instalar y vincular
 
-1. Ejecuta `PsycodeAgent-Setup-1.6.1-x64.exe` con la cuenta operadora. El
-   instalador prepara OBS Studio, FFmpeg, ffprobe y MediaMTX. Descarga
-   las dependencias que faltan con versiones fijas y verifica su SHA-256.
-   Windows puede pedir permiso de administrador para instalar OBS. MediaMTX
-   se instala en la carpeta del agente y usa los permisos de la cuenta operadora.
+1. Ejecuta `PsycodeAgent-Setup-<versión>-x64.exe` con la cuenta operadora.
+   El instalador incluye PortAudio para capturar el micrófono.
 2. En **Gestión de PCs**, genera el código temporal para ese box. En
    **Vinculación**, introduce el servidor HTTPS y el código. Pulsa
    **Vincular e iniciar**. El servidor asigna el box y la clave individual,
@@ -34,17 +31,11 @@ administrador debe verificarlo antes de usar datos reales. Consulta
    vinculado, el asistente muestra el box y el servidor configurado. Puedes
    cerrar la ventana cuando termine el inicio en segundo plano.
    [Contrato de vinculación](../contracts/pc-installation-v2.schema.json).
-3. El asistente conserva la fuente RTSP configurada en instalaciones
-   anteriores. En un alta nueva, prepara automáticamente
-   `rtsp://127.0.0.1:8554/salaN` con el número del box confirmado por el
-   servidor. OBS se conecta por su WebSocket local autenticado. Si necesita
-   habilitarlo, el asistente pide cerrar OBS durante el ajuste. Para el relay
-   local, configura la emisión SRT de OBS con la ruta de ese box como se
-   indica en [Topología de captura](CAPTURA-LOCAL.md#configurar-la-emisión-srt-de-obs).
-4. Confirma la conexión del equipo en **Gestión de PCs**. En **Soporte**,
-   el diagnóstico distingue la conexión TCP con el servidor RTSP de la presencia
-   de audio. Comprueba la pista y la entrega de WAV con una sesión sintética
-   autorizada en el servidor.
+3. Abre **Soporte → Cambiar micrófono** si el box requiere una entrada
+   concreta. Deja **Predeterminado de Windows** para seguir la selección del sistema.
+4. Confirma la conexión del equipo en **Gestión de PCs** y ejecuta el diagnóstico
+   local. Comprueba muestras y entrega de WAV con una sesión sintética autorizada.
+   [Captura local](CAPTURA-LOCAL.md).
 
 **Recuperar vinculación** aparece si se interrumpe el canje y lo continúa
 con la intención original. **Vinculado localmente** indica que el PC tiene
@@ -62,11 +53,8 @@ Si cambia la IP del VPS, conserva el nombre HTTPS mediante DNS.
 
 ## Ajustar audio o Smile desde Soporte
 
-- Si el servidor RTSP del box está en otro equipo o publica en una ruta diferente,
-  abre **Cambiar fuente de audio** después de vincular e indica la URL
-  RTSP real. El asistente aplica el ajuste con una parada coordinada. La escena,
-  el dispositivo de audio y la publicación SRT/RTSP forman parte de la
-  infraestructura de cada sala. [Topología de captura](CAPTURA-LOCAL.md).
+- Usa **Cambiar micrófono** después de vincular para elegir una de las
+  entradas detectadas. El asistente aplica el ajuste con una parada coordinada.
 - Solo en el colector designado, abre **Importar perfil Smile**, selecciona
   el archivo privado e indica la fuente asignada por el servidor. El archivo
   aporta `SMILE_USER`, `SMILE_PASSWORD`, `SMILE_URL` y, si corresponde,
@@ -80,8 +68,7 @@ Si cambia la IP del VPS, conserva el nombre HTTPS mediante DNS.
 
 ## Reparación, actualización y desinstalación
 
-- Reabre **Psycode Agent** desde Inicio. Para sincronizar los ajustes de OBS,
-  pulsa **Guardar e iniciar**. El asistente detiene el proceso de forma
+- Reabre **Psycode Agent** desde Inicio. Pulsa **Guardar e iniciar** para aplicar la configuración. El asistente detiene el proceso de forma
   coordinada, aplica los cambios e inicia el agente en segundo plano.
   Windows lo volverá a iniciar al entrar en la misma cuenta. La pausa local
   deshabilita el inicio automático hasta **Guardar e iniciar**. Esta operación no exige
@@ -101,8 +88,7 @@ Si cambia la IP del VPS, conserva el nombre HTTPS mediante DNS.
   pausar, abre el asistente y usa **Guardar e iniciar** al terminar la reparación.
 - Desinstala desde Aplicaciones instaladas. Primero se comprueba el cierre y
   se retira la tarea. La desinstalación conserva configuración, confirmaciones
-  y audio pendiente. Retira FFmpeg y MediaMTX administrados por el instalador
-  y conserva OBS como programa independiente. La siguiente instalación con la misma cuenta
+  y audio pendiente. La siguiente instalación con la misma cuenta
   puede reanudar el agente. Para retirar un PC definitivamente, coordina la
   revocación en Gestión de PCs y resuelve los pendientes según la política de
   retención.
@@ -121,9 +107,8 @@ tamaño y SHA-256 antes de ejecutar el instalador. El instalador vuelve a abrir
 el asistente y conserva el perfil, los journals, los ACK y los WAV pendientes.
 Si hay una captura en curso o se está atendiendo una orden, aplaza el reemplazo.
 Vuelve a abrir el asistente o usa **Buscar actualización** para reintentar.
-La actualización automática conserva las dependencias, prepara MediaMTX si
-falta y reanuda el inicio automático si estaba habilitado. Para reparar OBS o
-FFmpeg, ejecuta el instalador manualmente.
+La actualización automática reanuda el inicio automático si estaba habilitado.
+Para migrar desde OBS, sigue [los pasos de actualización](CAPTURA-LOCAL.md#actualizar-desde-una-instalación-con-obs).
 
 La consulta de actualización usa `GET /api/v1/internal/agent-updates/windows-x64`
 con `Authorization: Agent <credencial-individual>`. Devuelve `version`,
@@ -144,7 +129,7 @@ comprueba de nuevo. El asistente solo contacta el origen HTTPS configurado.
    Un resultado indeterminado indica que el servidor se abstuvo de clasificar
    uno o más fragmentos.
 
-El asistente decodifica con FFmpeg el audio del escenario elegido y reproduce
+El asistente decodifica con PyAV el audio del escenario elegido y reproduce
 el ritmo del agente con la duración operativa confirmada por el servidor.
 Solicita `fragment_profile_version=2`: el servidor devuelve versión 2 y
 `audio_chunk_overlap: 0`. Un clip de diez minutos produce 1 WAV con duración
@@ -210,7 +195,7 @@ Se requiere Windows x64, CPython 3.12 o 3.13 x64 con Tcl/Tk, uv e Inno Setup
 ```
 
 El script reinstala el paquete con el lock, prueba el agente, reúne los avisos,
-empaqueta el ejecutable y verifica Tcl, husos horarios, Smile y el supervisor.
+empaqueta el ejecutable y verifica Tcl, husos horarios, Smile, la detección de micrófonos y la decodificación de los clips.
 Escribe el instalador y su SHA-256 en `dist`. Si Python carece de los avisos
 Tcl/Tk, indica con `-TclTkNotices` la carpeta con `tcl-license.terms` y
 `tk-license.terms` de las versiones incluidas.
@@ -222,20 +207,19 @@ asistente, reparación, desinstalación y actualización desde 1.2.0. El perfil
 cifrado y los bytes del WAV sintético pendiente se conservaron.
 [Ejecución de GitHub Actions](https://github.com/Martin-Ferreira-O/psycode-alterno/actions/runs/42557055963).
 
-Ejecutar con una VM limpia para el instalador y un PC de prueba para OBS,
-audio y suspensión. Registrar versión de Windows y del instalador, SHA-256,
+Ejecutar con una VM limpia para el instalador y un PC de prueba con micrófono para captura y suspensión. Registrar versión de Windows y del instalador, SHA-256,
 duración y evidencia sintética.
 
 | Prueba | Resultado esperado |
 | --- | --- |
 | Instalación limpia sin Python ni uv, con cuenta operadora | Ejecutable y accesos instalados, asistente abre, configuración separada. |
-| Alta sin perfil previo y respuesta perdida de activación | El asistente deriva el RTSP del box asignado y recupera el mismo canje. Un perfil anterior solo se usa para el box al que pertenece. |
-| Dependencias ausentes | El instalador verifica las descargas, instala OBS y copia FFmpeg, ffprobe y MediaMTX. Reutiliza los componentes instalados en una reparación. |
-| Relay local y fuente personalizada | En el alta local, MediaMTX escucha SRT en UDP `127.0.0.1:8890` y RTSP en TCP `127.0.0.1:8554`. Tras una caída vuelve a iniciarse. La pausa y la desinstalación cierran el relay administrado. Una fuente externa o un relay ya activo conserva su configuración. |
+| Alta sin perfil previo y respuesta perdida de activación | El asistente recupera el mismo canje y usa la entrada predeterminada. Un perfil anterior solo se usa para el box al que pertenece. |
+| Instalación en un equipo sin programas de captura | El instalador incluye los componentes de audio y el diagnóstico enumera las entradas del sistema. |
+| Selección de un micrófono USB | La entrada elegida se conserva al reiniciar. Si se desconecta, el inicio se rechaza hasta reconectarla o cambiar el ajuste. |
 | Descarga o TLS inválidos | Se cancela antes de detener una instalación activa. Se rechazan el certificado y el hash inválidos. |
 | Diagnóstico de seguridad | La cuenta operadora lee su configuración cifrada, otra cuenta carece de acceso y se comprueba BitLocker del volumen. |
 | Cierre y reapertura del asistente, varias horas de operación y caída del proceso | El agente sigue activo al cerrar la ventana, se recupera al fallar y conserva una sola instancia. |
-| Pausa local durante una sesión sintética | Cierra OBS de forma coordinada y el inicio automático queda en pausa. |
+| Pausa local durante una sesión sintética | Cierra el micrófono de forma coordinada y el inicio automático queda en pausa. |
 | Suspensión, reanudación y reinicio de Windows | Reconecta tras la reanudación y arranca al entrar la cuenta operadora. Una autorización vencida durante la suspensión no revive. |
 | Actualización y reparación con WAV y ACK pendientes | Conserva identidad, configuración, journal y bytes. Respeta el estado previo del inicio automático. |
 | Instalación manual de 1.4.0 desde 1.2.1 | Conserva la identidad, el perfil y los pendientes. La búsqueda usa la credencial individual que ya estaba guardada. |
@@ -246,7 +230,3 @@ duración y evidencia sintética.
 Referencias de construcción y operación. [PyInstaller](https://pyinstaller.org/en/stable/),
 [Inno Setup](https://jrsoftware.org/ishelp/), [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata),
 [BitLocker](https://learn.microsoft.com/en-us/powershell/module/bitlocker/get-bitlockervolume).
-
-Fuentes de las descargas. [OBS Studio 32.2.2](https://github.com/obsproject/obs-studio/releases/tag/32.2.2),
-[FFmpeg 9.0.2 Essentials para Windows](https://github.com/GyanD/codexffmpeg/releases/tag/9.0.2),
-[MediaMTX 1.21.3](https://github.com/bluenviron/mediamtx/releases/tag/v1.21.3).

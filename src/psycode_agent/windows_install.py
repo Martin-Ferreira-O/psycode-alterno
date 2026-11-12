@@ -1,4 +1,4 @@
-"""Operaciones del instalador y del asistente bajo la cuenta que ejecuta OBS."""
+"""Operaciones del instalador y del asistente bajo la cuenta que usa el micrófono."""
 
 import base64
 from contextlib import contextmanager
@@ -7,21 +7,18 @@ import json
 import os
 from pathlib import Path
 import shutil
-import socket
 import subprocess
 import sys
 from urllib.parse import urlsplit
 
 from .boxes import is_box
-from .config import AgentConfig, local_stream_url
+from .config import AgentConfig
 from .filesystem import durable_unlink, lock_file, open_private, private_directory
-from .obs_controller import OBSController
+from .microphone import microphone_status
 from .pairing import PairingError, _installation_lock, _validate_server, pair, resume_pairing
 from .process_supervision import application_command, process_options, request_stop, runtime_root, update_gate
 from .runtime import validate_config
 from .settings_file import protected_config, read_private_text, read_settings, with_settings, write_private_text
-from .windows_dependencies import capture_bin_dir, obs_executable, obs_settings
-from .windows_media import mediamtx_command, uses_local_relay
 
 TASK = r"""
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -185,16 +182,6 @@ else {{ 'Unprotected' }}
 PROFILE_KEYS = ("SMILE_USER", "SMILE_PASSWORD", "SMILE_URL", "SMILE_CA_FILE")
 
 
-def _stream_ready(value):
-    try:
-        stream = urlsplit(value or "")
-        return (stream.scheme == "rtsp" and bool(stream.hostname)
-                and stream.username is None and stream.password is None and not stream.fragment
-                and (stream.port is None or stream.port > 0))
-    except ValueError:
-        return False
-
-
 def _validate_smile(values):
     if not values.get("SMILE_SOURCE") or values.get("SMILE_COMMAND"):
         return
@@ -211,7 +198,7 @@ def _validate_smile(values):
     raise PairingError("El perfil del colector Smile está incompleto. Pide a soporte que lo prepare nuevamente.")
 
 
-def stage_profile(env_file, *, box, stream, source=None, smile_source=None):
+def stage_profile(env_file, *, box, audio_input=None, source=None, smile_source=None):
     """Preparar una sala sin tocar los ajustes del agente que está en ejecución."""
     with operation(env_file):
         if not is_box(box):
@@ -224,9 +211,9 @@ def stage_profile(env_file, *, box, stream, source=None, smile_source=None):
         target = env_file.with_name("profile.dpapi")
         staged = read_settings(target)
         profile = staged if staged.get("BOX_ID") == box else {}
-        profile.update(BOX_ID=box, STREAM_URL=stream or profile.get("STREAM_URL") or previous.get("STREAM_URL"))
-        if not _stream_ready(profile["STREAM_URL"]):
-            raise PairingError("El perfil requiere la URL RTSP de MediaMTX para este box.")
+        profile["BOX_ID"] = box
+        if audio_input is not None:
+            profile["AUDIO_INPUT"] = audio_input.strip()
         if previous.get("BOX_ID") and previous["BOX_ID"] != box:
             # Una vinculación nueva tras un código rechazado puede corregir el
             # perfil. El colector anterior no se traslada a la sala corregida.
@@ -268,15 +255,7 @@ def unlink(env_file):
     return "Equipo desvinculado. El agente está detenido y el inicio automático quedó desactivado."
 
 
-def _obs_running(executable):
-    return _powershell(
-        "$session = (Get-Process -Id $PID).SessionId; "
-        f"[bool](Get-Process -Name {_quote(executable.stem)} -ErrorAction SilentlyContinue | "
-        "Where-Object { $_.SessionId -eq $session })"
-    ) == "True"
-
-
-def apply(env_file, server="", code="", *, recover=False, stream_override=None):
+def apply(env_file, server="", code="", *, recover=False, audio_input=None):
     with operation(env_file):
         previous = read_settings(env_file)
         pending = _pending(env_file)
@@ -293,12 +272,15 @@ def apply(env_file, server="", code="", *, recover=False, stream_override=None):
         profile_path = env_file.with_name("profile.dpapi")
         profile = {} if recover else read_settings(profile_path)
         merged = {**previous, **profile}
-        if stream_override is not None:
-            if not linked or not _stream_ready(stream_override):
-                raise PairingError("Indica una URL RTSP sin credenciales para el box vinculado.")
-            merged["STREAM_URL"] = stream_override
+        if audio_input is not None:
+            if not linked:
+                raise PairingError("Vincula el equipo antes de cambiar el micrófono.")
+            audio_input = audio_input.strip()
+            if audio_input and microphone_status(audio_input)["state"] != "ready":
+                raise PairingError("El micrófono seleccionado no está disponible o su nombre es ambiguo.")
+            merged["AUDIO_INPUT"] = audio_input
         saved_server = (previous.get("PSYCODE_INTERNAL_BASE_URL") or "").strip().rstrip("/")
-        if recover or stream_override is not None or (linked and not server):
+        if recover or audio_input is not None or (linked and not server):
             server = saved_server
         server = server.strip().rstrip("/")
         _validate_server(server)
@@ -310,26 +292,16 @@ def apply(env_file, server="", code="", *, recover=False, stream_override=None):
             raise PairingError("El perfil local contiene un box inválido.")
         if assigned and box != previous.get("BOX_ID"):
             raise PairingError("Este equipo ya tiene una configuración para otro box.")
-        if box and not merged.get("STREAM_URL"):
-            merged["STREAM_URL"] = local_stream_url(box)
-        if merged.get("STREAM_URL") and not _stream_ready(merged["STREAM_URL"]):
-            raise PairingError("La fuente de audio debe ser una URL RTSP sin credenciales.")
         merged.update(PSYCODE_INTERNAL_BASE_URL=server)
         merged.setdefault("AGENT_STATE_ROOT", str(env_file.parents[1] / "state"))
         _validate_smile(merged)
 
-        executable = obs_executable(merged)
-        binaries = capture_bin_dir(merged)
-        if not executable or not binaries:
-            raise PairingError("Ejecuta nuevamente el instalador de Psycode Agent para reparar OBS y FFmpeg.")
-        merged.update(OBS_EXECUTABLE=str(executable), CAPTURE_BIN_DIR=str(binaries))
         if _powershell(TASK + "[bool]($legacy -and ($legacy.Settings.Enabled -or $legacy.State -eq 'Running'))") == "True":
             raise PairingError("Detecté el inicio anterior. Usa Importar instalación anterior para conservar identidad y pendientes.")
 
         was_enabled = _enabled()
         _quiesce(env_file)
         try:
-            merged.update(obs_settings(merged, executable, is_running=_obs_running))
             if box:
                 validate_config(AgentConfig.from_values({
                     **merged, "PSYCODE_AGENT_TOKEN": merged.get("PSYCODE_AGENT_TOKEN") or "pending",
@@ -338,15 +310,14 @@ def apply(env_file, server="", code="", *, recover=False, stream_override=None):
             if not root.is_absolute():
                 raise PairingError("La ruta de datos debe ser absoluta.")
             private_directory(root)
-            # La recuperación reutiliza estos ajustes y deriva la fuente del
-            # box confirmado cuando la instalación no tenía una fuente propia.
+            # La recuperación reutiliza estos ajustes y conserva la identidad.
             _save(env_file, merged)
             if profile:
                 durable_unlink(profile_path)
             if recover:
                 resume_pairing(env_file=env_file)
             elif code:
-                pair(server=server, code=code, env_file=env_file, automatic_audio=True)
+                pair(server=server, code=code, env_file=env_file, validate_settings=True)
             installed = read_settings(env_file)
             if not installed.get("PSYCODE_AGENT_TOKEN"):
                 raise PairingError("Aún falta confirmar la instalación con el servidor.")
@@ -356,16 +327,13 @@ def apply(env_file, server="", code="", *, recover=False, stream_override=None):
             raise
         start_agent(env_file)
         durable_unlink(env_file.parent / "resume-after-update")
-        stream = installed.get("STREAM_URL")
-        audio = ("El agente prepara el relay local. Revisa el resultado en Diagnóstico cuando el inicio automático esté en ejecución."
-                 if uses_local_relay(stream) and mediamtx_command() else _audio_status(stream))
         return ("El agente se inicia en segundo plano. Comprueba su conexión en Gestión de PCs. "
-                + audio)
+                + _audio_status(installed.get("AUDIO_INPUT") or ""))
 
 
 def configure_smile(env_file, source, smile_source):
     current = read_settings(env_file)
-    stage_profile(env_file, box=current.get("BOX_ID"), stream=None, source=source, smile_source=smile_source)
+    stage_profile(env_file, box=current.get("BOX_ID"), source=source, smile_source=smile_source)
     return apply(env_file, current["PSYCODE_INTERNAL_BASE_URL"])
 
 def import_legacy(env_file, source):
@@ -382,7 +350,7 @@ def import_legacy(env_file, source):
             _validate_server(config.backend_url)
             validate_config(config)
         except (TypeError, ValueError):
-            raise PairingError("La configuración anterior debe tener identidad, contraseña OBS y servidor HTTPS válidos.") from None
+            raise PairingError("La configuración anterior debe tener identidad y servidor HTTPS válidos.") from None
         _powershell(TASK + """
 if ($legacy) {
     if ($legacy.Principal.UserId -notin @($sid, $identity.Name)) { throw 'LEGACY_TASK_OTHER_USER' }
@@ -394,20 +362,13 @@ if ($legacy) {
         return "Identidad y ruta de datos importadas. Pulsa Guardar e iniciar para reanudar el agente."
 
 
-def _audio_status(value):
-    if not _stream_ready(value):
-        return "La fuente se asignará al vincular este equipo."
-    source = urlsplit(value)
-    try:
-        with socket.create_connection((source.hostname, source.port or 554), timeout=2):
-            return "El servidor RTSP acepta conexiones TCP. La pista de audio se verifica durante una sesión autorizada."
-    except OSError:
-        if uses_local_relay(value):
-            if not mediamtx_command():
-                return "MediaMTX local no responde y falta su instalación. Vuelve a ejecutar el instalador de Psycode Agent."
-            return ("MediaMTX local no responde. Comprueba el inicio automático y que estén disponibles "
-                    "el puerto TCP 8554 y el puerto UDP 8890 de este equipo.")
-        return "El servidor RTSP no responde. Comprueba que esté iniciado o ajusta la URL en Soporte."
+def _audio_status(name):
+    result = microphone_status(name)
+    if result["state"] == "ready":
+        return (f"Micrófono detectado: {result['selected']}. "
+                "La recepción de muestras se verifica en una sesión autorizada.")
+    return ("Micrófono no disponible. Conecta el dispositivo y comprueba los permisos "
+            "de micrófono de Windows o cambia la entrada en Soporte.")
 
 
 def diagnose(env_file):
@@ -432,23 +393,11 @@ def diagnose(env_file):
                  f"Inicio automático: {status}",
                  "Configuración y datos: directorios privados accesibles, prueba DPAPI correcta.",
                  f"BitLocker en el volumen de datos: {volume}.",
-                 f"OBS Studio: {'Detectado' if obs_executable(values) else 'Reparar con el instalador'}.",
-                 f"FFmpeg y ffprobe: {'Detectados' if capture_bin_dir(values) else 'Reparar con el instalador'}.",
                  f"Smile: {'Perfil de colector configurado' if values.get('SMILE_SOURCE') else 'Sin perfil local; solo se requiere en el colector designado'}.",
-                 f"Audio RTSP · {_audio_status(values.get('STREAM_URL'))}"]
+                 _audio_status(values.get("AUDIO_INPUT") or "")]
         if not volume.startswith("Protegido"):
             lines.append("Solicita al administrador que compruebe el volumen de datos con Get-BitLockerVolume desde Windows PowerShell como administrador.")
         if values.get("PSYCODE_AGENT_TOKEN"):
-            config = AgentConfig.from_values(values)
-            obs = OBSController(config)
-            try:
-                obs.connect()
-                obs.status()
-                lines.append("OBS WebSocket: responde. El audio se comprueba con una sesión autorizada.")
-            except Exception:
-                lines.append("OBS WebSocket: abre OBS y pulsa Guardar e iniciar para sincronizar su configuración.")
-            finally:
-                obs.disconnect()
             lines.append(f"Disco disponible: {shutil.disk_usage(root).free / 1024**3:.1f} GiB.")
             try:
                 sample = json.loads((root / "supervisor-status.json").read_text(encoding="utf-8"))

@@ -3,9 +3,7 @@
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import replace
 from datetime import datetime, timedelta
-import os
 from pathlib import Path
-import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import monotonic, sleep
@@ -18,7 +16,6 @@ from .backend_client import BackendClient, FragmentUploadError
 from .config import AgentConfig
 from .pairing import _validate_server
 from .settings_file import read_settings
-from .windows_dependencies import capture_bin_dir
 
 SCENARIOS = {"neutral": "Sin alerta esperada", "alerta": "Con alerta esperada"}
 DEMO_AUDIO_DIR = Path(__file__).with_name("demo_audio")
@@ -46,23 +43,29 @@ def demo_audio_path(scenario: str) -> Path:
     return path
 
 
-def load_demo_audio(scenario: str, ffmpeg: Path) -> bytes:
+def load_demo_audio(scenario: str) -> bytes:
+    import av
+
+    pcm = bytearray()
+    expected_size = MAX_SECONDS * SAMPLE_RATE * SAMPLE_WIDTH
+    resampler = av.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
+
+    def append_frames(frames):
+        for frame in frames:
+            pcm.extend(memoryview(frame.planes[0])[:frame.samples * SAMPLE_WIDTH])
+            if len(pcm) > expected_size:
+                raise AudioTestError("El audio de prueba incluido está dañado.")
+
     try:
-        path = demo_audio_path(scenario)
-        command = [
-            str(ffmpeg), "-nostdin", "-loglevel", "error", "-xerror",
-            "-protocol_whitelist", "file", "-f", "ogg", "-i", str(path.absolute()),
-            "-t", str(MAX_SECONDS + 1), "-ac", "1", "-ar", str(SAMPLE_RATE),
-            "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1",
-        ]
-        pcm = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                             timeout=20, check=True,
-                             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0).stdout
-    except (OSError, subprocess.SubprocessError):
+        with demo_audio_path(scenario).open("rb") as source, av.open(source, format="ogg") as container:
+            for frame in container.decode(audio=0):
+                append_frames(resampler.resample(frame))
+            append_frames(resampler.resample(None))
+    except (OSError, av.FFmpegError):
         raise AudioTestError("No se pudo abrir el audio incluido. Repara la instalación de Psycode Agent.") from None
-    if len(pcm) != MAX_SECONDS * SAMPLE_RATE * SAMPLE_WIDTH:
+    if len(pcm) != expected_size:
         raise AudioTestError("El audio de prueba incluido está dañado.")
-    return pcm
+    return bytes(pcm)
 
 
 @contextmanager
@@ -358,12 +361,9 @@ def run_audio_test(env_file, scenario, position, stop, report, on_playback):
             raise ValueError
     except (OSError, ValueError):
         raise AudioTestError("Vincula el equipo con Psycode antes de iniciar la prueba.") from None
-    binaries = capture_bin_dir(values)
-    if binaries is None:
-        raise AudioTestError("FFmpeg no está disponible. Repara la instalación de Psycode Agent.")
     if not 0 <= position < MAX_SECONDS:
         raise AudioTestError("Elige un punto antes del final del clip.")
-    pcm = load_demo_audio(scenario, binaries / "ffmpeg.exe")[position * SAMPLE_RATE * SAMPLE_WIDTH:]
+    pcm = load_demo_audio(scenario)[position * SAMPLE_RATE * SAMPLE_WIDTH:]
     config = replace(config, http_timeout=min(config.http_timeout, 5), max_retries=min(config.max_retries, 2),
                      retry_backoff=min(config.retry_backoff, 1))
     with httpx.Client(headers={"Authorization": f"Agent {config.agent_token}"},

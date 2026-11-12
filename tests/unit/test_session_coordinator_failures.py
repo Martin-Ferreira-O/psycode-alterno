@@ -31,13 +31,11 @@ class SessionCoordinatorFailureTests(unittest.TestCase):
     def test_reporta_interrupcion_automaticamente(self):
         config = SimpleNamespace(box_id="box-5")
         control = Mock()
-        controller = Mock()
         runner = FailingRunner()
 
         coordinator = SessionCoordinator(
             config=config,
             control=control,
-            controller=controller,
             runner_factory=lambda config: runner,
         )
 

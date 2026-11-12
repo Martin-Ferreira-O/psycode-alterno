@@ -9,6 +9,12 @@ from pathlib import Path
 
 
 def main():
+    arguments = sys.argv[1:]
+    if arguments[:2] == ["-m", "psycode_agent.microphone"]:
+        from psycode_agent.microphone import main as microphone_main
+
+        sys.argv = [arguments[1], *arguments[2:]]
+        return microphone_main()
     if sys.stdin is None:
         sys.stdin = open(os.devnull, "r")
     if sys.stdout is None:
@@ -19,14 +25,12 @@ def main():
     from psycode_agent.__main__ import main as cli_main
     from psycode_agent.settings_file import protected_config, read_settings
     from psycode_agent.smile_scraper import main as smile_main
-    from psycode_agent.supervisor_worker import main as supervisor_main
     from psycode_agent.windows_assistant import create_window, launch
     from psycode_agent.windows_install import installed_config, maintenance, stage_profile, stop_for_update
 
-    # Restaurar la búsqueda de DLL de Windows para OBS, FFmpeg y PowerShell.
+    # Restaurar la búsqueda de DLL de Windows para PowerShell.
     if not ctypes.windll.kernel32.SetDllDirectoryW(None):
         raise ctypes.WinError()
-    arguments = sys.argv[1:]
     if not arguments:
         launch(installed_config())
     elif arguments == ["self-check-ui"]:
@@ -52,22 +56,24 @@ def main():
         from zoneinfo import ZoneInfo
         from importlib.util import find_spec
 
-        from psycode_agent.audio_test import SCENARIOS, demo_audio_path
+        from psycode_agent.audio_test import SCENARIOS, load_demo_audio
+        from psycode_agent.microphone import microphone_status
 
         assert find_spec("_psycode_update_token") is None, "Se empaquetó el módulo de credenciales antiguo."
         version("psycode-agent")
         ZoneInfo("America/Santiago")
         tk.Tcl().eval("info patchlevel")
         for scenario in SCENARIOS:
-            assert demo_audio_path(scenario)
+            assert load_demo_audio(scenario)
+        assert microphone_status()["state"] != "MICROPHONE_UNAVAILABLE"
     elif arguments[0] == "provision":
         parser = argparse.ArgumentParser(prog="PsycodeAgent.exe provision")
         parser.add_argument("--box", required=True)
-        parser.add_argument("--stream-url")
+        parser.add_argument("--audio-input")
         parser.add_argument("--smile-source")
         parser.add_argument("--env-file", type=Path)
         args = parser.parse_args(arguments[1:])
-        stage_profile(installed_config(), box=args.box, stream=args.stream_url,
+        stage_profile(installed_config(), box=args.box, audio_input=args.audio_input,
                       source=args.env_file, smile_source=args.smile_source)
     elif arguments == ["maintenance-stop-idle"]:
         return 0 if stop_for_update(installed_config()) else 2
@@ -82,9 +88,6 @@ def main():
             os.environ.update({key: val for key, val in values.items() if key.startswith("SMILE_") and val is not None})
             sys.argv[2] = os.devnull
         return smile_main()
-    elif arguments[:2] == ["-m", "psycode_agent.supervisor_worker"]:
-        sys.argv = [arguments[1], *arguments[2:]]
-        supervisor_main()
     else:
         cli_main()
     return 0

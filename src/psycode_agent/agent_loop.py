@@ -66,7 +66,7 @@ class AgentLoop:
 
 
     def check_startup_recovery(self):
-        """Verifica el journal y el estado de OBS antes de arrancar."""
+        """Verifica el journal y recupera el audio antes de arrancar."""
 
         journal = getattr(self.coordinator, "journal", None)
 
@@ -77,12 +77,7 @@ class AgentLoop:
 
         # La reconciliación corta restos físicos y conserva todos los pendientes.
         # Un registro corrupto jamás se interpreta como autorización nueva.
-        try:
-            self.coordinator.reconcile_startup(unresolved)
-        except RuntimeError:
-            raise
-        except Exception as exc:
-            raise RuntimeError("AGENT_OBS_STATUS_UNAVAILABLE") from exc
+        self.coordinator.reconcile_startup(unresolved)
         return unresolved
 
 
@@ -98,11 +93,7 @@ class AgentLoop:
 
         for command in orders:
             if not self.capture_allowed and command.kind == "inicio":
-                if self.coordinator.journal is not None:
-                    self.coordinator.journal.prepare(command)
-                self.control.acknowledge(self.config.box_id, command.command_id,
-                    success=False, error_code="AGENT_START_FAILED",
-                    occurred_at=self.coordinator._now())
+                self.coordinator.reject_start(command)
                 continue
             self.coordinator.handle_command(command)
 

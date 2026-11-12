@@ -4,7 +4,7 @@ Créditos: proyecto Psycode y colaboradores del agente local.
 Los avisos de los componentes distribuidos se incluyen en la carpeta Licencias.
 
 Uso: configurar este equipo para operar con el servidor y box autorizados.
-El servidor autoriza cada captura. El programa local controla OBS, conserva
+El servidor autoriza cada captura. El programa local captura el micrófono seleccionado y conserva
 temporalmente el audio y entrega los fragmentos al servidor por HTTPS.
 En el colector designado, sincroniza también la agenda de Smile por HTTPS.
 

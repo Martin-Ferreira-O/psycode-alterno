@@ -36,13 +36,8 @@ Mantén el agente bajo la cuenta operadora sin elevar.
 
 | Síntoma | Qué comprobar |
 | --- | --- |
-| RTSP no responde | Para RTSP local, comprueba MediaMTX en el diagnóstico y repara con el instalador si falta. Para un servidor externo, verifica la URL, la red y el listener remoto. |
-| RTSP responde pero no llega audio | Abre OBS bajo la cuenta operadora, verifica que el medidor del micrófono se mueva y que la publicación SRT apunte al destino del box. La prueba final necesita una sesión sintética autorizada en Psycode. [OBS](https://obsproject.com/kb/quick-start-guide/) |
+| El micrófono no aparece | Comprueba conexión, controlador y permisos de micrófono para aplicaciones de escritorio. Abre **Soporte → Cambiar micrófono** para revisar las entradas detectadas. |
+| El dispositivo aparece pero no se confirma el inicio | Comprueba el nivel de entrada en **Configuración → Sistema → Sonido** bajo la cuenta operadora. Realiza una sesión sintética autorizada en Psycode para comprobar muestras y entrega. |
 | El PC se vincula pero aparece desconectado | Verifica la hora de Windows, DNS, certificados y salida WSS. Un proxy que admite el alta por HTTPS puede impedir la conexión directa de control. |
-| Falla el arranque o faltan permisos | Inicia sesión con la misma cuenta que configuró el agente y opera OBS. Revisa la tarea de inicio, las instalaciones antiguas y el espacio disponible. Conserva los WAV pendientes. |
+| Falla el arranque o faltan permisos | Inicia sesión con la misma cuenta que configuró el agente y tiene acceso al micrófono. Revisa la tarea de inicio, las instalaciones antiguas y el espacio disponible. Conserva los WAV pendientes. |
 | Smile indica que falta el perfil | Es normal en los demás boxes. En el colector asignado, importa el perfil privado en **Soporte**, comprueba red y certificado institucional y usa **Probar colector** en **Gestión de PCs**. El extractor integrado no requiere navegador. |
-
-OBS, FFmpeg/ffprobe y MediaMTX son las dependencias ejecutables conocidas para
-la captura local. El dispositivo, su controlador y la red dependen de cada
-sala. Si OBS indica específicamente que falta el runtime de Visual C++, usa
-la [reparación oficial de OBS](https://obsproject.com/visual-studio-2022-runtimes).

@@ -1,12 +1,15 @@
-﻿import subprocess
+import subprocess
 import threading
+import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
+from unittest.mock import Mock
 
 import pytest
 
 from psycode_agent import audio_chunker
+from psycode_agent.microphone import PCM_HEADER, BLOCK_FRAMES
 
 
 class FakeStdout:
@@ -16,8 +19,10 @@ class FakeStdout:
 
     def read(self, size):
         self.calls += 1
-        if self.calls == 1:
-            return b"\x00\x00" * 1600
+        if self.calls in (1, 3):
+            return PCM_HEADER.pack(time.monotonic(), BLOCK_FRAMES * 2)
+        if self.calls in (2, 4):
+            return b"\x00" * size
         self.process.ended.wait(5)
         return b""
 
@@ -25,10 +30,12 @@ class FakeStdout:
         pass
 
 
-class FakeFFmpeg:
+class FakeWorker:
     def __init__(self):
         self.ended = threading.Event()
         self.stdout = FakeStdout(self)
+        self.stdin = Mock()
+        self.stdin.close.side_effect = self.terminate
 
     def poll(self):
         return -15 if self.ended.is_set() else None
@@ -41,20 +48,20 @@ class FakeFFmpeg:
 
     def wait(self, timeout=None):
         if not self.ended.wait(timeout):
-            raise subprocess.TimeoutExpired("ffmpeg", timeout)
+            raise subprocess.TimeoutExpired("microfono", timeout)
         return -15
 
 
-def test_detiene_ffmpeg_vivo_sin_progreso_pcm(tmp_path, monkeypatch):
-    process = FakeFFmpeg()
-    monkeypatch.setattr(audio_chunker.subprocess, "Popen", lambda *a, **kw: process)
+def test_detiene_microfono_vivo_sin_progreso_pcm(tmp_path, monkeypatch):
+    process = FakeWorker()
+    monkeypatch.setattr(audio_chunker, "open_worker", lambda *a, **kw: process)
 
     config = SimpleNamespace(
         box_id="box-3",
         agent_state_root=str(tmp_path),
         chunk_duration=10,
         chunk_overlap=1,
-        stream_url="rtsp://synthetic",
+
         min_free_bytes=0,
         checkpoint_interval=0.1,
         pcm_stall_timeout=0.15,

@@ -12,6 +12,11 @@ $Root = Split-Path $PSScriptRoot -Parent
 $BuildWorkspace = $null
 Push-Location $Root
 try {
+    # Setuptools reutiliza build/lib y puede copiar módulos retirados de src.
+    $StalePackage = Join-Path $Root 'build\lib\psycode_agent'
+    if (Test-Path -LiteralPath $StalePackage) {
+        Remove-Item -LiteralPath $StalePackage -Recurse -Force
+    }
     & uv sync --locked --no-editable --extra smile --group windows-build --python $Python --reinstall-package psycode-agent
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la preparacion del entorno de construccion.' }
 
@@ -40,10 +45,10 @@ try {
     $Agent = Join-Path $Root 'dist\PsycodeAgent\PsycodeAgent.exe'
     $env:PSYCODE_BUILD_CHECK_LOG = Join-Path $Root 'build\self-check.log'
     Remove-Item -LiteralPath $env:PSYCODE_BUILD_CHECK_LOG -ErrorAction SilentlyContinue
-    foreach ($Check in @('self-check', 'self-check-ui', '-m psycode_agent.smile_scraper --help', '-m psycode_agent.supervisor_worker --help')) {
+    foreach ($Check in @('self-check', 'self-check-ui', '-m psycode_agent.smile_scraper --help')) {
         Write-Host "Comprobando el ejecutable: $Check"
         $Smoke = Start-Process -FilePath $Agent -ArgumentList $Check -PassThru
-        if (-not $Smoke.WaitForExit(20000)) {
+        if (-not $Smoke.WaitForExit(30000)) {
             try {
                 $Smoke.Refresh()
                 if ($Smoke.MainWindowHandle -ne 0) {

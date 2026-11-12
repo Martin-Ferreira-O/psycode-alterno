@@ -19,7 +19,6 @@ class StartRecoveryTests(unittest.TestCase):
 
         self.config = SimpleNamespace(box_id="box-5")
         self.control = Mock()
-        self.controller = Mock()
         self.runner_factory = Mock()
         self.journal = CommandJournal(self.temp.name, "box-5")
 
@@ -40,7 +39,6 @@ class StartRecoveryTests(unittest.TestCase):
         return SessionCoordinator(
             config=self.config,
             control=self.control,
-            controller=self.controller,
             runner_factory=self.runner_factory,
             journal=self.journal,
         )
@@ -52,7 +50,7 @@ class StartRecoveryTests(unittest.TestCase):
         )
 
     def assert_no_capture_started(self):
-        self.controller.start_capture.assert_not_called()
+
         self.runner_factory.assert_not_called()
         self.control.acknowledge.assert_not_called()
 

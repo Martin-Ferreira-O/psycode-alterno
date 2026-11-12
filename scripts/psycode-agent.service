@@ -1,4 +1,4 @@
-# Ejemplo POSIX: requiere que OBS/audio estén accesibles bajo esta cuenta.
+# Ejemplo POSIX: requiere que el micrófono esté accesible bajo esta cuenta.
 [Unit]
 Description=Psycode room agent
 After=network-online.target

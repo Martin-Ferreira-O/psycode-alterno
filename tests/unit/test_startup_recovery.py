@@ -32,13 +32,6 @@ class StartupRecoveryTests(unittest.TestCase):
             control=self.control,
         )
 
-        # Simular OBS detenido durante las pruebas.
-        self.loop.coordinator.controller = Mock()
-        self.loop.coordinator.controller.status.return_value = {
-            "recording": False,
-            "streaming": False,
-        }
-
         self.journal = self.loop.coordinator.journal
 
         self.session_id = uuid4()
@@ -76,7 +69,6 @@ class StartupRecoveryTests(unittest.TestCase):
         self.assertEqual(unresolved[0]["session_id"], str(start.session_id))
         local = self.loop.coordinator.local_state.get(start.session_id)
         self.assertEqual(local["final_sequence"], -1)
-        self.loop.coordinator.controller.start_capture.assert_not_called()
         self.control.commands.assert_not_called()
 
     def test_bloquea_inicio_preparado(self):
@@ -120,7 +112,6 @@ class StartupRecoveryTests(unittest.TestCase):
         self.assertTrue(unresolved)
 
         self.assertTrue(self.loop.check_startup_recovery())
-        self.loop.coordinator.controller.start_capture.assert_not_called()
 
     def test_bloquea_registro_invalido(self):
         corrupted = self.journal.root / "archivo-invalido.json"

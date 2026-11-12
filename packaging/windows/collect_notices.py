@@ -7,8 +7,8 @@ import sys
 
 # Paquetes importados en ejecución, incluidos los datos TLS y de husos horarios.
 RUNTIME_PACKAGES = (
-    "anyio", "certifi", "h11", "httpcore", "httpx", "idna", "obsws-python",
-    "python-dotenv", "typing-extensions", "tzdata", "websocket-client", "websockets",
+    "anyio", "av", "certifi", "cffi", "h11", "httpcore", "httpx", "idna", "pycparser",
+    "python-dotenv", "sounddevice", "typing-extensions", "tzdata", "websockets",
     "pyinstaller",  # Bootloader con excepción de distribución.
 )
 

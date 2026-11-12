@@ -2,9 +2,9 @@
 
 La captura, el transporte de control y la cola de envío tienen ciclos separados.
 Una caída HTTPS/WSS no amplía ni termina anticipadamente la ventana central ya
-recibida. El plazo local monotónico y la detención de OBS siguen siendo
-obligatorios. Un reinicio reconcilia y detiene restos de captura; no inicia una
-grabación sin una orden central vigente.
+recibida. El proceso de micrófono aplica el plazo monotónico y se cierra al terminar el
+proceso del agente. Tras un reinicio, el agente espera que se libere el bloqueo
+del micrófono y recupera los WAV y confirmaciones pendientes.
 
 ## Valores iniciales
 
@@ -18,11 +18,10 @@ grabación sin una orden central vigente.
 | `CHECKPOINT_INTERVAL` | 1 segundo como máximo |
 
 WAV PCM16/16 kHz/mono con perfil 10/1 genera aproximadamente 128 MB decimales por
-hora, 3,072 GB en 24 horas, más manifiestos. La copia completa de OBS requiere
-capacidad adicional según su tasa de escritura observada. El cálculo de
+hora, 3,072 GB en 24 horas, más manifiestos. El cálculo de
 autonomía no convierte espacio compartido con otras aplicaciones en capacidad
 garantizada. Usar almacenamiento local privado y dimensionar el volumen antes
-de instalación. Aumentar la reserva si el cierre de OBS requiere más espacio.
+de instalación.
 
 La reserva se escribe realmente; no se obtiene con un archivo disperso.
 Al detectar agotamiento se libera exclusivamente esa reserva, se solicita
@@ -71,14 +70,14 @@ confirmado el cierre físico de la anterior, aunque su recepción esté pendient
 
 ## Verificación y límites
 
-Las pruebas ordinarias usan audio sintético y simulan red/OBS. Las pruebas de
+Las pruebas ordinarias usan audio sintético y simulan red y controlador de audio. Las pruebas de
 caída del proceso terminan subprocesos en barreras de escritura y comparan
 muestras recuperadas con muestras entregadas al capturador. Registran el máximo
 observado y comprueban la identidad de WAV publicados y la idempotencia.
 
 El objetivo de pérdida máxima es **2 segundos de audio en curso**. El checkpoint
 de un segundo y las pruebas de proceso no certifican apagón físico, caches del
-disco, NTFS, drivers o buffers OBS/MediaMTX/FFmpeg. Medir esos componentes con
+disco, NTFS y los buffers del controlador de audio. Medir esos componentes con
 audio sintético y marcadores bajo la cuenta Windows prevista, registrando
 versiones, muestras, latencia de sincronización y máximo perdido. No presentar
 una prueba macOS como evidencia de Windows ni una simulación como apagón real.

@@ -22,8 +22,8 @@ def test_late_start_receipt_cannot_reactivate_stopped_or_failed_capture(reason):
         runner.stop_event.wait(2)
         runner.capture_finished.set()
     runner.run.side_effect = capture
-    controller, control = Mock(), Mock()
-    coord = SessionCoordinator(config, control, controller=controller, runner_factory=lambda cfg: runner)
+    control = Mock()
+    coord = SessionCoordinator(config, control, runner_factory=lambda cfg: runner)
     now = datetime.now(timezone.utc)
     command = Command(uuid4(), uuid4(), config.box_id, "inicio", now - timedelta(seconds=1),
                       now + timedelta(seconds=.1 if reason == "expired" else 60))
@@ -39,6 +39,6 @@ def test_late_start_receipt_cannot_reactivate_stopped_or_failed_capture(reason):
         assert coord.handle_command(command) == command.session_id
         assert coord.session_id is None
         assert not runner.authorization_confirmed.is_set()
-        controller.start_capture.assert_called_once()
+
     finally:
         coord.shutdown_after_control_failure()

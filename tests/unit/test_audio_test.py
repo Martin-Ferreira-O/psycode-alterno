@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from queue import Queue
 import sys
+import shutil
 from threading import Event
 from types import SimpleNamespace
 from uuid import UUID
@@ -26,21 +27,13 @@ def test_bundled_clips_are_distinct_compressed_audio():
 
 def test_only_the_selected_clip_is_read_and_corrupt_audio_is_reported(tmp_path, monkeypatch):
     monkeypatch.setattr(audio_test, "DEMO_AUDIO_DIR", tmp_path)
-    clip = tmp_path / "neutral.ogg"
-    clip.write_bytes(b"OggS")
-    pcm = b"\x01\x00" * (600 * 16000)
-
-    def decode(command, **options):
-        assert command[command.index("-i") + 1] == str(clip)
-        assert command[command.index("-ar") + 1] == "16000"
-        assert options["timeout"] == 20
-        return SimpleNamespace(stdout=pcm)
-
-    monkeypatch.setattr(audio_test.subprocess, "run", decode)
-    assert audio_test.load_demo_audio("neutral", Path("ffmpeg.exe")) == pcm
+    shutil.copyfile(Path(audio_test.__file__).with_name("demo_audio") / "neutral.ogg", tmp_path / "neutral.ogg")
+    pcm = audio_test.load_demo_audio("neutral")
+    assert len(pcm) == 600 * 16000 * 2
+    assert any(pcm)
     (tmp_path / "alerta.ogg").write_bytes(b"invalid")
     with pytest.raises(audio_test.AudioTestError, match="dañado"):
-        audio_test.load_demo_audio("alerta", Path("ffmpeg.exe"))
+        audio_test.load_demo_audio("alerta")
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Asistente Tk de Windows")
@@ -136,7 +129,7 @@ def test_fragment_boundaries_and_wav(samples, counts):
 
 
 def test_replays_in_order_retries_same_audio_and_reports_server_alert(monkeypatch):
-    config = AgentConfig("box-3", "", 4455, "", "", 10, 1, backend_url="https://test.invalid",
+    config = AgentConfig("box-3", 10, 1, backend_url="https://test.invalid",
                          agent_token="test.synthetic", max_retries=2, retry_backoff=0)
     test_id = UUID("5a5317b5-d9b2-49a4-9cbc-8ba661457960")
     start = datetime(2026, 11, 10, 10, tzinfo=timezone.utc)
@@ -183,7 +176,7 @@ def test_replays_in_order_retries_same_audio_and_reports_server_alert(monkeypatc
 
 @pytest.mark.parametrize("negotiated", [False, True])
 def test_stop_interrupts_wait_and_closes_the_test_without_uploading(monkeypatch, negotiated):
-    config = AgentConfig("box-3", "", 4455, "", "", 10, 1, backend_url="https://test.invalid",
+    config = AgentConfig("box-3", 10, 1, backend_url="https://test.invalid",
                          agent_token="test.synthetic")
     test_id = UUID("5a5317b5-d9b2-49a4-9cbc-8ba661457960")
     monkeypatch.setattr(audio_test, "uuid4", lambda: test_id)
@@ -212,7 +205,7 @@ def test_stop_interrupts_wait_and_closes_the_test_without_uploading(monkeypatch,
 
 @pytest.mark.parametrize("version,duration,expected", [(1, 60, 11), (1, 600, 1), (2, 60, 10), (2, 600, 1)])
 def test_demo_uses_server_operational_profile_and_waits_for_complete_audio(monkeypatch, version, duration, expected):
-    config = AgentConfig("box-3", "", 4455, "", "", 10, 1,
+    config = AgentConfig("box-3", 10, 1,
                          backend_url="https://test.invalid", agent_token="test.synthetic")
     test_id = UUID("5a5317b5-d9b2-49a4-9cbc-8ba661457960")
     monkeypatch.setattr(audio_test, "uuid4", lambda: test_id)

@@ -3,7 +3,8 @@ import threading
 from pathlib import Path
 from uuid import UUID
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from time import monotonic
 
 from .audio_chunker import capture_audio
 from .backend_client import BackendClient
@@ -30,6 +31,7 @@ class CaptureRunner:
         self.first_audio_at = None
         self.authorized_end = None
         self.cut_at = None
+        self._stop_lock = threading.Lock()
         self.store = FragmentStore(self.fragments_root)
         self.client = BackendClient(config)
         self.queue = UploadQueue(self.store, self.client)
@@ -101,7 +103,11 @@ class CaptureRunner:
     def stop(self):
         """Solicita detener la captura."""
 
-        if self.cut_at is None:
-            from datetime import timezone
-            self.cut_at = datetime.now(timezone.utc)
-        self.stop_event.set()
+        with self._stop_lock:
+            if self.cut_at is None:
+                if hasattr(self, "capture_started_tick"):
+                    elapsed = max(0, monotonic() - self.capture_started_tick)
+                    self.cut_at = self.capture_started_at + timedelta(seconds=elapsed)
+                else:
+                    self.cut_at = datetime.now(timezone.utc)
+            self.stop_event.set()

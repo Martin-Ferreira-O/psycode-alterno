@@ -42,11 +42,11 @@ def test_authorization_deadline_stops_audio_during_blocked_start_receipt():
             self.first_audio_at=datetime.now(timezone.utc);self.audio_ready.set();self.stop_event.wait(2);self.capture_finished.set()
         def stop(self):self.stop_event.set()
     cfg=SimpleNamespace(box_id='box-3',autonomous=True)
-    runner=Runner(cfg);controller=Mock();control=Mock()
+    runner=Runner(cfg);control=Mock()
     receipt_entered=threading.Event();release=threading.Event()
     def ack(*args,**kwargs):receipt_entered.set();release.wait(2);raise TimeoutError()
     control.acknowledge.side_effect=ack
-    coord=SessionCoordinator(cfg,control,controller=controller,runner_factory=lambda cfg:runner)
+    coord=SessionCoordinator(cfg,control,runner_factory=lambda cfg:runner)
     now=datetime.now(timezone.utc)
     cmd=Command(uuid4(),uuid4(),'box-3','inicio',now-timedelta(seconds=1),now+timedelta(seconds=.2))
     def start():
@@ -56,34 +56,17 @@ def test_authorization_deadline_stops_audio_during_blocked_start_receipt():
     assert receipt_entered.wait(1)
     try:
         assert runner.stop_event.wait(1)
-        assert controller.stop_capture.call_count>=1
     finally:release.set();thread.join(2);coord.shutdown_after_control_failure()
 
 
 def test_production_urls_require_secure_transport_but_loopback_is_supported():
-    cfg=AgentConfig('box-3','127.0.0.1',4455,'test','rtsp://127.0.0.1:8554/sala3',10,1,
+    cfg=AgentConfig('box-3', 10,1,
                     backend_url='http://public.example',websocket_url='ws://public.example/ws/v1/agents',agent_token='test')
     with pytest.raises(ValueError):validate_config(cfg)
 
 
-def test_partial_obs_start_failure_still_attempts_both_output_shutdown():
-    cfg = SimpleNamespace(box_id='box-3', autonomous=True)
-    runner = Mock(stop_event=threading.Event())
-    runner.stop.side_effect = runner.stop_event.set
-    controller, control = Mock(), Mock()
-    # OBS puede haber iniciado la grabación antes de fallar el streaming.
-    controller.start_capture.side_effect = RuntimeError('synthetic partial OBS start')
-    coord = SessionCoordinator(cfg, control, controller=controller, runner_factory=lambda cfg: runner)
-    now = datetime.now(timezone.utc)
-    command = Command(uuid4(), uuid4(), 'box-3', 'inicio', now - timedelta(seconds=1), now + timedelta(minutes=1))
-    with pytest.raises(RuntimeError):
-        coord.handle_command(command)
-    controller.stop_capture.assert_called_once()
-    assert runner.stop_event.is_set()
-    assert coord._deadline_timer.finished.is_set()
 
-
-def test_stop_command_cuts_obs_while_start_ack_is_blocked():
+def test_stop_command_cuts_microphone_while_start_ack_is_blocked():
     cfg = SimpleNamespace(box_id='box-3', autonomous=True)
     now = datetime.now(timezone.utc)
     start = Command(uuid4(), uuid4(), 'box-3', 'inicio', now - timedelta(seconds=1), now + timedelta(minutes=1))
@@ -97,14 +80,13 @@ def test_stop_command_cuts_obs_while_start_ack_is_blocked():
         runner.stop_event.wait(2)
         runner.capture_finished.set()
     runner.run.side_effect = capture
-    controller, control = Mock(), Mock()
-    ack_entered, release_ack, obs_stopped = (threading.Event() for _ in range(3))
-    controller.stop_capture.side_effect = obs_stopped.set
+    control = Mock()
+    ack_entered, release_ack = (threading.Event() for _ in range(2))
     def ack(*args, **kwargs):
         ack_entered.set()
         release_ack.wait(3)
     control.acknowledge.side_effect = ack
-    coord = SessionCoordinator(cfg, control, controller=controller, runner_factory=lambda cfg: runner)
+    coord = SessionCoordinator(cfg, control, runner_factory=lambda cfg: runner)
     errors = []
     def begin():
         try:
@@ -117,7 +99,7 @@ def test_stop_command_cuts_obs_while_start_ack_is_blocked():
         assert ack_entered.wait(1)
         coord.request_stop(stop)
         assert runner.stop_event.is_set()
-        assert obs_stopped.wait(.5), 'OBS sigue activo esperando la red de control'
+        assert runner.capture_finished.wait(.5)
     finally:
         release_ack.set()
         thread.join(3)
@@ -134,17 +116,16 @@ def test_start_delivered_after_stop_cannot_reopen_same_session(tmp_path):
     session = uuid4()
     start = Command(uuid4(), session, 'box-3', 'inicio', now - timedelta(seconds=1), now + timedelta(minutes=1))
     stop = Command(uuid4(), session, 'box-3', 'detencion', start.scheduled_start, now)
-    controller, control, factory = Mock(), Mock(), Mock()
-    controller.status.return_value = {'recording': False, 'streaming': False}
+    control, factory = Mock(), Mock()
     journal = CommandJournal(tmp_path, cfg.box_id)
-    coordinator = SessionCoordinator(cfg, control, controller=controller, runner_factory=factory, journal=journal)
+    coordinator = SessionCoordinator(cfg, control, runner_factory=factory, journal=journal)
     coordinator.handle_command(stop)
     # Otra instancia reproduce también el límite tras reinicio.
-    restarted = SessionCoordinator(cfg, control, controller=controller, runner_factory=factory, journal=journal)
+    restarted = SessionCoordinator(cfg, control, runner_factory=factory, journal=journal)
     try:
         with pytest.raises(RuntimeError, match='AGENT_SESSION_STOPPED'):
             restarted.handle_command(start)
-        controller.start_capture.assert_not_called()
+
         factory.assert_not_called()
     finally:
         restarted.shutdown_after_control_failure()
@@ -158,19 +139,21 @@ def test_revocation_keeps_only_authorized_partial_with_new_audio(seconds_since_l
     from psycode_agent.audio_chunker import capture_audio
     class Process:
         stdout=io.BytesIO(b'\0\0'*16000*12)
-        def poll(self):return 0
+        stdin=Mock()
         def wait(self,timeout=None):return 0
     with tempfile.TemporaryDirectory() as root:
-        cfg=SimpleNamespace(box_id='box-3',agent_state_root=root,stream_url='rtsp://synthetic',
+        cfg=SimpleNamespace(box_id='box-3',agent_state_root=root,
                             chunk_duration=10,chunk_overlap=1,audio_v2=True,min_free_bytes=0)
         now=datetime(2026, 10, 24, 15, tzinfo=timezone.utc)
         launch = now - timedelta(seconds=seconds_since_launch)
         runner=SimpleNamespace(authorized_end=now+timedelta(seconds=60),cut_at=now+timedelta(seconds=2.5),
                                audio_ready=threading.Event(),first_audio_at=None)
         sid=uuid4()
-        with (patch('psycode_agent.audio_chunker.subprocess.Popen', return_value=Process()),
-              patch('psycode_agent.audio_chunker.datetime', wraps=datetime) as clock):
-            clock.now.return_value = now
+        runner.capture_started_tick = 0
+        first_tick = max(0, seconds_since_launch - 1)
+        with (patch("psycode_agent.audio_chunker.open_worker", return_value=Process()),
+              patch("psycode_agent.audio_chunker.read_pcm",
+                    side_effect=lambda stream: (first_tick, pcm) if (pcm := stream.read(32000)) else None)):
             output=capture_audio(cfg,12,sid,launch,runner=runner)
         manifests=[json.loads(p.read_text()) for p in output.glob('*.json')]
         assert len(manifests)==1

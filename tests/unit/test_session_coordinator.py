@@ -11,7 +11,7 @@ from psycode_agent.session_coordinator import SessionCoordinator
 
 
 class FakeRunner:
-    """Simula captura continua sin FFmpeg ni audio real."""
+    """Simula captura continua con muestras simuladas."""
 
     def __init__(self):
         self.started = threading.Event()
@@ -32,13 +32,12 @@ class SessionCoordinatorTests(unittest.TestCase):
     def setUp(self):
         self.config = SimpleNamespace(box_id="box-5")
         self.control = Mock()
-        self.controller = Mock()
         self.runner = FakeRunner()
+        self.runner.run = Mock(wraps=self.runner.run)
 
         self.coordinator = SessionCoordinator(
             config=self.config,
             control=self.control,
-            controller=self.controller,
             runner_factory=lambda config: self.runner,
             stop_timeout=3,
         )
@@ -73,7 +72,7 @@ class SessionCoordinatorTests(unittest.TestCase):
         self.assertEqual(result, self.session_id)
         self.assertTrue(self.runner.started.wait(timeout=2))
 
-        self.controller.start_capture.assert_called_once()
+        self.runner.run.assert_called_once()
 
         self.control.acknowledge.assert_any_call(
             "box-5",
@@ -96,7 +95,6 @@ class SessionCoordinatorTests(unittest.TestCase):
             occurred_at=ANY,
         )
 
-        self.controller.stop_capture.assert_called_once()
         self.assertIsNone(self.coordinator.session_id)
 
     def test_no_repite_inicio(self):
@@ -106,7 +104,7 @@ class SessionCoordinatorTests(unittest.TestCase):
         second = self.coordinator.handle_command(start)
 
         self.assertEqual(first, second)
-        self.controller.start_capture.assert_called_once()
+        self.runner.run.assert_called_once()
 
     def test_rechaza_orden_de_otro_box(self):
         start = self.command("inicio", box="box-3")
@@ -114,7 +112,6 @@ class SessionCoordinatorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.coordinator.handle_command(start)
 
-        self.controller.connect.assert_not_called()
 
     def test_rechaza_inicio_fuera_de_ventana(self):
         now = datetime.now(timezone.utc)
@@ -131,7 +128,7 @@ class SessionCoordinatorTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.coordinator.handle_command(start)
 
-        self.controller.start_capture.assert_not_called()
+        self.runner.run.assert_not_called()
 
     def test_heartbeat(self):
         start = self.command("inicio")
@@ -160,7 +157,6 @@ class SessionCoordinatorTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.coordinator.handle_command(stop)
 
-        self.controller.stop_capture.assert_not_called()
 
 
 if __name__ == "__main__":

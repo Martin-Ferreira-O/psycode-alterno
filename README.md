@@ -15,24 +15,22 @@ Agente local instalado en las computadoras de las salas de psicología. El mismo
 | En esta computadora | En el servidor central |
 |---|---|
 | WebSocket saliente, confirmaciones y estado. | Autorización, agenda consolidada y sesiones persistentes. |
-| Control de OBS, captura con FFmpeg y fragmentación WAV. | Recepción de archivos, cola y análisis. |
+| Captura de micrófono local y fragmentación WAV. | Recepción de archivos, cola y análisis. |
 | Journal y cola local que conservan pendientes tras reinicios. | Speechmatics, JEV, resultados, alertas y notificaciones. |
 | Recolección de Smile en el colector designado. | Validación y aplicación de revisiones de agenda. |
 
 El control usa **WSS**; los WAV y reportes se envían por **HTTPS**. El agente inicia las conexiones hacia el servidor. La captura comienza únicamente por una orden central vigente y se limita a su ventana autorizada. No hay un comando de inicio manual de grabación en la CLI operativa.
 
-El paquete funciona sin Django, bases de datos, claves de proveedores ni un checkout del servidor. En Windows, el instalador detecta y prepara OBS, FFmpeg, ffprobe y el relay local MediaMTX. El asistente local vincula el box y ofrece diagnóstico. Smile se consulta por HTTPS.
+El paquete funciona sin Django, bases de datos, claves de proveedores ni un checkout del servidor. El instalador Windows incluye PortAudio. El asistente local vincula el box, permite elegir el micrófono y ofrece diagnóstico. Smile se consulta por HTTPS.
 
 ## Requisitos
 
 - Python **3.12 o 3.13** y [uv](https://docs.astral.sh/uv/).
-- OBS con WebSocket habilitado y protegido por contraseña.
-- `ffmpeg` y `ffprobe` disponibles en el `PATH` de la cuenta que ejecuta el agente.
-- Audio RTSP accesible mediante `STREAM_URL`. La topología existente es OBS → SRT → MediaMTX → RTSP → FFmpeg. Consultar [captura y topología](docs/CAPTURA-LOCAL.md).
+- Micrófono local accesible para la cuenta que ejecuta el agente. Consulta la [guía de captura](docs/CAPTURA-LOCAL.md).
 - Servidor central con soporte de `/ws/v1/agents`, credencial de máquina y reloj sincronizado.
 - Solo para el colector Smile: extra Python `smile` y acceso a la red y cuenta de Smile.
 
-GitHub Actions ofrece una ejecución manual para construir el instalador de Windows. Las menciones a una matriz Linux/Windows en los reportes de separación son históricas. Ejecutar las pruebas explícitamente y registrar el sistema utilizado. Una ejecución local no acredita OBS, audio o red institucional en otro sistema.
+GitHub Actions ofrece una ejecución manual para construir el instalador de Windows. Las menciones a una matriz Linux/Windows en los reportes de separación son históricas. Ejecutar las pruebas explícitamente y registrar el sistema utilizado. La validación de audio y red institucional se realiza con el equipo y la cuenta previstos.
 
 ## Registro y recuperación
 
@@ -62,7 +60,7 @@ de la duración del WAV.
 En Windows, usa el [instalador con asistente](docs/INSTALACION-WINDOWS.md).
 El procedimiento siguiente corresponde a la CLI y al desarrollo.
 
-Para nuevas altas por CLI, usar [vinculación con código temporal](docs/VINCULACION.md). El agente guarda la identidad y la credencial que asigna el servidor. En Windows, el asistente asigna la dirección RTSP local del box al vincular. Desde Soporte se puede ajustar una fuente diferente.
+Para nuevas altas por CLI, usar [vinculación con código temporal](docs/VINCULACION.md). El agente guarda la identidad y la credencial que asigna el servidor. El agente usa la entrada predeterminada del sistema. En Windows, el asistente permite fijar otra desde **Soporte → Cambiar micrófono**.
 
 Desde la raíz de este repositorio:
 
@@ -82,7 +80,7 @@ Smile usa una sesión HTTP con cookies en memoria; no necesita Chrome, Chromium 
 ### Configuración por box
 
 1. Copiar el ejemplo correspondiente de `config/box-3.env.example` a `config/box-7.env.example` a un archivo privado **fuera del checkout**. Conservar cualquier configuración existente al actualizar.
-2. Completar identidad del box, credenciales provisionadas, conexión OBS, URL RTSP y direcciones del servidor.
+2. Completar identidad del box, credenciales provisionadas y direcciones del servidor. Si necesitas fijar la entrada, configura `AUDIO_INPUT` con el nombre exacto que muestra el diagnóstico.
 3. Ajustar `AGENT_STATE_ROOT` a una ruta absoluta persistente de esa computadora. Los ejemplos usan una ruta Windows; cambiarla al instalar en POSIX.
 4. Restringir acceso al archivo a la cuenta operadora y seleccionar su ruta mediante `PSYCODE_ENV_FILE`.
 
@@ -155,8 +153,7 @@ Los nombres y valores completos están en [.env.example](.env.example); su lectu
 | `PSYCODE_INTERNAL_BASE_URL` | Base HTTPS del servidor central. |
 | `PSYCODE_WEBSOCKET_URL` | Dirección WSS de control, normalmente terminada en `/ws/v1/agents`. |
 | `PSYCODE_AGENT_TOKEN` | Token de máquina `<agent_id>.<secret>`; no es el hash del servidor ni un JWT profesional. |
-| `OBSW_HOST`, `OBSW_PORT`, `OBSW_PASSWORD` | Conexión OBS; host local y puerto `4455` en los ejemplos. |
-| `STREAM_URL` | Fuente RTSP accesible desde esta cuenta/equipo. |
+| `AUDIO_INPUT` | Nombre exacto del micrófono local. Vacío usa la entrada predeterminada. |
 | `AGENT_STATE_ROOT` | Raíz absoluta persistente; por defecto `~/.psycode/capture-agent-state`. |
 | `CHUNK_DURATION`, `CHUNK_OVERLAP` | Inicialmente `60` y `1` segundos; duración mínima `10`. Configuración técnica: no cambiarlos durante una sesión. |
 | `HTTP_TIMEOUT`, `MAX_RETRIES`, `RETRY_BACKOFF` | Timeout HTTP, máximo de intentos por envío y base de espera: `15`, `3`, `2`. |
@@ -165,7 +162,6 @@ Los nombres y valores completos están en [.env.example](.env.example); su lectu
 | `CONTROL_MAX_FAILURES`, `RECONNECT_MAX` | Límite de fallos consecutivos (`6`) y base máxima de espera de reconexión (`30` s); se aplica jitter. |
 | `MAX_CLOCK_SKEW` | Desajuste máximo aceptado frente al servidor: `30` s. |
 | `MIN_FREE_BYTES` | Reserva de disco: `104857600` bytes. |
-| `RECORDING_RETENTION_DAYS` | Retención de copias completas gestionadas de OBS: `7` días. No autoriza borrar WAV pendientes. |
 | `SMILE_SOURCE` | Fuente asignada al colector; vacío desactiva la recolección. |
 | `SMILE_INTERVAL`, `SMILE_TIMEOUT` | Intervalo de recolección y timeout global del descargador: `300` s cada uno. |
 
@@ -179,13 +175,11 @@ Todos usan la configuración seleccionada por `PSYCODE_ENV_FILE`. Ejecutar como 
 |---|---|
 | `run` | Ejecuta el agente autónomo y espera órdenes centrales. |
 | `status` | Muestra box, pendientes y journal inconcluso. Lee estado local; no prueba conexión ni proceso activo. |
-| `diagnose` | Agrega detección de FFmpeg/ffprobe y consulta a OBS. No valida todo el circuito con el servidor o Smile. |
+| `diagnose` | Enumera micrófonos y comprueba el formato de la entrada elegida. La verificación de muestras requiere una sesión autorizada. |
 | `stop` | Solicita cierre con un archivo privado; el proceso debe atenderlo. No significa que ya terminó. |
-| `recover` | Con el agente detenido: detiene OBS, comunica interrupciones y confirma órdenes centrales de corte. No inicia una sesión. |
+| `recover` | Con el agente detenido, verifica el cierre del micrófono, recupera WAV y confirma órdenes de corte. |
 | `retry-uploads` | Con el agente detenido y tras corregir la causa: reconecta WSS, reenvía ACK pendientes, negocia audio v2 y restablece intentos. Solo envía sesiones con inicio confirmado en el journal. |
 | `retry-smile` | Retira el bloqueo de revisión; el siguiente ciclo podrá intentar de nuevo. Corregir primero la causa. |
-| `inventory-recordings` | Con el agente detenido: lista las copias completas gestionadas de OBS. |
-| `cleanup-recordings` | Con el agente detenido y OBS sin grabar: elimina copias completas vencidas según la retención. |
 
 Para detener normalmente:
 
@@ -197,14 +191,14 @@ Esperar la salida del proceso antes de actualizar o ejecutar recuperación. Tamb
 
 ### Inicio automático
 
-En Windows, ejecutar bajo la cuenta interactiva que opera OBS y tiene acceso al audio. Preparar OBS para esa sesión y usar rutas absolutas al instalar el inicio automático:
+En Windows, ejecuta el agente bajo la cuenta interactiva con acceso al micrófono. Usa rutas absolutas al instalar el inicio automático.
 
 ```powershell
 .\scripts\install-startup.ps1 -Python C:\Psycode\agent\.venv\Scripts\python.exe -EnvFile C:\ProgramData\Psycode\box-3\agent.env
 Start-ScheduledTask -TaskName PsycodeAgent
 ```
 
-El script registra una tarea al iniciar sesión y ajusta permisos del directorio de configuración. No equivale a demostrar captura sin sesión interactiva. El ejemplo POSIX está en [scripts/psycode-agent.service](scripts/psycode-agent.service); adaptar usuario, rutas y acceso a OBS/audio antes de instalarlo.
+El script registra una tarea al iniciar sesión y ajusta permisos del directorio de configuración. No equivale a demostrar captura sin sesión interactiva. El ejemplo POSIX está en [scripts/psycode-agent.service](scripts/psycode-agent.service); adaptar usuario, rutas y acceso al micrófono antes de instalarlo.
 
 ## Grabaciones, reintentos y actualizaciones
 
@@ -216,15 +210,15 @@ Una confirmación HTTP válida de aceptación durable permite eliminar el WAV lo
 <AGENT_STATE_ROOT>/
   agent.lock
   fragments/<session_id>/             WAV pendientes y manifiestos
-  recordings/                        Copias completas gestionadas de OBS
+  microphone.lock                    Bloqueo del proceso que posee el micrófono
   <box>/<command_id>.json             Journal de órdenes
   <box>/ack-outbox/                   Confirmaciones pendientes
   <box>/smile/                        Recolección y reportes pendientes
 ```
 
-El journal usa estados `prepared`, `executed`, `acknowledged`. Un journal inconcluso puede impedir el arranque hasta reconciliar con el servidor e inspeccionar OBS. Un lock impide dos agentes sobre la misma raíz. Se aplican permisos privados con 0700 en POSIX y ACL en Windows.
+El journal usa estados `prepared`, `executed`, `acknowledged`. Al arrancar, el agente comprueba que el micrófono esté libre y reconcilia las sesiones inconclusas del journal. Un lock impide dos agentes sobre la misma raíz. Se aplican permisos privados con 0700 en POSIX y ACL en Windows.
 
-En Windows, el asistente ofrece [actualizaciones desde Psycode](docs/INSTALACION-WINDOWS.md#actualizaciones-desde-psycode). Para actualizar por CLI, solicitar parada, comprobar que terminó, respaldar el estado, instalar la nueva versión y conservar `PSYCODE_ENV_FILE` y `AGENT_STATE_ROOT`. Actualizar el código no debe vaciar esas carpetas. Las copias completas vencidas se limpian al arrancar en condiciones seguras o por el comando explícito; los pendientes de upload tienen otro ciclo de vida.
+En Windows, el asistente ofrece [actualizaciones desde Psycode](docs/INSTALACION-WINDOWS.md#actualizaciones-desde-psycode). Para actualizar por CLI, solicitar parada, comprobar que terminó, respaldar el estado, instalar la nueva versión y conservar `PSYCODE_ENV_FILE` y `AGENT_STATE_ROOT`. Actualizar el código no debe vaciar esas carpetas. Para migrar una instalación anterior, sigue [Actualizar desde una instalación con OBS](docs/CAPTURA-LOCAL.md#actualizar-desde-una-instalación-con-obs).
 
 Para copiar fragmentos de una instalación anterior, con ambos procesos detenidos:
 
@@ -232,7 +226,7 @@ Para copiar fragmentos de una instalación anterior, con ambos procesos detenido
 uv run --no-sync python scripts/migrate-state.py --old-fragments /ruta/anterior/fragments --state-root /ruta/persistente
 ```
 
-El script conserva el origen y exige un destino de fragmentos vacío. No migra ni reescribe journals existentes. Revisar por separado las grabaciones completas que OBS haya dejado fuera de la raíz gestionada.
+El script conserva el origen y exige un destino de fragmentos vacío. No migra ni reescribe journals existentes.
 
 ## Smile
 
@@ -262,29 +256,22 @@ Prueba dirigida y construcción del paquete:
 
 ```sh
 uv run --no-sync pytest -q tests/unit/test_runtime_safety.py tests/contract
-uv build --wheel
+uv build
 ```
 
-Pruebas optativas de FFmpeg con audio sintético:
+La suite predeterminada comprende `tests/unit`, `tests/contract` y `tests/integration`. Usa micrófonos, red y proveedores simulados.
 
-```sh
-uv run --no-sync pytest -q tests/hardware
-```
-
-La suite predeterminada comprende `tests/unit`, `tests/contract` y `tests/integration`. Usa simulaciones; no requiere abrir Smile institucional, ejecutar OBS real ni consumir créditos de proveedores.
-
-**Para probar este agente junto con el servidor**, sigue [Pruebas con consultoria-bn](docs/PRUEBAS-CON-SERVIDOR.md). La suite cruzada vive en el servidor e instala un wheel actualizado de este paquete. La guía completa está en `docs/PRUEBAS-SERVIDOR-AGENTE.md` del servidor; explica dónde ejecutar cada comando, el resultado esperado y la prueba manual opcional con OBS. No se exige que las carpetas sean hermanas.
+**Para probar este agente junto con el servidor**, sigue [Pruebas con consultoria-bn](docs/PRUEBAS-CON-SERVIDOR.md). La suite cruzada vive en el servidor e instala un wheel actualizado de este paquete. La guía completa está en `docs/PRUEBAS-SERVIDOR-AGENTE.md` del servidor; explica dónde ejecutar cada comando, el resultado esperado y el recorrido de integración. No se exige que las carpetas sean hermanas.
 
 | Ruta | Responsabilidad |
 |---|---|
 | `runtime.py`, `__main__.py`, `config.py` | Ciclo autónomo, CLI y configuración. |
 | `control.py`, `protocol.py`, `domain.py` | WebSocket, mensajes y DTO locales. |
 | `agent_loop.py`, `session_coordinator.py` | Órdenes, confirmaciones y recuperación. |
-| `obs_controller.py`, `audio_chunker.py`, `capture_runner.py` | OBS, disponibilidad de audio y fragmentación. |
+| `microphone.py`, `audio_chunker.py`, `capture_runner.py` | Detección y captura de micrófono, disponibilidad de PCM y fragmentación. |
 | `backend_client.py`, `upload_queue.py`, `upload_worker.py` | Envío HTTPS y cola local. |
 | `command_journal.py`, `fragment_store.py`, `filesystem.py` | Persistencia, archivos privados y locks. |
 | `smile.py`, `smile_scraper.py`, `smile_http.py` | Colector, extractor y sesión HTTP Smile. |
-| `recordings.py` | Inventario y retención de copias completas. |
 
 Las rutas de la tabla son relativas a `src/psycode_agent/`. No introducir dependencias del servidor para facilitar una prueba local.
 
@@ -293,14 +280,14 @@ Las rutas de la tabla son relativas a `src/psycode_agent/`. No introducir depend
 El servidor mantiene la fuente canónica de contratos; este repositorio conserva la versión soportada en [contracts/](contracts/). Control 1.0, audio v1 compatible y v2 negociado. Una ampliación requiere schemas, fixtures, hashes y compatibilidad coordinados. Actualizar primero el servidor compatible y después los agentes.
 
 - Los subidores y `retry-uploads` esperan la confirmación durable del inicio de cada sesión. Los fragmentos históricos sin journal confirmado permanecen recuperables y requieren reconciliación; copiar solo los WAV no los habilita para envío.
-- Validar con hardware el corte de OBS/MediaMTX, el primer audio y los permisos de la cuenta Windows. El fin autorizado tiene vigilancia local independiente de red, pero la cota física requiere medición.
+- Validar con hardware el cierre de la entrada, el primer audio y los permisos de la cuenta Windows. El fin autorizado tiene vigilancia local independiente de red, pero la cota física requiere medición.
 - Un WAV cerrado antes de recibir una revocación tardía puede ser rechazado y conservarse para revisión. Su identidad y bytes no se reescriben.
 - La extracción de Smile no cubre las identidades de pacientes, psicólogos y supervisores esperadas en un alcance más amplio. Ese cambio debe definirse y coordinarse con el servidor.
 - Las evidencias históricas no equivalen a validar login institucional, cinco boxes simultáneos o una nueva versión del programa.
 
 Documentación adicional: [resultado de separación](docs/RESULTADO-SEPARACION.md), [evidencia histórica](docs/VERIFICACION-SEPARACION.json), [manifiesto de extracción](docs/EXTRACCION-AGENTE.json) y [topología de captura](docs/CAPTURA-LOCAL.md).
 
-La [revisión de funcionamiento y lista de validación Windows](docs/REVISION-FUNCIONAMIENTO.md) registra los resultados nuevos, correcciones y pruebas que deben completar los compañeros antes de la instalación institucional.
+Consulta la [validación de aceptación en Windows](docs/INSTALACION-WINDOWS.md#validación-de-aceptación-en-windows) para comprobar esta versión en cada PC.
 
 Referencias de herramientas: [sincronización de entornos con uv](https://docs.astral.sh/uv/concepts/projects/sync/) y [sesiones HTTPX](https://www.python-httpx.org/advanced/clients/).
 

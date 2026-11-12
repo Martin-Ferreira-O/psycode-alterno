@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from psycode_agent.domain import Command
@@ -17,9 +17,8 @@ class RecoveryInspectionTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
 
-        self.config = SimpleNamespace(box_id="box-5")
+        self.config = SimpleNamespace(box_id="box-5", agent_state_root=self.temp.name)
         self.control = Mock()
-        self.controller = Mock()
         self.journal = CommandJournal(self.temp.name, "box-5")
 
         now = datetime.now(timezone.utc)
@@ -36,66 +35,33 @@ class RecoveryInspectionTests(unittest.TestCase):
         self.coordinator = SessionCoordinator(
             config=self.config,
             control=self.control,
-            controller=self.controller,
             journal=self.journal,
         )
 
-    def test_detecta_obs_activo_con_orden_ejecutada(self):
+    def test_inspecciona_orden_ejecutada_con_el_micrófono_liberado(self):
         self.journal.prepare(self.command)
-        self.journal.mark_executed(
-            self.command,
-            occurred_at=datetime.now(timezone.utc),
-        )
-
-        self.controller.status.return_value = {
-            "recording": True,
-            "streaming": True,
-        }
+        self.journal.mark_executed(self.command, occurred_at=datetime.now(timezone.utc))
 
         result = self.coordinator.inspect_recovery(self.command)
 
         self.assertEqual(result["journal_state"], "executed")
-        self.assertTrue(result["recording"])
-        self.assertTrue(result["streaming"])
         self.assertTrue(result["requires_reconciliation"])
 
-        self.controller.start_capture.assert_not_called()
-        self.controller.stop_capture.assert_not_called()
-        self.controller.disconnect.assert_called_once()
-
-    def test_detecta_orden_preparada_con_obs_detenido(self):
+    def test_inspecciona_orden_preparada(self):
         self.journal.prepare(self.command)
+        self.assertEqual(self.coordinator.inspect_recovery(self.command)["journal_state"], "prepared")
 
-        self.controller.status.return_value = {
-            "recording": False,
-            "streaming": False,
-        }
+    def test_omite_el_bloqueo_si_no_existe_la_orden(self):
+        with patch("psycode_agent.session_coordinator.wait_until_idle") as check:
+            self.assertIsNone(self.coordinator.inspect_recovery(self.command))
+        check.assert_not_called()
 
-        result = self.coordinator.inspect_recovery(self.command)
-
-        self.assertEqual(result["journal_state"], "prepared")
-        self.assertFalse(result["recording"])
-        self.assertFalse(result["streaming"])
-
-        self.controller.start_capture.assert_not_called()
-        self.controller.stop_capture.assert_not_called()
-
-    def test_no_conecta_obs_si_no_existe_la_orden(self):
-        result = self.coordinator.inspect_recovery(self.command)
-
-        self.assertIsNone(result)
-        self.controller.connect.assert_not_called()
-
-    def test_desconecta_obs_si_falla_la_consulta(self):
+    def test_requiere_liberacion_del_micrófono_para_inspeccionar(self):
         self.journal.prepare(self.command)
-        self.controller.status.side_effect = ConnectionError(
-            "OBS no disponible"
-        )
-
-        with self.assertRaises(ConnectionError):
+        with (patch("psycode_agent.session_coordinator.wait_until_idle",
+                    side_effect=RuntimeError("MICROPHONE_CLOSE_UNCONFIRMED")),
+              self.assertRaisesRegex(RuntimeError, "MICROPHONE_CLOSE_UNCONFIRMED")):
             self.coordinator.inspect_recovery(self.command)
-
-        self.controller.disconnect.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -19,7 +19,6 @@ class SessionCoordinatorJournalTests(unittest.TestCase):
 
         self.config = SimpleNamespace(box_id="box-5")
         self.control = Mock()
-        self.controller = Mock()
         self.runner = Mock()
 
         self.journal = CommandJournal(
@@ -42,7 +41,6 @@ class SessionCoordinatorJournalTests(unittest.TestCase):
         return SessionCoordinator(
             config=self.config,
             control=self.control,
-            controller=self.controller,
             runner_factory=lambda config: self.runner,
             journal=self.journal,
         )
@@ -89,7 +87,6 @@ class SessionCoordinatorJournalTests(unittest.TestCase):
             saved["occurred_at"],
         )
 
-        self.controller.start_capture.assert_called_once()
 
 
 if __name__ == "__main__":

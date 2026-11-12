@@ -72,7 +72,7 @@ a.save_fragment(folder,'box-3',UUID(sys.argv[3]),0,b'\\x01\\x00'*16000,datetime(
 def test_process_crash_measures_maximum_inflight_audio_loss(tmp_path, sequence, seconds, after_commit):
     sid = uuid4()
     child('''
-import os,threading,json,struct
+import os,threading,json,struct,time
 from pathlib import Path
 from types import SimpleNamespace
 from datetime import datetime, timezone
@@ -99,8 +99,9 @@ def commit(path,data):
     original(path,data)
     if hit:os._exit(77)
 r.atomic_write_json=commit
-a.subprocess.Popen=lambda *args,**kwargs:Process()
-config=SimpleNamespace(box_id='box-3',agent_state_root=str(root),stream_url='rtsp://synthetic',chunk_duration=10,chunk_overlap=1,audio_v2=True,checkpoint_interval=1,min_free_bytes=1)
+a.open_worker=lambda *args,**kwargs:Process()
+a.read_pcm=lambda stream:(time.monotonic(), stream.read(32000))
+config=SimpleNamespace(box_id='box-3',agent_state_root=str(root),chunk_duration=10,chunk_overlap=1,audio_v2=True,checkpoint_interval=1,min_free_bytes=1)
 a.capture_audio(config,None,sid,datetime(2026,1,2,3,4,5,123456,tzinfo=timezone.utc),stop_event=threading.Event())
 ''', tmp_path, sid, sequence, seconds, after_commit)
     folder = tmp_path / "fragments" / str(sid)
@@ -312,7 +313,7 @@ control.acknowledge('box-3',cid,occurred_at=now)
 def test_fractional_checkpoint_crash_at_wav_boundary_preserves_audio(tmp_path, sequence, after_commit):
     sid = uuid4()
     child('''
-import os,threading,struct
+import os,threading,struct,time
 from pathlib import Path
 from types import SimpleNamespace
 from datetime import datetime, timezone
@@ -339,8 +340,9 @@ def commit(path,data):
     original(path,data)
     if hit:os._exit(77)
 r.atomic_write_json=commit
-a.subprocess.Popen=lambda *args,**kwargs:Process()
-config=SimpleNamespace(box_id='box-3',agent_state_root=str(root),stream_url='rtsp://synthetic',chunk_duration=10,chunk_overlap=1,audio_v2=True,checkpoint_interval=.7,min_free_bytes=1)
+a.open_worker=lambda *args,**kwargs:Process()
+a.read_pcm=lambda stream:(time.monotonic(), stream.read(22400))
+config=SimpleNamespace(box_id='box-3',agent_state_root=str(root),chunk_duration=10,chunk_overlap=1,audio_v2=True,checkpoint_interval=.7,min_free_bytes=1)
 a.capture_audio(config,None,sid,datetime(2026,1,2,3,4,5,123456,tzinfo=timezone.utc),stop_event=threading.Event())
 ''', tmp_path, sid, sequence, after_commit)
     folder = tmp_path / "fragments" / str(sid)

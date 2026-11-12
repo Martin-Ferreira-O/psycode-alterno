@@ -3,13 +3,15 @@ import threading
 import tempfile
 import subprocess
 import unittest
+import time
 
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from psycode_agent.audio_chunker import capture_audio
+from psycode_agent.microphone import PCM_HEADER, BLOCK_FRAMES
 
 
 class FakeStdout:
@@ -21,8 +23,10 @@ class FakeStdout:
         self.closed = False
 
     def read(self, size):
-        if self.read_count < 10:
+        if self.read_count < 400:
             self.read_count += 1
+            if self.read_count % 2:
+                return PCM_HEADER.pack(time.monotonic(), BLOCK_FRAMES * 2)
             return b"\x00" * size
 
         self.terminated.wait(timeout=3)
@@ -33,22 +37,24 @@ class FakeStdout:
 
 
 class FakeProcess:
-    """Simula un proceso FFmpeg controlable."""
+    """Simula un proceso de micrófono controlable."""
 
     def __init__(self):
         self.stdout = FakeStdout()
         self.returncode = None
+        self.stdin = Mock()
+        self.stdin.close.side_effect = self.terminate
 
     def poll(self):
         return self.returncode
 
     def terminate(self):
-        self.returncode = -15
+        self.returncode = 0
         self.stdout.terminated.set()
 
     def wait(self, timeout=None):
         if not self.stdout.terminated.wait(timeout=timeout or 3):
-            raise subprocess.TimeoutExpired("ffmpeg", timeout)
+            raise subprocess.TimeoutExpired("microfono", timeout)
         return self.returncode
 
 
@@ -60,12 +66,12 @@ class CaptureStopTests(unittest.TestCase):
         self.config = SimpleNamespace(
             box_id="box-5",
             agent_state_root=temporary.name,
-            stream_url="rtsp://127.0.0.1/test",
+
             chunk_duration=10,
             chunk_overlap=1,
         )
 
-    def test_stop_event_detiene_ffmpeg(self):
+    def test_stop_event_detiene_microfono(self):
         stop_event = threading.Event()
         fragment_created = threading.Event()
 
@@ -100,7 +106,7 @@ class CaptureStopTests(unittest.TestCase):
 
         with (
             patch(
-                "psycode_agent.audio_chunker.subprocess.Popen",
+                "psycode_agent.audio_chunker.open_worker",
                 return_value=process,
             ),
             patch(
@@ -131,7 +137,7 @@ class CaptureStopTests(unittest.TestCase):
 
         self.assertEqual(errors, [])
         self.assertEqual(sequences, [0])
-        self.assertEqual(process.returncode, -15)
+        self.assertEqual(process.returncode, 0)
         self.assertTrue(process.stdout.closed)
 
     def test_captura_continua_hasta_stop_event(self):
@@ -171,7 +177,7 @@ class CaptureStopTests(unittest.TestCase):
 
         with (
             patch(
-                "psycode_agent.audio_chunker.subprocess.Popen",
+                "psycode_agent.audio_chunker.open_worker",
                 return_value=process,
             ) as mocked_popen,
             patch(
@@ -199,12 +205,9 @@ class CaptureStopTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(sequences, [0])
 
-        command = mocked_popen.call_args.args[0]
+        mocked_popen.assert_called_once()
 
-        # En modo continuo FFmpeg no usa -t.
-        self.assertNotIn("-t", command)
-
-        self.assertEqual(process.returncode, -15)
+        self.assertEqual(process.returncode, 0)
         self.assertTrue(process.stdout.closed)
 
     def test_callback_notifica_fragmento_guardado(self):
@@ -250,7 +253,7 @@ class CaptureStopTests(unittest.TestCase):
 
         with (
             patch(
-                "psycode_agent.audio_chunker.subprocess.Popen",
+                "psycode_agent.audio_chunker.open_worker",
                 return_value=process,
             ),
             patch(
@@ -291,7 +294,7 @@ class CaptureStopTests(unittest.TestCase):
             "box-5",
         )
 
-    def test_stop_mata_ffmpeg_si_ignora_terminate(self):
+    def test_stop_mata_microfono_si_ignora_terminate(self):
         class StubbornProcess(FakeProcess):
             def terminate(self):
                 pass
@@ -303,8 +306,8 @@ class CaptureStopTests(unittest.TestCase):
         process = StubbornProcess()
         stopped = threading.Event()
         with (
-            patch("psycode_agent.audio_chunker.subprocess.Popen", return_value=process),
-            patch("psycode_agent.audio_chunker.FFMPEG_STOP_TIMEOUT", 0.01),
+            patch("psycode_agent.audio_chunker.open_worker", return_value=process),
+            patch("psycode_agent.microphone.CLOSE_TIMEOUT", 0.01),
             patch("psycode_agent.audio_chunker.save_fragment", return_value={}),
         ):
             capture_audio(

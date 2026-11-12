@@ -8,7 +8,7 @@ $Python = (Resolve-Path $Python).Path
 $EnvFile = (Resolve-Path $EnvFile).Path
 $User = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 $Launcher = Join-Path (Split-Path $EnvFile) 'start-agent.ps1'
-# El .env y el launcher quedan bajo la cuenta que opera OBS, en un directorio privado.
+# El .env y el launcher quedan bajo la cuenta con acceso al micrófono, en un directorio privado.
 icacls (Split-Path $EnvFile) /inheritance:r /grant:r "${User}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
 $EscapedPython = $Python.Replace("'", "''")
 $EscapedEnv = $EnvFile.Replace("'", "''")
@@ -22,4 +22,4 @@ $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
 $Principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
 $Settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Force | Out-Null
-Write-Output "Configurado $TaskName para $User. Iniciar OBS y validar diagnose antes de habilitar captura institucional."
+Write-Output "Configurado $TaskName para $User. Verificar el micrófono con diagnose antes de habilitar captura institucional."

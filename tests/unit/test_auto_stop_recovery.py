@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from psycode_agent.domain import Command
@@ -19,7 +19,6 @@ class AutoStopRecoveryTests(unittest.TestCase):
 
         self.config = SimpleNamespace(box_id="box-5")
         self.control = Mock()
-        self.controller = Mock()
         self.journal = CommandJournal(self.temp.name, "box-5")
 
         now = datetime.now(timezone.utc)
@@ -36,16 +35,11 @@ class AutoStopRecoveryTests(unittest.TestCase):
         self.stopped_at = now
         self.journal.prepare(self.command)
 
-        self.controller.status.return_value = {
-            "recording": False,
-            "streaming": False,
-        }
 
     def make_coordinator(self):
         return SessionCoordinator(
             config=self.config,
             control=self.control,
-            controller=self.controller,
             journal=self.journal,
         )
 
@@ -76,7 +70,6 @@ class AutoStopRecoveryTests(unittest.TestCase):
             occurred_at=self.stopped_at,
         )
 
-        self.controller.stop_capture.assert_not_called()
 
     def test_recupera_confirmacion_perdida(self):
         self.executed(last_sequence=2)
@@ -107,7 +100,6 @@ class AutoStopRecoveryTests(unittest.TestCase):
             calls[1].kwargs["occurred_at"],
         )
 
-        self.controller.stop_capture.assert_not_called()
 
     def test_no_repite_detencion_confirmada(self):
         self.executed(last_sequence=-1)
@@ -119,24 +111,22 @@ class AutoStopRecoveryTests(unittest.TestCase):
         self.assertEqual(result, -1)
 
         self.control.acknowledge.assert_not_called()
-        self.controller.connect.assert_not_called()
-        self.controller.stop_capture.assert_not_called()
 
-    def test_no_confirma_si_obs_continua_activo(self):
+
+
+    def test_no_confirma_si_el_micrófono_continua_activo(self):
         self.executed()
 
-        self.controller.status.return_value = {
-            "recording": True,
-            "streaming": True,
-        }
+
 
         coordinator = self.make_coordinator()
 
-        with self.assertRaises(RuntimeError):
+        with (patch("psycode_agent.session_coordinator.wait_until_idle", side_effect=RuntimeError("MICROPHONE_CLOSE_UNCONFIRMED")),
+              self.assertRaises(RuntimeError)):
             coordinator.handle_command(self.command)
 
         self.control.acknowledge.assert_not_called()
-        self.controller.stop_capture.assert_not_called()
+
 
 
 if __name__ == "__main__":

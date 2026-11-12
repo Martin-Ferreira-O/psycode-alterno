@@ -2,9 +2,10 @@
 import hashlib
 import io
 import json
+import math
 import os
-import subprocess
 import threading
+import time
 import wave
 
 from datetime import datetime, timedelta, timezone
@@ -18,10 +19,24 @@ from .config import AgentConfig, state_root
 from .pcm_progress import PCMProgressMonitor
 
 
-SAMPLE_RATE = 16000
-CHANNELS = 1
-SAMPLE_WIDTH = 2
-FFMPEG_STOP_TIMEOUT = 2.0
+from .microphone import (
+    BLOCK_FRAMES, CHANNELS, PCM_HEADER, SAMPLE_RATE, SAMPLE_WIDTH, close_worker, open_worker,
+)
+
+
+def read_pcm(stream):
+    header = stream.read(PCM_HEADER.size)
+    if not header:
+        return None
+    if len(header) != PCM_HEADER.size:
+        raise RuntimeError("MICROPHONE_PIPE_TRUNCATED")
+    tick, size = PCM_HEADER.unpack(header)
+    if not math.isfinite(tick) or not 0 < size <= BLOCK_FRAMES * SAMPLE_WIDTH or size % SAMPLE_WIDTH:
+        raise RuntimeError("MICROPHONE_PCM_INVALID")
+    pcm = stream.read(size)
+    if len(pcm) != size:
+        raise RuntimeError("MICROPHONE_PIPE_TRUNCATED")
+    return tick, pcm
 
 
 def encode_wav(audio: bytes) -> bytes:
@@ -111,7 +126,7 @@ def capture_audio(
     runner=None,
 ):
     """
-    Captura y fragmenta audio RTSP.
+    Captura y fragmenta audio PCM del micrófono local.
 
     seconds:
         Duración limitada en segundos, o None para captura continua.
@@ -166,95 +181,50 @@ def capture_audio(
 
     private_directory(output)
 
-    command = [
-        "ffmpeg",
-        "-nostdin",
-        "-loglevel", "error",
-        "-rtsp_transport", "tcp",
-        "-i", config.stream_url,
-        "-map", "0:a:0",
-        "-vn",
-        *(
-            ["-t", str(seconds)]
-            if seconds is not None
-            else []
-        ),
-        "-af", "aresample=async=1000:first_pts=0",
-        "-ac", "1",
-        "-ar", str(SAMPLE_RATE),
-        "-c:a", "pcm_s16le",
-        "-f", "s16le",
-        "pipe:1",
-    ]
+    root = state_root(config)
+    deadline = getattr(runner, "capture_deadline", None)
+    capture_tick = getattr(runner, "capture_started_tick", time.monotonic())
+    limit_bytes = seconds * bytes_per_second if seconds is not None else None
 
     lock_stream = os.fdopen(open_private(output / ".capture.lock", os.O_CREAT | os.O_RDWR), "r+b")
     try:
         lock_file(lock_stream, blocking=False)
-        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                   creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+        process = open_worker(config, root, getattr(runner, "capture_command_id", None), session_id, deadline)
     except BaseException:
         lock_stream.close()
         raise
 
     capture_finished = threading.Event()
-    pcm_monitor = None
-    pcm_watcher = None
+    close_lock = threading.Lock()
+    pcm_monitor = PCMProgressMonitor(
+        stall_timeout=float(getattr(config, "pcm_stall_timeout", 5.0)),
+        first_audio_timeout=float(getattr(config, "pcm_first_audio_timeout", 15.0)),
+    )
     if runner is not None:
-        pcm_monitor = PCMProgressMonitor(
-            stall_timeout=float(getattr(config, "pcm_stall_timeout", 5.0)),
-            first_audio_timeout=float(getattr(config, "pcm_first_audio_timeout", 15.0)),
-        )
         runner.pcm_progress = pcm_monitor
         runner.pcm_watchdog_fault = None
 
     def stop_process():
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=FFMPEG_STOP_TIMEOUT)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=FFMPEG_STOP_TIMEOUT)
+        with close_lock:
+            return close_worker(process)
 
-    def watch_stop_request():
-        """Detiene FFmpeg ante una solicitud externa."""
-
-        while not capture_finished.wait(0.1):
+    def watch_capture():
+        # Cerrar el micrófono aunque el hilo principal esté escribiendo a disco.
+        while not capture_finished.wait(0.05):
             if stop_event is not None and stop_event.is_set():
-                stop_process()
-                return
-
-    watcher = None
-
-    if stop_event is not None:
-        watcher = threading.Thread(
-            target=watch_stop_request,
-            name="capture-stop-watcher",
-            daemon=True,
-        )
-        watcher.start()
-
-    if pcm_monitor is not None:
-        def watch_pcm_progress():
-            while not capture_finished.wait(0.2):
-                if stop_event is not None and stop_event.is_set():
-                    return
-                if not pcm_monitor.snapshot()["stalled"]:
-                    continue
-                runner.pcm_watchdog_fault = "AGENT_PCM_STALLED"
-                runner.local_end_reason = "AGENT_INTERRUPTED"
+                break
+            if pcm_monitor.snapshot()["stalled"]:
+                if runner is not None:
+                    runner.pcm_watchdog_fault = "AGENT_PCM_STALLED"
+                    runner.local_end_reason = "AGENT_INTERRUPTED"
                 if stop_event is not None:
                     stop_event.set()
-                else:
-                    stop_process()
-                return
+                break
+        if not capture_finished.is_set():
+            stop_process()
 
-        pcm_watcher = threading.Thread(
-            target=watch_pcm_progress,
-            name="pcm-progress-watcher",
-            daemon=True,
-        )
-        pcm_watcher.start()
+    watcher = threading.Thread(target=watch_capture, name="microphone-watch", daemon=True)
+    watcher.start()
 
     buffer = bytearray()
     sequence = 0
@@ -304,8 +274,7 @@ def capture_audio(
             captured_at=fragment_timestamp(sequence),
         )
 
-        if pcm_monitor is not None:
-            pcm_monitor.observe_fragment(sequence)
+        pcm_monitor.observe_fragment(sequence)
 
         if on_fragment_saved is not None:
             on_fragment_saved(metadata)
@@ -314,31 +283,25 @@ def capture_audio(
 
     try:
         while True:
-            block = process.stdout.read(max(2, int(bytes_per_second * min(1.0, getattr(config, "checkpoint_interval", 1.0))) // 2 * 2))
-
-            if not block:
+            packet = read_pcm(process.stdout)
+            if packet is None:
                 break
-
-            block = block[:len(block) - len(block) % SAMPLE_WIDTH]
-            if not block:
-                continue
-            first_block = runner is not None and received_bytes == 0
+            tick, block = packet
+            first_block = received_bytes == 0
             if first_block:
-                # La lectura entrega un bloque ya acumulado en la salida de FFmpeg.
-                acquisition_base = max(captured_at_start, datetime.now(timezone.utc) - timedelta(
-                    seconds=len(block) / bytes_per_second,
-                ))
+                acquisition_base = captured_at_start + timedelta(seconds=max(0, tick - capture_tick))
+            if limit_bytes is not None:
+                block = block[:max(0, limit_bytes - received_bytes)]
             if runner is not None:
                 limits = [x for x in (runner.authorized_end, runner.cut_at) if x is not None]
                 if limits:
                     max_bytes = max(0, int((min(limits) - acquisition_base).total_seconds() * SAMPLE_RATE)) * 2
                     block = block[:max(0, max_bytes - received_bytes)]
-            if first_block and block:
+            if runner is not None and first_block and block:
                 runner.first_audio_at = acquisition_base
                 runner.audio_ready.set()
             received_bytes += len(block)
-            if pcm_monitor is not None and block:
-                pcm_monitor.observe_pcm(block)
+            pcm_monitor.observe_pcm(block)
             offset = 0
             # Un read puede cruzar el límite del WAV (p.ej. checkpoints de 0,7 s).
             # Publicar esa frontera antes de persistir muestras de la siguiente secuencia.
@@ -359,40 +322,37 @@ def capture_audio(
                         checkpoint = open_checkpoint()
                         checkpoint.append(bytes(buffer))
 
-        # Guardar el último fragmento cuando contenga audio nuevo y no solo muestras de solapamiento.
-        if buffer and (
-            sequence == 0 or len(buffer) > overlap_size
-        ):
+            if limit_bytes is not None and received_bytes >= limit_bytes:
+                break
+
+        # Guardar el último fragmento cuando contenga audio nuevo.
+        if buffer and (sequence == 0 or len(buffer) > overlap_size):
             publish_fragment(bytes(buffer))
             if checkpoint is not None:
                 checkpoint.complete()
                 checkpoint = None
 
-        return_code = process.wait()
+        return_code = stop_process()
         if runner is not None and getattr(runner, "pcm_watchdog_fault", None):
             raise RuntimeError(runner.pcm_watchdog_fault)
-
-        if return_code != 0 and not (
-            stop_event is not None and stop_event.is_set()
-        ):
-            raise RuntimeError("FFmpeg terminó con error")
+        if (runner is not None and deadline is not None and time.monotonic() >= deadline
+                and not getattr(runner, "local_end_reason", None)):
+            runner.local_end_reason = "AUTHORIZATION_ENDED"
+        if return_code != 0 and not (stop_event is not None and stop_event.is_set()):
+            raise RuntimeError("MICROPHONE_CAPTURE_FAILED")
+        if received_bytes == 0 and not (stop_event is not None and stop_event.is_set()):
+            raise RuntimeError("MICROPHONE_NO_AUDIO")
 
     finally:
         capture_finished.set()
-        if checkpoint is not None:
-            checkpoint.close()
-        lock_stream.close()
-
-        if pcm_watcher is not None:
-            pcm_watcher.join(timeout=1.0)
-
-        if watcher is not None:
-            watcher.join(timeout=2 * FFMPEG_STOP_TIMEOUT + 1)
-
-        stop_process()
-
-        if process.stdout:
+        try:
+            stop_process()
+        finally:
             process.stdout.close()
+            if checkpoint is not None:
+                checkpoint.close()
+            lock_stream.close()
+            watcher.join(timeout=0.2)
 
     print(f"Total de fragmentos: {sequence}")
 

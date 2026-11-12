@@ -15,7 +15,7 @@ from psycode_agent.backend_client import BackendClient, FragmentUploadError
 
 
 def config(root, **changes):
-    return replace(AgentConfig("box-3", "127.0.0.1", 4455, "synthetic", "rtsp://synthetic", 10, 1,
+    return replace(AgentConfig("box-3", 10, 1,
         backend_url="http://127.0.0.1", agent_token="synthetic", agent_state_root=str(root),
         reserve_bytes=4096, min_free_bytes=1024), **changes)
 
@@ -88,20 +88,15 @@ def test_enospc_during_reservation_keeps_audio(tmp_path, monkeypatch):
     assert pending.read_bytes() == b"synthetic pending"
 
 
-def test_autonomy_counts_overlap_and_observed_obs_rate(tmp_path):
-    tick = [0]
-    recordings = tmp_path / "recordings"
-    recordings.mkdir()
-    recording = recordings / "synthetic.mkv"
-    recording.write_bytes(b"x")
-    guard = StorageGuard(config(tmp_path), clock=lambda: tick[0],
-        disk_usage=lambda p: SimpleNamespace(free=20 * 1024**3))
+def test_autonomy_accounts_for_overlap_and_pending_wav(tmp_path):
+    guard = StorageGuard(config(tmp_path), disk_usage=lambda _: SimpleNamespace(free=20 * 1024**3))
     before = guard.check()
-    tick[0] = 1
-    recording.write_bytes(bytes(1024 * 1024))
+    fragments = tmp_path / "fragments"
+    fragments.mkdir()
+    (fragments / "synthetic.wav").write_bytes(bytes(1024 * 1024))
     after = guard.check()
     assert after["required_wav_bytes"] == 3072000000
-    assert after["recording_bytes_per_second"] > 1000000
+    assert after["wav_bytes"] == 1024 * 1024
     assert after["remaining_seconds"] < before["remaining_seconds"]
 
 

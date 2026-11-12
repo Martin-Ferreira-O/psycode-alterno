@@ -2,14 +2,12 @@
 import json
 import os
 import random
-import shutil
 import sys
 import threading
 import time
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
-from .obs_controller import OBSController
 from urllib.parse import urlsplit
 
 from .agent_loop import AgentLoop
@@ -46,10 +44,10 @@ def validate_config(config):
         if (not url.hostname or url.username or url.password or url.query or url.fragment
                 or not (url.scheme == secure or (url.scheme == local and url.hostname in {"localhost", "127.0.0.1", "::1"}))):
             raise ValueError("SECURE_URL_REQUIRED")
-    if not config.agent_token or not config.stream_url:
+    if not config.agent_token:
         raise ValueError("AGENT_CONFIGURATION_INCOMPLETE")
     if min(config.reconnect_max, config.max_clock_skew, config.min_free_bytes,
-           config.smile_interval, config.smile_timeout, config.recording_retention_days) <= 0:
+           config.smile_interval, config.smile_timeout) <= 0:
         raise ValueError("INVALID_LIMIT")
 
 
@@ -102,116 +100,28 @@ def run(config, stop):
         gate_held = False
         uses_update_gate = getattr(sys, "frozen", False)
 
-        obs_stop = threading.Event()
-        obs_lock = threading.Lock()
-        obs_latest = {"state": "unknown", "sampled_at": None}
-
-        def observed_obs_state():
-            with obs_lock:
-                sample = dict(obs_latest)
-            if (sample["sampled_at"] is None or
-                    time.monotonic() - sample["sampled_at"] > 15):
-                return "unknown"
-            return sample["state"]
+        observations_stop = threading.Event()
 
         def publish_capture_observations():
-            target = (state_root(config) / config.box_id /
-                      "observations" / "current.json")
-            while not obs_stop.is_set():
-                controller = OBSController(config)
-                physical = {
-                    "state": "unavailable",
-                    "recording": None,
-                    "streaming": None,
-                }
-                try:
-                    controller.connect()
-                    status = controller.status()
-                    recording = status["recording"]
-                    streaming = status["streaming"]
-                    if type(recording) is not bool or type(streaming) is not bool:
-                        raise ValueError("AGENT_OBS_STATUS_INVALID")
-                    physical = {
-                        "state": "busy" if recording or streaming else "ready",
-                        "recording": recording,
-                        "streaming": streaming,
-                    }
-                except Exception:
-                    pass
-                finally:
-                    try:
-                        controller.disconnect()
-                    except Exception:
-                        pass
-
-                sampled_at = time.monotonic()
-                observed_at = datetime.now(timezone.utc).isoformat()
-                with obs_lock:
-                    obs_latest.update({
-                        "state": physical["state"],
-                        "sampled_at": sampled_at,
-                    })
-
+            target = state_root(config) / config.box_id / "observations" / "current.json"
+            while not observations_stop.is_set():
                 coordinator = loop.coordinator
-                runner = (
-                    getattr(coordinator, "runner", None)
-                    or getattr(coordinator, "_starting_runner", None)
-                )
-                try:
-                    capture = runner.diagnostics() if runner else None
-                except Exception:
-                    capture = None
-
-                supervisor_state = None
-                supervisor = getattr(runner, "supervisor_session", None)
-                if supervisor is not None:
-                    try:
-                        raw = json.loads(
-                            supervisor.status_path.read_text(encoding="utf-8")
-                        )
-                        supervisor_state = {
-                            key: raw.get(key) for key in (
-                                "stop_state", "stop_reason",
-                                "heartbeat_age_seconds", "observed_at",
-                            )
-                        }
-                    except (OSError, ValueError, TypeError):
-                        pass
-
+                runner = coordinator.runner or coordinator._starting_runner
                 payload = {
                     "version": 1,
                     "box": config.box_id,
-                    "observed_at": observed_at,
-                    "observation_age_seconds": round(
-                        time.monotonic() - sampled_at, 3
-                    ),
-                    "obs": physical,
-                    "capturing": coordinator.session_id is not None,
-                    "capture": capture,
-                    "supervisor": supervisor_state,
+                    "observed_at": datetime.now(timezone.utc).isoformat(),
+                    "capturing": coordinator.capture_in_progress,
+                    "capture": runner.diagnostics() if runner is not None else None,
                 }
-                # Los diagn?sticos simulados pueden contener objetos Mock.
-                if capture is not None:
-                    try:
-                        json.dumps(capture, allow_nan=False)
-                    except (TypeError, ValueError):
-                        payload["capture"] = None
-
-                if obs_stop.is_set():
-                    return
-
                 try:
                     atomic_write_json(target, payload)
                 except (OSError, TypeError, ValueError):
                     pass
+                observations_stop.wait(5)
 
-                obs_stop.wait(5)
-
-        threading.Thread(
-            target=publish_capture_observations,
-            name="capture-observations",
-            daemon=True,
-        ).start()
+        threading.Thread(target=publish_capture_observations,
+                         name="capture-observations", daemon=True).start()
 
         def monitor():
             nonlocal storage_status
@@ -223,35 +133,6 @@ def run(config, stop):
                                       "operational_code": "DISK_LOW"}
                 local_stop = (state_root(config) / "stop.request").exists()
 
-                if (getattr(config, "supervisor_enabled", False)
-                        and loop is not None):
-                    coordinator = loop.coordinator
-                    runner = (
-                        getattr(coordinator, "runner", None)
-                        or getattr(coordinator, "_starting_runner", None)
-                    )
-                    supervisor = getattr(runner, "supervisor_session", None)
-
-                    if (supervisor is not None
-                            and not runner.capture_finished.is_set()):
-                        try:
-                            fault = getattr(runner, "pcm_watchdog_fault", None)
-                            pcm = getattr(runner, "pcm_progress", None)
-
-                            if pcm is not None and pcm.snapshot()["stalled"]:
-                                fault = "AGENT_PCM_STALLED"
-
-                            if fault:
-                                runner.local_end_reason = "AGENT_INTERRUPTED"
-                                runner.stop()
-
-                            if runner.stop_event.is_set():
-                                supervisor.request_stop(capture_fault=fault)
-                            else:
-                                supervisor.pulse()
-                        except (OSError, RuntimeError):
-                            runner.local_end_reason = "AGENT_INTERRUPTED"
-                            runner.stop()
                 # Sólo escritura local: la sincronización vive en el hilo de red.
                 try:
                     code = storage_status.get("operational_code", "")
@@ -263,9 +144,10 @@ def run(config, stop):
                         storage.release_for_close()
                     except OSError:
                         pass
-                    if loop is not None and loop.coordinator.runner is not None:
-                        loop.coordinator.runner.local_end_reason = "DISK_LOW" if storage_status["must_stop"] else "SHUTDOWN"
-                        loop.coordinator.runner.stop()
+                    runner = loop.coordinator.runner or loop.coordinator._starting_runner
+                    if runner is not None:
+                        runner.local_end_reason = "DISK_LOW" if storage_status["must_stop"] else "SHUTDOWN"
+                        runner.stop()
                     if local_stop:
                         stop.set()
                 elif not storage_status.get("reserve_ready", True):
@@ -303,8 +185,6 @@ def run(config, stop):
                         if not negotiated:
                             negotiated = True
                             loop.heartbeat_interval = effective.heartbeat_interval
-                            from .recordings import inventory
-                            inventory(config, cleanup=True)
                             def heartbeats():
                                 while not heartbeat_stop.wait(loop.heartbeat_interval):
                                     try:
@@ -330,7 +210,6 @@ def run(config, stop):
                     pending = len(FragmentStore(state_root(config) / "fragments").pending())
                     if time.monotonic() - getattr(control, "last_status", 0) > 30:
                         control.status(
-                            obs=observed_obs_state(),
                             capturing=loop.coordinator.session_id is not None,
                             pending=pending,
                             free_bytes=storage_status["free_bytes"],
@@ -366,7 +245,7 @@ def run(config, stop):
                     raise
         finally:
             monitor_stop.set()
-            obs_stop.set()
+            observations_stop.set()
             heartbeat_stop.set()
             if smile_check_stop is not None:
                 smile_check_stop.set()

@@ -224,6 +224,12 @@ class WebSocketControl:
     def _validate_ack_record(data, record):
         if record is None or record["session_id"] != data["session_id"]:
             raise ValueError("AGENT_ACK_INVALID")
+        if record.get("error_code"):
+            if (data["success"] or data.get("error_code") != record["error_code"]
+                    or instant(record["occurred_at"]) != instant(data["occurred_at"])
+                    or data.get("last_sequence") is not None):
+                raise ValueError("AGENT_ACK_CONFLICT")
+            return
         if data["success"]:
             if (record["state"] not in {"executed", "acknowledged"}
                     or instant(record["occurred_at"]) != instant(data["occurred_at"])
@@ -240,7 +246,7 @@ class WebSocketControl:
         journal = CommandJournal(state_root(self.config), self.config.box_id)
         record = journal.get(data["command_id"])
         self._validate_ack_record(data, record)
-        if data["success"] and record["state"] in {"executed", "acknowledged"}:
+        if (data["success"] or record.get("error_code")) and record["state"] in {"executed", "acknowledged"}:
             if (instant(record["occurred_at"]) != instant(data["occurred_at"])
                     or record.get("last_sequence") != data.get("last_sequence")):
                 raise RuntimeError("AGENT_ACK_CONFLICT")

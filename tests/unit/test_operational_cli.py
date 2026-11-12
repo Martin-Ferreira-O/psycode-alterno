@@ -16,31 +16,13 @@ from psycode_agent.domain import Command
 
 
 def configuration(tmp_path, monkeypatch, action):
-    config = AgentConfig('box-3', '127.0.0.1', 4455, 'synthetic', 'rtsp://synthetic', 10, 1,
+    config = AgentConfig('box-3', 10, 1,
         agent_state_root=str(tmp_path), backend_url='https://synthetic.example',
         websocket_url='wss://synthetic.example/ws/v1/agents', agent_token='synthetic')
     monkeypatch.setattr(cli.AgentConfig, 'from_env', lambda: config)
     monkeypatch.setattr('sys.argv', ['psycode-agent', action])
     return config
 
-
-@pytest.mark.parametrize('status', [{'recording': True, 'streaming': False},
-                                   {'recording': False, 'streaming': True}, {}])
-def test_cleanup_does_not_remove_recording_without_proven_idle_obs(tmp_path, monkeypatch, status):
-    configuration(tmp_path, monkeypatch, 'cleanup-recordings')
-    root = tmp_path / 'recordings'
-    root.mkdir()
-    recording = root / 'synthetic.mkv'
-    recording.write_bytes(b'synthetic fixture')
-    old = time.time() - 10 * 86400
-    os.utime(recording, (old, old))
-    controller = Mock()
-    controller.status.return_value = status
-    monkeypatch.setattr(cli, 'OBSController', lambda cfg: controller)
-    with pytest.raises(RuntimeError, match='AGENT_OBS_NOT_IDLE'):
-        cli.main()
-    assert recording.exists()
-    controller.disconnect.assert_called_once()
 
 
 def test_retry_uploads_negotiates_v2_before_resetting_attempts(tmp_path, monkeypatch, capsys):
@@ -84,7 +66,7 @@ def test_status_exposes_capture_observations_with_real_age(tmp_path, monkeypatch
     atomic_write_json(target, {
         "box": "box-3", "version": 1,
         "observed_at": (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat(),
-        "obs": {"state": "busy", "recording": True, "streaming": True},
+        "capturing": True,
         "capture": {"capture_state": "active", "pcm_progress": {"samples_received": 10}},
     })
     cli.main()

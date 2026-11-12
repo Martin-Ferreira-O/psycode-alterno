@@ -1,5 +1,9 @@
 # Revisión de funcionamiento y validaciones pendientes
 
+> Este informe corresponde a la integración histórica con OBS. Para la versión
+> con micrófono directo, consulta [Captura local](CAPTURA-LOCAL.md) y
+> [Validación de aceptación en Windows](INSTALACION-WINDOWS.md#validación-de-aceptación-en-windows).
+
 > Actualización documental del 28 de octubre de 2026: el fallo de fixture cruzado
 > descrito en este informe histórico fue corregido después en consultoria-bn
 > (`tests/cross/test_http_integration.py` registra el journal y el ACK de inicio).

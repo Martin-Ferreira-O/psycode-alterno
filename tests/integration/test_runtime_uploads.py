@@ -1,4 +1,4 @@
-"""Runtime real con OBS, PCM y servidor simulados; sin captura institucional."""
+"""Runtime real con PCM y servidor simulados; sin captura institucional."""
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -19,7 +19,7 @@ from psycode_agent.upload_worker import UploadWorker
 
 @pytest.mark.parametrize(("lost_receipt", "frozen"), [(False, False), (True, False), (True, True)])
 def test_runtime_preserves_pending_audio_until_start_receipt(tmp_path, monkeypatch, lost_receipt, frozen):
-    config = AgentConfig("box-3", "127.0.0.1", 4455, "synthetic", "rtsp://synthetic", 10, 1,
+    config = AgentConfig("box-3", 10, 1,
         backend_url="http://127.0.0.1", websocket_url="ws://127.0.0.1/ws/v1/agents",
         agent_token="synthetic", agent_state_root=str(tmp_path), control_tick_interval=.01)
     now = datetime.now(timezone.utc)
@@ -31,8 +31,6 @@ def test_runtime_preserves_pending_audio_until_start_receipt(tmp_path, monkeypat
     calls, errors, ack_calls = [], [], []
     control = Mock(connection=None, _error=None, last_status=0)
     control.commands.side_effect = lambda box: [command] if not ack_calls else []
-    controller = Mock()
-    controller.status.return_value = {"recording": False, "streaming": False}
 
     def open_control():
         control.connection = object()
@@ -79,12 +77,10 @@ def test_runtime_preserves_pending_audio_until_start_receipt(tmp_path, monkeypat
         return UploadWorker(queue, interval_seconds=.01, **kwargs)
 
     monkeypatch.setattr(runtime, "WebSocketControl", lambda cfg: control)
-    monkeypatch.setattr(runtime, "OBSController", lambda cfg: controller)
     monkeypatch.setattr(runtime, "BackendClient", lambda cfg: client)
     monkeypatch.setattr(runtime, "UploadWorker", global_worker)
     monkeypatch.setattr(runtime, "sys", SimpleNamespace(frozen=frozen))
     monkeypatch.setattr(runtime.random, "uniform", lambda *args: 0)
-    monkeypatch.setattr("psycode_agent.session_coordinator.OBSController", lambda cfg: controller)
     monkeypatch.setattr("psycode_agent.capture_runner.BackendClient", lambda cfg: client)
     monkeypatch.setattr("psycode_agent.capture_runner.capture_audio", capture)
 

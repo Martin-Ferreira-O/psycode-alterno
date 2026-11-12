@@ -104,28 +104,3 @@ def test_frozen_launcher_never_uses_python_module_flag_for_main_runtime(tmp_path
     command = application_command('run', tmp_path / 'agent.env')
     assert command[:2] == ['C:/Program Files/Psycode/PsycodeAgent.exe', 'run']
     assert '-m' not in command
-
-
-def test_windows_obs_recovery_never_starts_capture_or_duplicates_running_obs(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-    from psycode_agent import process_supervision as supervision
-    exe = tmp_path / 'obs64.exe'
-    exe.write_bytes(b'synthetic placeholder')
-    env = tmp_path / 'agent.env'
-    env.write_text(f'OBS_EXECUTABLE={exe.as_posix()}\n')
-    monkeypatch.setattr(supervision, 'os', SimpleNamespace(name='nt'))
-    monkeypatch.setattr(supervision, 'process_options', lambda: {})
-    query = Mock(return_value=SimpleNamespace(returncode=0, stdout=b'True\n'))
-    launch = Mock()
-    monkeypatch.setattr(supervision.subprocess, 'run', query)
-    monkeypatch.setattr(supervision.subprocess, 'Popen', launch)
-    supervision.ensure_obs(env)
-    launch.assert_not_called()
-    query.return_value.stdout = b'False\n'
-    supervision.ensure_obs(env)
-    assert launch.call_args.args[0] == [str(exe), '--minimize-to-tray']
-    assert launch.call_args.kwargs['cwd'] == exe.parent
-    launch.reset_mock()
-    query.return_value.returncode = 1
-    supervision.ensure_obs(env)
-    launch.assert_not_called()

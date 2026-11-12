@@ -59,6 +59,9 @@ class CommandJournal:
             instant = datetime.fromisoformat(data[key])
             if instant.tzinfo is None or instant.utcoffset() is None:
                 raise ValueError("AGENT_JOURNAL_INVALID")
+        if "error_code" in data and (data["kind"] != "inicio" or data["state"] == "prepared"
+                                     or data["error_code"] != "AGENT_START_FAILED"):
+            raise ValueError("AGENT_JOURNAL_INVALID")
         if data["state"] != "prepared":
             instant = datetime.fromisoformat(data["occurred_at"])
             if instant.tzinfo is None or instant.utcoffset() is None:
@@ -108,7 +111,7 @@ class CommandJournal:
                 rank = {"prepared": 0, "executed": 1, "acknowledged": 2}
                 if rank[data["state"]] > rank[old["state"]]:
                     if old["state"] != "prepared" and any(old.get(k) != data.get(k)
-                            for k in ("occurred_at", "last_sequence")):
+                            for k in ("occurred_at", "last_sequence", "error_code")):
                         raise ValueError("AGENT_JOURNAL_CONFLICT")
                     durable_replace(path, destination)
                 else:
@@ -148,7 +151,7 @@ class CommandJournal:
 
 
     def prepare(self, command):
-        """Registra la intencion antes de ejecutar OBS."""
+        """Registra la intención antes de abrir el micrófono."""
 
         if command.box != self.root.name:
             raise ValueError("La orden pertenece a otro box")
@@ -192,8 +195,10 @@ class CommandJournal:
         command,
         occurred_at,
         last_sequence=None,
+        *,
+        error_code=None,
     ):
-        """Registra una operacion fisica ya completada."""
+        """Persiste el resultado local que se confirmará al servidor."""
 
         data = self.get(command.command_id)
 
@@ -224,12 +229,16 @@ class CommandJournal:
                 "El inicio no debe declarar last_sequence"
             )
 
+        if error_code is not None and (command.kind != "inicio" or error_code != "AGENT_START_FAILED"):
+            raise ValueError("AGENT_JOURNAL_INVALID")
+
         timestamp = occurred_at.isoformat()
 
         if data["state"] != "prepared":
             if (
                 data["occurred_at"] != timestamp
                 or data["last_sequence"] != last_sequence
+                or data.get("error_code") != error_code
             ):
                 raise ValueError(
                     "La ejecucion ya tiene otros datos registrados"
@@ -240,6 +249,8 @@ class CommandJournal:
         data["state"] = "executed"
         data["occurred_at"] = timestamp
         data["last_sequence"] = last_sequence
+        if error_code is not None:
+            data["error_code"] = error_code
 
         self._write(command.command_id, data)
         return data
@@ -283,6 +294,7 @@ class CommandJournal:
                     and data.get("box") == self.root.name
                     and data.get("session_id") == session_id
                     and data.get("kind") == "inicio"
+                    and not data.get("error_code")
                     and data.get("state") == "acknowledged"):
                 return True
         return False
@@ -300,12 +312,23 @@ class CommandJournal:
                 return True
         return False
 
+    def pending_start_failures(self):
+        from .domain import Command
+
+        for data in self._records():
+            if data.get("error_code") and data["state"] == "executed":
+                command = Command(UUID(data["command_id"]), UUID(data["session_id"]),
+                    data["box"], data["kind"], datetime.fromisoformat(data["scheduled_start"]),
+                    datetime.fromisoformat(data["scheduled_end"]), data.get("audio_chunk_duration"),
+                    data.get("audio_chunk_overlap"))
+                yield command, data
+
     def unresolved_sessions(self):
         """Identifica sesiones persistidas sin una detencion ejecutada."""
 
         records = list(self._records())
 
-        # Una detencion ejecutada indica que OBS fue detenido.
+        # Una detención ejecutada indica que el micrófono ya se cerró.
         completed_sessions = {
             record["session_id"]
             for record in records
@@ -316,7 +339,7 @@ class CommandJournal:
         unresolved = []
 
         for record in records:
-            if record["session_id"] in completed_sessions:
+            if record["session_id"] in completed_sessions or record.get("error_code"):
                 continue
 
             if (

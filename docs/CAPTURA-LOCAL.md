@@ -1,44 +1,43 @@
-# Topología de captura y MediaMTX local
+# Captura de micrófono local
 
-La fuente SCRUM-72 describe OBS → SRT → MediaMTX → RTSP y observó versiones de
-laboratorio Windows 11, OBS 32.2.1, MediaMTX 1.20.1 y FFmpeg 8.0.1. Son antecedentes,
-no versiones verificadas en esta ejecución. No se encontró configuración que
-identifique la ubicación institucional efectiva de MediaMTX.
+El agente captura audio con `sounddevice` y PortAudio. En Windows utiliza
+WASAPI compartido. El dispositivo seleccionado entrega PCM mono de 16 kHz y
+16 bits al fragmentador. El proceso de audio valida el inicio preparado en el
+journal y usa un plazo monotónico. Se cierra ante una detención, al vencer la
+autorización o al perder el canal con el proceso del agente.
 
-El instalador Windows prepara MediaMTX 1.21.3 con una configuración local.
-El supervisor lo inicia al detectar la fuente predeterminada del box, por
-ejemplo `rtsp://127.0.0.1:8554/sala3`. El relay recibe SRT por UDP en
-`127.0.0.1:8890` y entrega RTSP por TCP en `127.0.0.1:8554`. Si ya hay un
-servidor escuchando en el puerto RTSP, el supervisor utiliza la fuente
-configurada sin iniciar otro relay. Para una topología existente con otra
-fuente, configura su URL en **Soporte → Cambiar fuente de audio**.
+## Selección y diagnóstico
 
-## Configurar la emisión SRT de OBS
+1. Conecta el micrófono a la computadora del box e inicia sesión con la cuenta
+   que ejecuta el agente. En Windows, habilita el acceso al micrófono para
+   aplicaciones de escritorio.
+2. En el asistente, abre **Soporte → Cambiar micrófono**. También puedes fijar
+   `AUDIO_INPUT` al nombre exacto mostrado por `psycode-agent diagnose`.
+   Con el valor vacío se usa la entrada predeterminada del sistema.
+3. Ejecuta el diagnóstico para verificar que se detecta la entrada y se admite
+   el formato solicitado. Si el dispositivo configurado desaparece o su nombre
+   coincide con varias entradas, el agente rechaza el inicio hasta corregir
+   la selección.
+4. Con una sesión sintética autorizada en Psycode, comprueba que llegan muestras,
+   el WAV es PCM 16 kHz mono de 16 bits y el envío comienza tras confirmar el
+   inicio. Corta el control WSS y verifica el cierre al final de la ventana.
+   Repite con una detención central, desconexión del micrófono y reinicio local.
 
-Para usar el relay local, abre **Ajustes → Emisión** en OBS Studio. Selecciona
-el servicio **Personalizado**, deja vacía la clave y usa el servidor siguiente.
+La detección enumera dispositivos sin grabar. En Windows, PortAudio viene
+incluido en el instalador. En Linux, si la biblioteca no está disponible, se
+instala con el gestor del sistema, por ejemplo `libportaudio2` en Debian.
 
-```text
-srt://127.0.0.1:8890?streamid=publish:sala3&pkt_size=1316
-```
+## Actualizar desde una instalación con OBS
 
-Cambia `sala3` por `salaN` según el box que muestra el asistente. En el perfil
-de la sala, verifica el micrófono y la pista de audio seleccionada para emitir.
-El agente inicia la emisión y la grabación al recibir una orden autorizada.
-[Guía SRT de OBS](https://obsproject.com/kb/srt-protocol-streaming-guide).
-[Publicación SRT en MediaMTX](https://mediamtx.org/docs/publish/srt).
+Detén el agente anterior y comprueba que terminó su grabación y transmisión
+antes de instalar la nueva versión. Conserva la configuración privada y
+`AGENT_STATE_ROOT`. El agente usa el micrófono predeterminado si aún falta
+`AUDIO_INPUT`. Confirma la selección por box antes de habilitar sesiones.
 
-Comprobación local bajo la cuenta de OBS:
-
-1. Iniciar el agente desde el asistente y comprobar que MediaMTX atienda solo en loopback.
-2. Ejecutar `psycode-agent diagnose` para OBS/ffmpeg/ffprobe.
-3. Con una sesión sintética autorizada por el servidor, verificar pista RTSP,
-   primer audio, muestras WAV 16000/mono/PCM16 y ventana de corte.
-4. Interrumpir WSS, comprobar cierre por plazo y recuperación sin reinicio ciego.
-5. Reiniciar la sesión Windows y verificar permisos, arranque y retención.
-
-La validación de red institucional, cinco boxes y captura real está pendiente.
-No se usa `audio_chunker` como CLI de captura manual durante operación normal.
+Los campos `OBSW_*` y `STREAM_URL` quedan obsoletos. Los journals, ACK, WAV y
+manifiestos se recuperan desde las rutas existentes. Las copias completas
+anteriores quedan bajo la política de retención de la institución. La rama
+`main-obs` conserva el código de la integración anterior.
 
 ## Perfil operativo sin solapamiento
 

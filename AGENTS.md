@@ -4,7 +4,7 @@
 
 Este repositorio contiene el agente local de las computadoras de psicología. El paquete y ejecutable son `psycode-agent`; el módulo es `psycode_agent`. Se instala el mismo código en los boxes 3 a 7, con identidad y estado propios por equipo.
 
-El agente recibe órdenes centrales por WebSocket, controla OBS/FFmpeg, conserva y envía fragmentos por HTTPS y ejecuta Smile en el colector designado. Autorización, agenda consolidada, bases de datos, análisis, alertas y notificaciones pertenecen al servidor central.
+El agente recibe órdenes centrales por WebSocket, captura audio desde el micrófono local, conserva y envía fragmentos por HTTPS y ejecuta Smile en el colector designado. Autorización, agenda consolidada, bases de datos, análisis, alertas y notificaciones pertenecen al servidor central.
 
 No importar `backend`, Django, MongoDB ni proveedores clínicos. No resolver integración con `PYTHONPATH`, enlaces a un checkout hermano o acceso directo a la base central. Ambos repositorios se comunican mediante contratos de red versionados.
 
@@ -27,13 +27,12 @@ Todo el código de producción está en `src/psycode_agent/`:
 - `__main__.py`, `runtime.py`, `config.py`: entrada, ciclo autónomo y configuración.
 - `control.py`, `protocol.py`, `domain.py`: WebSocket, validación y DTO locales.
 - `agent_loop.py`, `session_coordinator.py`: órdenes y coordinación de sesiones.
-- `obs_controller.py`, `capture_runner.py`, `audio_chunker.py`: captura y fragmentación.
+- `microphone.py`, `capture_runner.py`, `audio_chunker.py`: detección, captura y fragmentación.
 - `backend_client.py`, `upload_queue.py`, `upload_worker.py`: transporte HTTPS y envíos.
 - `command_journal.py`, `fragment_store.py`, `filesystem.py`: persistencia y archivos.
 - `smile.py`, `smile_scraper.py`: colector y extractor existente.
-- `recordings.py`: copias completas de OBS y retención.
 
-Las pruebas ordinarias están en `tests/unit`, `tests/contract` y `tests/integration`. `tests/hardware` contiene pruebas optativas. `scripts/` contiene herramientas operativas; `config/` solo ejemplos sin secretos.
+Las pruebas ordinarias están en `tests/unit`, `tests/contract` y `tests/integration`. `scripts/` contiene herramientas operativas; `config/` solo ejemplos sin secretos.
 
 ## Invariantes que deben conservarse
 
@@ -41,11 +40,11 @@ Las pruebas ordinarias están en `tests/unit`, `tests/contract` y `tests/integra
 
 - Solo una orden central vigente destinada al box correcto puede iniciar captura. No agregar un atajo de grabación manual a la CLI operativa.
 - Las órdenes se entregan al menos una vez. Deduplicar por `command_id` y conservar intención, ejecución y confirmación en el journal.
-- Distinguir mensaje recibido, OBS iniciado, audio disponible y ACK persistido por el servidor. Una respuesta de OBS sin audio no demuestra captura sana.
+- Distinguir orden recibida, micrófono abierto, muestras PCM recibidas y ACK persistido por el servidor.
 - Un ACK perdido se reenvía con el mismo contenido aunque la orden ya no aparezca entre las pendientes centrales.
 - Aplicar la ventana autorizada localmente, sin extenderla por reconexiones o cambios del reloj de pared. Una sesión vencida o fallida no se reactiva con respuestas tardías.
 - La red, Smile, los envíos y las esperas de ACK no deben bloquear la detención ni la vigilancia del plazo. Usar esperas acotadas y sincronización explícita.
-- Mantener un único proceso por raíz de estado; no quitar locks para ocultar carreras. Reconciliar journal y OBS tras una interrupción en vez de reiniciar a ciegas.
+- Mantener un único proceso por raíz de estado; no quitar locks para ocultar carreras. Confirmar el cierre del proceso de audio y reconciliar el journal tras una interrupción.
 
 ### Audio, confirmaciones y recuperación
 
@@ -57,7 +56,7 @@ Las pruebas ordinarias están en `tests/unit`, `tests/contract` y `tests/integra
 - `last_sequence` representa la última secuencia generada, incluye pendientes y vale `-1` si no hubo fragmentos. No generar nuevas secuencias después de declararla.
 - El último fragmento parcial debe contener audio nuevo; no emitir un archivo compuesto solo por solapamiento.
 - Separar offsets del WAV de tiempos/muestras de sesión. No usar índices absolutos de sesión para leer dentro de un archivo independiente.
-- Actualizaciones y migraciones conservan journals, ACK pendientes, manifiestos y archivos no aceptados. La retención de copias completas de OBS no se aplica a WAV pendientes.
+- Actualizaciones y migraciones conservan journals, ACK pendientes, manifiestos y archivos no aceptados.
 
 ### Smile y datos
 
@@ -85,13 +84,13 @@ Ejecutar primero las pruebas afectadas. Ampliar a la suite ordinaria cuando camb
 
 ```sh
 uv run --no-sync pytest -q tests/unit/test_runtime_safety.py tests/contract
-uv build --wheel
+uv build
 git diff --check
 ```
 
 El build corresponde a cambios de empaquetado/distribución, no a toda corrección de texto. El grupo `dev` incluye pytest/jsonschema; una instalación con `--no-dev` necesita sincronizar desarrollo antes de ejecutar la suite.
 
-Las pruebas ordinarias no necesitan navegador instalado, OBS real, red institucional ni claves de proveedores. Simular esas dependencias; no consumir créditos. `uv run --no-sync pytest -q tests/hardware` requiere FFmpeg y usa audio sintético. Ejecutar pruebas institucionales o de hardware dentro de una tarea que las autorice y explicar su alcance.
+Las pruebas ordinarias simulan el micrófono, el navegador, la red institucional y los proveedores. Ejecutar pruebas institucionales o de hardware dentro de una tarea que las autorice y explicar su alcance.
 
 No inventar herramientas de lint ni comandos no declarados. Verificar los workflows vigentes en `.github/workflows/`. No afirmar validación Windows/Linux por ejecutar pruebas en macOS.
 
@@ -110,7 +109,7 @@ No hace falta para revisar lógica propia, refactorizar sin cambios de APIs o an
 
 - Resolver la tarea con cambios acotados. Conservar el estilo existente; separar refactors ajenos y cambios funcionales.
 - Avanzar con acciones locales reversibles autorizadas sin pedir confirmación por cada paso. Preguntar cuando falte información que afecte el comportamiento y no pueda deducirse del código o los contratos.
-- No instalar tareas de inicio, lanzar captura real, acceder a Smile institucional, publicar ni desplegar por el solo hecho de que existan scripts. Hacerlo cuando la tarea del usuario lo autorice. No pedir una segunda aprobación para una acción ya autorizada.
+- Instalar tareas de inicio, lanzar captura real, acceder a Smile institucional, publicar o desplegar requiere que la tarea lo autorice. Hacerlo cuando la tarea del usuario lo autorice. No pedir una segunda aprobación para una acción ya autorizada.
 - Mantener configuración privada y estado fuera del checkout. Nunca versionar archivos `.env` reales, audio o reportes institucionales; los fixtures deben ser sintéticos.
 - No modificar el servidor central como efecto lateral de una tarea local. Si un contrato exige cambios de ambos lados, explicar la dependencia y mantener compatibilidad o negociación explícitas.
 - En cambios de comportamiento, probar el fallo real o límite relevante: ACK perdido/demorado, duplicados, desconexión, último fragmento, reinicio y disco lleno. No eliminar cobertura para conseguir una suite verde.

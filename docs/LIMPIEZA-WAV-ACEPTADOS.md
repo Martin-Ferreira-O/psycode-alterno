@@ -21,7 +21,7 @@ original sigue siendo la fuente durable y se vuelve a reconciliar. Un fallo al
 persistir la aceptación conserva los bytes sin borrarlos.
 
 Los archivos nuevos, manifiestos inválidos y WAV sin recibo conservan las
-protecciones y recuperación existentes. Esta limpieza no recorre vídeos de OBS,
+protecciones y recuperación existentes. Esta limpieza no recorre grabaciones completas de instalaciones anteriores,
 archivos ajenos ni estado fuera de la raíz de fragmentos gestionada.
 
 Pruebas con audio sintético: bloqueo de borrado, reinicio sin reenvío, disco lleno

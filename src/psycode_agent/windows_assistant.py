@@ -10,11 +10,12 @@ import threading
 import httpx
 
 from .audio_test import SCENARIOS
+from .microphone import microphone_status
 from .windows_demo_player import show_audio_player
 from .pairing import PairingError
 from .settings_file import read_settings
 from .windows_install import (
-    _pending, _retained_box, _stream_ready, apply, configure_smile, diagnose, import_legacy, maintenance, unlink,
+    _pending, _retained_box, apply, configure_smile, diagnose, import_legacy, maintenance, unlink,
 )
 from .windows_updates import (
     Update, UpdateError, UpdateUnavailable, check_for_update, download_update, installed_for_updates, start_update,
@@ -129,12 +130,12 @@ def create_window(env_file, *, on_update=None):
     linked = False
     recoverable = False
     unreadable = False
-    audio_url = ""
+    audio_input = ""
     smile_source = ""
     controls = []
 
     def load_status(*, refresh_server=False):
-        nonlocal linked, recoverable, unreadable, audio_url, smile_source
+        nonlocal linked, recoverable, unreadable, audio_input, smile_source
         try:
             current = read_settings(env_file)
             unreadable = False
@@ -142,7 +143,7 @@ def create_window(env_file, *, on_update=None):
             current = {}
             unreadable = True
         linked = bool(current.get("PSYCODE_AGENT_TOKEN"))
-        audio_url = current["STREAM_URL"] if _stream_ready(current.get("STREAM_URL")) else ""
+        audio_input = current.get("AUDIO_INPUT") or ""
         smile_source = current.get("SMILE_SOURCE") or ""
         recoverable = _pending(env_file)
         retained = _retained_box(current)
@@ -239,7 +240,7 @@ def create_window(env_file, *, on_update=None):
         report.insert("1.0", message)
         report.config(state="disabled")
 
-    show_report("Ejecuta el diagnóstico para comprobar el inicio automático, OBS, FFmpeg y la protección de los datos.")
+    show_report("Ejecuta el diagnóstico para comprobar el inicio automático, el micrófono y la protección de los datos.")
     support_actions = ttk.Frame(support)
     support_actions.pack(fill="x")
     audio_test_actions = ttk.Frame(support)
@@ -326,13 +327,44 @@ def create_window(env_file, *, on_update=None):
                  refresh_server=True)
 
     def change_audio():
-        url = simpledialog.askstring(
-            "Fuente de audio",
-            "Indica la URL RTSP de este box si MediaMTX utiliza otra dirección. Al aplicar, el agente se reiniciará.",
-            initialvalue=audio_url, parent=window,
-        )
-        if url is not None and url.strip() != audio_url:
-            work(lambda: apply(env_file, stream_override=url.strip()), show_report, "Configurando el audio…")
+        def choose(result):
+            if isinstance(result, str):
+                show_report(result)
+                return
+            if result["state"] == "MICROPHONE_UNAVAILABLE":
+                show_report("No se pudo enumerar los micrófonos. Ejecuta el diagnóstico.")
+                return
+            devices = result["devices"]
+            names = [device["name"] for device in devices]
+            choices = ["Predeterminado de Windows"]
+            inputs = [""]
+            for name in names:
+                if names.count(name) == 1:
+                    choices.append(name)
+                    inputs.append(name)
+            selected = None
+
+            class InputDialog(simpledialog.Dialog):
+                def body(self, parent):
+                    ttk.Label(parent, text="Selecciona el micrófono de la sala. Al aplicar, el agente se reiniciará.").pack()
+                    self.combo = ttk.Combobox(parent, values=choices, state="readonly", width=65)
+                    self.combo.pack(fill="x", pady=8)
+                    if audio_input in inputs:
+                        self.combo.current(inputs.index(audio_input))
+                    return self.combo
+
+                def validate(self):
+                    return self.combo.current() >= 0
+
+                def apply(self):
+                    nonlocal selected
+                    selected = inputs[self.combo.current()]
+
+            InputDialog(window, title="Micrófono de la sala")
+            if selected is not None and selected != audio_input:
+                work(lambda: apply(env_file, audio_input=selected), show_report, "Configurando el micrófono…")
+
+        work(lambda: microphone_status(audio_input), choose, "Buscando micrófonos…", progress_target=show_report)
 
     def test_audio(scenario):
         nonlocal busy
@@ -425,9 +457,9 @@ def create_window(env_file, *, on_update=None):
     audio_test_button.configure(menu=menu)
     audio_test_button.pack(side="left")
     controls.append(audio_test_button)
-    ttk.Label(audio_test_actions, text="Envía el audio incluido al servidor sin usar OBS.",
+    ttk.Label(audio_test_actions, text="Envía el audio incluido al servidor.",
               style="Muted.TLabel").pack(side="left", padx=10)
-    audio_button = button(setup_tools, "Cambiar fuente de audio", change_audio)
+    audio_button = button(setup_tools, "Cambiar micrófono", change_audio)
     smile_button = button(setup_tools, "Importar perfil Smile", import_smile)
     if on_update is not None:
         update_button = button(setup_tools, "Buscar actualización", lambda: check_updates(manual=True))

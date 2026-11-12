@@ -11,12 +11,9 @@ from .settings_file import protected_config, read_settings
 @dataclass(frozen=True)
 class AgentConfig:
     box_id: str
-    obs_host: str
-    obs_port: int
-    obs_password: str
-    stream_url: str
     chunk_duration: int
     chunk_overlap: int
+    audio_input: str = ""
 
     # Configuración de SCRUM-73
     backend_url: str = ""
@@ -34,20 +31,17 @@ class AgentConfig:
     min_free_bytes: int = 100 * 1024 * 1024
     audio_v2: bool = False
     autonomous: bool = True
-    obs_record_dir: str = ""
     smile_source: str = ""
     smile_format: str = "smile.json.v1"
     smile_command: str = ""
     smile_interval: float = 300.0
     smile_timeout: float = 300.0
-    recording_retention_days: int = 7
     autonomy_hours: float = 24.0
     wav_budget_bytes: int = 5 * 1024**3
     reserve_bytes: int = 256 * 1024**2
     warning_hours: float = 4.0
     critical_hours: float = 1.0
     checkpoint_interval: float = 1.0
-    supervisor_enabled: bool = False
 
     @classmethod
     def from_env(cls):
@@ -65,13 +59,6 @@ class AgentConfig:
         if not is_box(box_id):
             raise ValueError(
                 "BOX_ID debe tener formato box-N con N positivo"
-            )
-
-        password = get("OBSW_PASSWORD")
-
-        if not password:
-            raise ValueError(
-                "OBSW_PASSWORD no está configurada"
             )
 
         duration = int(get("CHUNK_DURATION", "60"))
@@ -169,12 +156,6 @@ class AgentConfig:
                 or budget < 32000 * duration / (duration - overlap) * autonomy * 3600):
             raise ValueError("INVALID_STORAGE_POLICY")
 
-        supervisor_flag = get(
-            "SUPERVISOR_ENABLED", "false"
-        ).strip().lower()
-        if supervisor_flag not in {"true", "false"}:
-            raise ValueError("SUPERVISOR_ENABLED_INVALID")
-
         return cls(
             autonomy_hours=autonomy, wav_budget_bytes=budget, reserve_bytes=reserve,
             warning_hours=warning, critical_hours=critical, checkpoint_interval=checkpoint,
@@ -187,13 +168,8 @@ class AgentConfig:
             smile_command=get("SMILE_COMMAND", ""),
             smile_interval=float(get("SMILE_INTERVAL", "300")),
             smile_timeout=float(get("SMILE_TIMEOUT", "300")),
-            recording_retention_days=int(get("RECORDING_RETENTION_DAYS", "7")),
             box_id=box_id,
-            obs_host=get("OBSW_HOST", "127.0.0.1"),
-            obs_port=int(get("OBSW_PORT", "4455")),
-            obs_password=password,
-            obs_record_dir=get("OBSW_RECORD_DIR", "").strip(),
-            stream_url=get("STREAM_URL", ""),
+            audio_input=get("AUDIO_INPUT", "").strip(),
             chunk_duration=duration,
             chunk_overlap=overlap,
             backend_url=backend_url,
@@ -205,13 +181,8 @@ class AgentConfig:
             heartbeat_interval=heartbeat_interval,
             control_max_failures=control_max_failures,
             agent_state_root=str(agent_state_root),
-            supervisor_enabled=(supervisor_flag == "true"),
         )
 
 
 def state_root(config):
     return Path(getattr(config, "agent_state_root", "") or Path.home() / ".psycode" / "capture-agent-state")
-
-
-def local_stream_url(box):
-    return f"rtsp://127.0.0.1:8554/sala{box.removeprefix('box-')}"

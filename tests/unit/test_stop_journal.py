@@ -17,7 +17,6 @@ class StopJournalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             config = SimpleNamespace(box_id="box-5")
             control = Mock()
-            controller = Mock()
             runner = Mock()
             runner.store.last_sequence.return_value = 3
 
@@ -26,7 +25,6 @@ class StopJournalTests(unittest.TestCase):
             coordinator = SessionCoordinator(
                 config=config,
                 control=control,
-                controller=controller,
                 runner_factory=lambda cfg: runner,
                 journal=journal,
             )

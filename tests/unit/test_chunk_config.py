@@ -91,7 +91,7 @@ def test_central_duration_is_session_local(tmp_path, overlap):
     def factory(session_config):
         captured.append(session_config)
         return runner
-    coordinator = SessionCoordinator(cfg, Mock(), controller=Mock(), runner_factory=factory)
+    coordinator = SessionCoordinator(cfg, Mock(), runner_factory=factory)
     now = datetime.now(timezone.utc)
     command = Command(uuid4(), uuid4(), cfg.box_id, "inicio", now - timedelta(seconds=1),
                       now + timedelta(hours=1), 600, overlap)
@@ -113,6 +113,7 @@ def test_central_duration_is_session_local(tmp_path, overlap):
 ])
 def test_long_fragments_keep_new_partial_without_overlap_only_tail(tmp_path, duration, total, overlap, expected):
     import io
+    import time
     from dataclasses import replace
     from datetime import datetime, timezone
     from unittest.mock import Mock, patch
@@ -132,7 +133,9 @@ def test_long_fragments_keep_new_partial_without_overlap_only_tail(tmp_path, dur
         assert temporal["session_end_sample"] == start + len(kwargs["audio"]) // 2
         fragments.append((kwargs["sequence"], len(kwargs["audio"]) / 32000))
         return {}
-    with (patch("psycode_agent.audio_chunker.subprocess.Popen", return_value=process),
+    with (patch("psycode_agent.audio_chunker.open_worker", return_value=process),
+          patch("psycode_agent.audio_chunker.read_pcm",
+                side_effect=lambda stream: (time.monotonic(), pcm) if (pcm := stream.read(32000)) else None),
           patch("psycode_agent.audio_chunker.save_fragment", side_effect=save),
           patch("psycode_agent.recovery.CaptureCheckpoint")):
         capture_audio(cfg, total, uuid4(), datetime.now(timezone.utc))

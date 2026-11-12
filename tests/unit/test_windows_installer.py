@@ -58,7 +58,7 @@ def test_protected_installation_recovers_lost_confirmation(protected_file, monke
     monkeypatch.setenv("PSYCODE_AGENT_TOKEN", "unrelated-token")
     config = AgentConfig.from_env()
     assert config.agent_token == token
-    assert config.obs_password == original["OBSW_PASSWORD"]
+    assert config.audio_input == ""
 
 
 def test_upgrade_preserves_state_and_restarts_only_enabled_task(protected_file, monkeypatch):
@@ -136,7 +136,7 @@ def test_unlink_stops_automatic_start_and_preserves_state_for_relinking(protecte
     fragment.write_bytes(b"pending synthetic bytes")
     values = {
         "BOX_ID": "box-3", "PSYCODE_INTERNAL_BASE_URL": server, "PSYCODE_AGENT_TOKEN": "old-token",
-        "AGENT_STATE_ROOT": str(state), "STREAM_URL": "rtsp://media.example.test/sala3",
+        "AGENT_STATE_ROOT": str(state), "AUDIO_INPUT": "Micrófono sala 3",
         "OBSW_PASSWORD": "synthetic",
     }
     windows_install._save(protected_file, values)
@@ -167,12 +167,9 @@ def test_unlink_stops_automatic_start_and_preserves_state_for_relinking(protecte
     with pytest.raises(pairing.PairingError, match="cambiar de servidor"):
         windows_install.apply(protected_file, "https://other.example.test", "ABCDE")
     with pytest.raises(pairing.PairingError, match="otro box"):
-        windows_install.stage_profile(protected_file, box="box-5", stream="rtsp://media.example.test/sala5")
+        windows_install.stage_profile(protected_file, box="box-5", audio_input="Micrófono sala 5")
 
     monkeypatch.setattr(windows_install, "_quiesce", Mock())
-    monkeypatch.setattr(windows_install, "obs_executable", Mock(return_value=tmp_path / "obs64.exe"))
-    monkeypatch.setattr(windows_install, "capture_bin_dir", Mock(return_value=tmp_path))
-    monkeypatch.setattr(windows_install, "obs_settings", Mock(return_value={}))
     monkeypatch.setattr(windows_install, "_audio_status", Mock(return_value="synthetic"))
     agent = "a3c3ec51-77c7-4d53-aaf9-ea64e54ddf99"
     token = agent + "." + "Z" * 43
@@ -192,7 +189,7 @@ def test_unlink_stops_automatic_start_and_preserves_state_for_relinking(protecte
     start.assert_called_once_with(protected_file)
     installed = settings_file.read_settings(protected_file)
     assert installed["PSYCODE_AGENT_TOKEN"] == token
-    for key in ("BOX_ID", "PSYCODE_INTERNAL_BASE_URL", "AGENT_STATE_ROOT", "STREAM_URL", "OBSW_PASSWORD"):
+    for key in ("BOX_ID", "PSYCODE_INTERNAL_BASE_URL", "AGENT_STATE_ROOT", "AUDIO_INPUT", "OBSW_PASSWORD"):
         assert installed[key] == values[key]
     assert fragment.read_bytes() == b"pending synthetic bytes"
 
@@ -231,9 +228,9 @@ def test_profile_only_imports_smile_credentials_on_designated_collector(protecte
         "OBSW_PASSWORD=other-app\n", encoding="utf-8",
     )
     target = protected_file.with_name("profile.dpapi")
-    parameters = dict(box="box-3", stream="rtsp://media.example.test/sala3", source=source)
+    parameters = dict(box="box-3", audio_input="Micrófono sala 3", source=source)
     windows_install.stage_profile(protected_file, **parameters)
-    assert settings_file.read_settings(target) == {"BOX_ID": "box-3", "STREAM_URL": parameters["stream"]}
+    assert settings_file.read_settings(target) == {"BOX_ID": "box-3", "AUDIO_INPUT": parameters["audio_input"]}
     windows_install.stage_profile(protected_file, **parameters, smile_source="test-collector")
     saved = settings_file.read_settings(target)
     assert saved["SMILE_USER"] == "synthetic"
@@ -248,14 +245,9 @@ def test_profile_only_imports_smile_credentials_on_designated_collector(protecte
 @pytest.mark.parametrize("use_profile", [False, True])
 def test_apply_assigns_box_from_central_and_recovers_audio_settings(protected_file, tmp_path, monkeypatch, use_profile):
     box = "box-3" if use_profile else "box-18"
-    stream = "rtsp://media.example.test:8554/sala3" if use_profile else "rtsp://127.0.0.1:8554/sala18"
+    audio_input = "Micrófono sala 3" if use_profile else ""
     if use_profile:
-        windows_install.stage_profile(protected_file, box=box, stream=stream)
-    monkeypatch.setattr(windows_install, "obs_executable", Mock(return_value=tmp_path / "obs64.exe"))
-    monkeypatch.setattr(windows_install, "capture_bin_dir", Mock(return_value=tmp_path))
-    monkeypatch.setattr(windows_install, "obs_settings", Mock(return_value={
-        "OBSW_HOST": "127.0.0.1", "OBSW_PORT": "4455", "OBSW_PASSWORD": "fixture-only",
-    }))
+        windows_install.stage_profile(protected_file, box=box, audio_input=audio_input)
     monkeypatch.setattr(windows_install, "_powershell", Mock(return_value="False"))
     monkeypatch.setattr(windows_install, "_quiesce", Mock())
     monkeypatch.setattr(windows_install, "_audio_status", Mock(return_value="synthetic"))
@@ -275,56 +267,34 @@ def test_apply_assigns_box_from_central_and_recovers_audio_settings(protected_fi
                 "installation_id": kwargs["json"]["installation_id"], "confirmation_required": True,
             }})
         candidate = protected_file.with_name(".agent.dpapi.candidate")
-        assert stream in settings_file.read_private_text(candidate, protected=True)
+        assert audio_input in settings_file.read_private_text(candidate, protected=True)
         return confirm(**kwargs)
 
     monkeypatch.setattr(pairing.httpx, "post", post)
     with pytest.raises(pairing.PairingError):
         windows_install.apply(protected_file, "https://example.test", "ABCDE")
     start.assert_not_called()
-    assert settings_file.read_settings(protected_file).get("STREAM_URL") == (stream if use_profile else None)
+    assert settings_file.read_settings(protected_file).get("AUDIO_INPUT") == (audio_input if use_profile else None)
     assert not protected_file.with_name("profile.dpapi").exists()
     windows_install.apply(protected_file, recover=True)
     start.assert_called_once_with(protected_file)
     assert confirm.call_args_list[0] == confirm.call_args_list[1]
     installed = settings_file.read_settings(protected_file)
     assert installed["BOX_ID"] == box
-    assert installed["STREAM_URL"] == stream
+    assert (installed.get("AUDIO_INPUT") or "") == audio_input
 
-    replacement = "rtsp://other-media.example.test:8554/" + box
-    windows_install.apply(protected_file, stream_override=replacement)
+    replacement = "Micrófono USB " + box
+    monkeypatch.setattr(windows_install, "microphone_status", lambda name: {"state": "ready", "selected": name})
+    windows_install.apply(protected_file, audio_input=replacement)
     updated = settings_file.read_settings(protected_file)
-    assert updated["STREAM_URL"] == replacement
+    assert updated["AUDIO_INPUT"] == replacement
     assert updated["PSYCODE_AGENT_TOKEN"] == installed["PSYCODE_AGENT_TOKEN"]
     assert updated["AGENT_STATE_ROOT"] == installed["AGENT_STATE_ROOT"]
     assert confirm.call_count == 2
 
 
-def test_audio_diagnostic_only_checks_the_configured_tcp_endpoint(monkeypatch):
-    connect = Mock(side_effect=ConnectionRefusedError())
-    monkeypatch.setattr(windows_install.socket, "create_connection", connect)
-    assert "asignará" in windows_install._audio_status("")
-    connect.assert_not_called()
-    assert "no responde" in windows_install._audio_status("rtsp://127.0.0.1:8554/sala3")
-    connect.assert_called_once_with(("127.0.0.1", 8554), timeout=2)
-
-
-def test_obs_sets_up_secure_websocket_and_preserves_existing_settings(tmp_path, monkeypatch):
-    import json
-
-    from psycode_agent.windows_dependencies import obs_settings
-
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-    executable = tmp_path / "obs" / "bin" / "64bit" / "obs64.exe"
-    path = tmp_path / "obs-studio" / "plugin_config" / "obs-websocket" / "config.json"
-    connection = obs_settings({}, executable, is_running=lambda _: False)
-    settings = json.loads(path.read_text(encoding="utf-8"))
-    assert settings["server_enabled"] is settings["auth_required"] is True
-    assert settings["server_password"] == connection["OBSW_PASSWORD"]
-    assert len(settings["server_password"]) >= 24
-    assert obs_settings({}, executable, is_running=lambda _: True) == connection
-    settings["server_enabled"] = False
-    path.write_text(json.dumps(settings), encoding="utf-8")
-    with pytest.raises(pairing.PairingError, match="Cierra OBS Studio"):
-        obs_settings({}, executable, is_running=lambda _: True)
-    assert json.loads(path.read_text(encoding="utf-8")) == settings
+def test_audio_diagnostic_enumerates_the_configured_input(monkeypatch):
+    probe = Mock(return_value={"state": "ready", "selected": "Micrófono USB"})
+    monkeypatch.setattr(windows_install, "microphone_status", probe)
+    assert "Micrófono USB" in windows_install._audio_status("Micrófono USB")
+    probe.assert_called_once_with("Micrófono USB")

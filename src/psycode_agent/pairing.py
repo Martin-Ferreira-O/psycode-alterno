@@ -74,7 +74,7 @@ class _InstallationRejected(PairingError):
     pass
 
 
-def pair(*, server, code, env_file, automatic_audio=False):
+def pair(*, server, code, env_file, validate_settings=False):
     _validate_server(server)
     code = code.strip().upper()
     if not re.fullmatch(r'[A-HJ-NP-Z2-9]{5}', code):
@@ -91,8 +91,8 @@ def pair(*, server, code, env_file, automatic_audio=False):
                 'version': 2, 'server': server.rstrip('/'), 'code': code,
                 'installation_id': str(uuid4()), 'secret': secrets.token_urlsafe(32),
             }
-            if automatic_audio:
-                saved['automatic_audio'] = True
+            if validate_settings:
+                saved['validate_settings'] = True
             write_private_text(intent, json.dumps(saved), protected=protected)
         return _resume(target, intent, candidate)
 
@@ -140,12 +140,10 @@ def _resume(target, intent, candidate):
         # Publicar primero la configuración candidata con bytes y permisos durables.
         updates = {'BOX_ID': saved['box'], 'PSYCODE_INTERNAL_BASE_URL': saved['server'], 'PSYCODE_AGENT_TOKEN': token,
                    'PSYCODE_WEBSOCKET_URL': saved['server'].replace('https://', 'wss://', 1) + '/ws/v1/agents'}
-        if saved.get('automatic_audio'):
-            from .config import AgentConfig, local_stream_url
+        if saved.get('validate_settings') or saved.get('automatic_audio'):
+            from .config import AgentConfig
             from .runtime import validate_config
 
-            if not old.get('STREAM_URL'):
-                updates['STREAM_URL'] = local_stream_url(saved['box'])
             validate_config(AgentConfig.from_values({**old, **updates}))
         if protected:
             write_private_text(candidate, with_settings(original, updates), protected=True)

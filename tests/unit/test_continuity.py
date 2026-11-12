@@ -24,7 +24,7 @@ from psycode_agent.upload_worker import UploadWorker
 
 
 def config(root):
-    return AgentConfig("box-3", "127.0.0.1", 4455, "synthetic", "rtsp://synthetic", 10, 1,
+    return AgentConfig("box-3", 10, 1,
         backend_url="http://127.0.0.1", websocket_url="ws://127.0.0.1/ws/v1/agents",
         agent_token="synthetic", agent_state_root=str(root), reserve_bytes=1024,
         control_tick_interval=.001, control_max_failures=2)
@@ -100,7 +100,7 @@ def test_transient_retry_beyond_request_limit_preserves_identity(tmp_path):
 def test_next_authorized_session_starts_while_stop_receipt_is_lost(tmp_path):
     cfg = replace(config(tmp_path), autonomous=False)
     journal = CommandJournal(tmp_path, cfg.box_id)
-    control, controller = Mock(), Mock()
+    control = Mock()
     runners = []
     class Runner:
         def __init__(self):
@@ -119,7 +119,7 @@ def test_next_authorized_session_starts_while_stop_receipt_is_lost(tmp_path):
         runner = Runner()
         runners.append(runner)
         return runner
-    coordinator = SessionCoordinator(cfg, control, controller=controller, runner_factory=factory, journal=journal)
+    coordinator = SessionCoordinator(cfg, control, runner_factory=factory, journal=journal)
     now = datetime.now(timezone.utc)
     first = Command(uuid4(), uuid4(), cfg.box_id, "inicio", now-timedelta(seconds=1), now+timedelta(minutes=5))
     cut = Command(uuid4(), first.session_id, cfg.box_id, "detencion", first.scheduled_start, now)
@@ -170,7 +170,7 @@ def test_capture_error_recovers_before_declaring_last_sequence(tmp_path):
     store.recover_session.return_value = {"busy": 0}
     store.last_sequence.return_value = 4
     runner = SimpleNamespace(store=store, cut_at=None, authorized_end=None)
-    coordinator = SessionCoordinator(cfg, Mock(), controller=Mock(), journal=journal)
+    coordinator = SessionCoordinator(cfg, Mock(), journal=journal)
     local = coordinator._local_end(sid, runner)
     assert local["final_sequence"] == 4
     assert store.mock_calls[:2] == [(("recover_session"), (sid,), {}), (("last_sequence"), (sid,), {})]
@@ -225,8 +225,6 @@ def test_runtime_low_disk_blocks_new_capture_but_runs_recovery_and_uploader(tmp_
         stop.set()
         return [command]
     control.commands.side_effect = commands
-    controller = Mock()
-    controller.status.return_value = {"recording": False, "streaming": False}
     guard = Mock()
     guard.check.return_value = {"must_stop": True, "free_bytes": 10, "operational_code": "DISK_LOW"}
     uploader = Mock(failure=None)
@@ -234,29 +232,23 @@ def test_runtime_low_disk_blocks_new_capture_but_runs_recovery_and_uploader(tmp_
     monkeypatch.setattr(runtime, "StorageGuard", lambda cfg: guard)
     monkeypatch.setattr(runtime, "UploadWorker", lambda *args, **kwargs: uploader)
     monkeypatch.setattr(runtime, "ConnectivityJournal", lambda cfg: Mock())
-    monkeypatch.setattr("psycode_agent.session_coordinator.OBSController", lambda cfg: controller)
     runtime.run(cfg, stop)
-    controller.status.assert_called_once()
-    controller.start_capture.assert_not_called()
+
+
     uploader.start.assert_called_once()
     guard.release_for_close.assert_called()
     assert control.acknowledge.call_args.kwargs["success"] is False
 
 
-def test_restart_stops_owned_obs_before_waiting_for_wss(tmp_path, monkeypatch):
+def test_restart_recovers_audio_before_waiting_for_wss(tmp_path, monkeypatch):
     cfg = config(tmp_path)
     sid = uuid4()
     start_record(cfg, sid)
     stop = threading.Event()
-    controller = Mock()
-    controller.status.side_effect = [
-        {"recording": True, "streaming": True},
-        {"recording": False, "streaming": False}]
     control = Mock(connection=None, _error=None)
     attempts = []
     def disconnected():
         attempts.append(1)
-        assert controller.stop_capture.call_count == 1
         assert SessionState(cfg).get(sid)["final_sequence"] == -1
         if len(attempts) == 4:
             stop.set()
@@ -267,10 +259,9 @@ def test_restart_stops_owned_obs_before_waiting_for_wss(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime, "UploadWorker", lambda *args, **kwargs: uploader)
     monkeypatch.setattr(runtime, "ConnectivityJournal", lambda cfg: Mock())
     monkeypatch.setattr(runtime.random, "uniform", lambda *args: 0)
-    monkeypatch.setattr("psycode_agent.session_coordinator.OBSController", lambda cfg: controller)
     runtime.run(cfg, stop)
     assert len(attempts) == 4
-    controller.start_capture.assert_not_called()
+
     uploader.start.assert_called_once()
 
 

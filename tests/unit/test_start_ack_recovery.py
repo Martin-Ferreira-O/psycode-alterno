@@ -11,10 +11,9 @@ from psycode_agent.session_coordinator import SessionCoordinator
 
 class StartAcknowledgementRecoveryTests(unittest.TestCase):
 
-    def test_no_reinicia_obs_si_se_pierde_confirmacion(self):
+    def test_no_reabre_microfono_si_se_pierde_confirmacion(self):
         config = SimpleNamespace(box_id="box-5")
         control = Mock()
-        controller = Mock()
         runner = Mock()
         runner.store.last_sequence.return_value = -1
 
@@ -28,7 +27,6 @@ class StartAcknowledgementRecoveryTests(unittest.TestCase):
         coordinator = SessionCoordinator(
             config=config,
             control=control,
-            controller=controller,
             runner_factory=lambda cfg: runner,
         )
 
@@ -49,7 +47,8 @@ class StartAcknowledgementRecoveryTests(unittest.TestCase):
         coordinator.handle_command(command)
 
         # No debe volver a ejecutar fisicamente el inicio.
-        controller.start_capture.assert_called_once()
+        coordinator.thread.join(timeout=1)
+        runner.run.assert_called_once()
 
         # Ambos intentos deben conservar el mismo instante real.
         calls = control.acknowledge.call_args_list

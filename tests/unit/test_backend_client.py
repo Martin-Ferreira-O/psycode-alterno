@@ -23,10 +23,10 @@ class BackendClientTests(unittest.TestCase):
         # Configuración simulada. No utiliza credenciales reales.
         self.config = AgentConfig(
             box_id="box-5",
-            obs_host="127.0.0.1",
-            obs_port=4455,
-            obs_password="test",
-            stream_url="rtsp://localhost/test",
+
+
+
+
             chunk_duration=10,
             chunk_overlap=1,
             backend_url="http://localhost:8000",
