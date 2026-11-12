@@ -49,76 +49,47 @@ class StartRecoveryTests(unittest.TestCase):
             occurred_at=datetime.now(timezone.utc),
         )
 
-    def assert_no_capture_started(self):
-
+    def test_inicio_preparado_se_cierra_sin_reabrir_microfono(self):
+        coordinator = self.coordinator()
+        coordinator.handle_command(self.command)
         self.runner_factory.assert_not_called()
-        self.control.acknowledge.assert_not_called()
-
-    def test_inicio_preparado_requiere_reconciliacion(self):
-        coordinator = self.coordinator()
-
-        with self.assertRaisesRegex(RuntimeError, "reconciliacion"):
-            coordinator.handle_command(self.command)
-
         self.control.interrupted.assert_not_called()
-        self.assert_no_capture_started()
+        self.assertFalse(self.journal.start_confirmed(self.command.session_id))
+        self.assertEqual(self.control.acknowledge.call_args.kwargs["error_code"], "AGENT_START_FAILED")
 
-    def test_inicio_ejecutado_reporta_interrupcion(self):
+    def test_inicio_ejecutado_reenvia_evidencia_y_conserva_fin_fisico(self):
         self.mark_executed()
+        original = self.journal.get(self.command.command_id)["occurred_at"]
         coordinator = self.coordinator()
-
-        with self.assertRaisesRegex(RuntimeError, "CaptureRunner"):
-            coordinator.handle_command(self.command)
-
-        self.control.interrupted.assert_called_once_with(
-            "box-5",
-            self.command.session_id,
-            error_code="AGENT_INTERRUPTED",
-        )
-
-        self.assert_no_capture_started()
+        for _ in range(2):
+            self.assertEqual(coordinator.handle_command(self.command), self.command.session_id)
+        self.runner_factory.assert_not_called()
+        self.control.interrupted.assert_not_called()
+        self.control.acknowledge.assert_called_once_with(
+            "box-5", self.command.command_id, occurred_at=datetime.fromisoformat(original))
+        self.assertTrue(self.journal.start_confirmed(self.command.session_id))
+        self.assertEqual(coordinator.local_state.get(self.command.session_id)["reason_code"], "RECOVERY_STOPPED")
 
     def test_inicio_confirmado_no_se_ejecuta_otra_vez(self):
         self.mark_executed()
         self.journal.mark_acknowledged(self.command)
-
         coordinator = self.coordinator()
+        self.assertEqual(coordinator.handle_command(self.command), self.command.session_id)
+        self.control.acknowledge.assert_not_called()
+        self.control.interrupted.assert_not_called()
+        self.runner_factory.assert_not_called()
 
-        with self.assertRaises(RuntimeError):
-            coordinator.handle_command(self.command)
-
-        self.control.interrupted.assert_called_once()
-        self.assert_no_capture_started()
-
-    def test_no_duplica_notificacion_en_mismo_proceso(self):
+    def test_reintenta_el_mismo_ack_si_falla_transporte(self):
         self.mark_executed()
+        self.control.acknowledge.side_effect = [TimeoutError("Backend no disponible"), None]
         coordinator = self.coordinator()
-
-        for _ in range(2):
-            with self.assertRaises(RuntimeError):
-                coordinator.handle_command(self.command)
-
-        self.control.interrupted.assert_called_once()
-        self.assert_no_capture_started()
-
-    def test_reintenta_notificacion_si_falla_transporte(self):
-        self.mark_executed()
-
-        self.control.interrupted.side_effect = [
-            TimeoutError("Backend no disponible"),
-            None,
-        ]
-
-        coordinator = self.coordinator()
-
         with self.assertRaises(TimeoutError):
             coordinator.handle_command(self.command)
-
-        with self.assertRaises(RuntimeError):
-            coordinator.handle_command(self.command)
-
-        self.assertEqual(self.control.interrupted.call_count, 2)
-        self.assert_no_capture_started()
+        self.assertFalse(self.journal.start_confirmed(self.command.session_id))
+        coordinator.handle_command(self.command)
+        first, second = self.control.acknowledge.call_args_list
+        self.assertEqual(first, second)
+        self.runner_factory.assert_not_called()
 
 
 if __name__ == "__main__":

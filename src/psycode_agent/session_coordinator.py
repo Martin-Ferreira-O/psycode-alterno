@@ -4,7 +4,9 @@
 from dataclasses import replace
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
+from .control import AckRejected
 
 from psycode_agent.domain import Command
 
@@ -17,6 +19,10 @@ from .microphone import wait_until_idle
 
 class StopCaptureError(RuntimeError):
     """Una detención fallida puede reintentarse con la misma orden."""
+
+
+class StaleCommand(RuntimeError):
+    """La orden ya no puede abrir el micrófono."""
 
 
 class SessionCoordinator:
@@ -53,7 +59,6 @@ class SessionCoordinator:
         self._completed_commands = {}
         self._pending_start = None
         self._pending_confirmation = None
-        self._reported_recovered_starts = set()
         self._deadline = None
         self._deadline_timer = None
         self._early_thread = None
@@ -61,6 +66,13 @@ class SessionCoordinator:
         self._starting_session = None
         self._capture_state_lock = threading.RLock()
         self._stopped_sessions = set()
+        self.start_allowed = lambda: True
+        self._unknown_stops = {}
+
+    @property
+    def has_control_intervention(self):
+        folder = self.state_root / self.config.box_id / "ack-outbox" / "intervention"
+        return bool(self._unknown_stops) or next(folder.glob("*.json"), None) is not None
 
     @property
     def capture_in_progress(self):
@@ -87,7 +99,14 @@ class SessionCoordinator:
         except FragmentStoreError:
             # La evidencia de cierre físico existe aunque el final requiera revisión.
             final_sequence = None
-        ended_at = datetime.fromisoformat(existing["capture_ended_at"]) if existing else self._now()
+        if existing:
+            ended_at = datetime.fromisoformat(existing["capture_ended_at"])
+        elif (runner is not None and type(getattr(runner, "capture_started_tick", None)) in (int, float)
+              and getattr(self.config, "autonomous", False)):
+            ended_at = runner.capture_started_at + timedelta(
+                seconds=max(0, time.monotonic() - runner.capture_started_tick))
+        else:
+            ended_at = self._now()
         if self.local_state is not None:
             return self.local_state.record(session_id, ended_at, final_sequence, reason_code)
         return {"capture_ended_at": ended_at.isoformat(), "final_sequence": final_sequence}
@@ -231,8 +250,6 @@ class SessionCoordinator:
                 if self.session_id == command.session_id or self._starting_session == command.session_id:
                     runner = self.runner or self._starting_runner
                     thread = self.thread or self._early_thread
-                elif self.session_id is not None or self._starting_session is not None:
-                    raise RuntimeError("La orden no corresponde a la sesion activa")
                 else:
                     runner = thread = None
             if runner is None:
@@ -245,11 +262,29 @@ class SessionCoordinator:
     def retry_pending_confirmation(self):
         """Reintenta el ACK aunque el backend ya no reentregue la orden."""
         for command, saved in tuple(self._pending_start_failures.values()):
-            self._confirm_start_failure(command, saved)
+            try:
+                self._confirm_start_failure(command, saved)
+            except AckRejected as exc:
+                if not exc.recoverable:
+                    self._pending_start_failures.pop(command.command_id, None)
         for command, local in tuple(self._pending_stop_confirmations.values()):
-            self._send_stop_confirmation(command, local)
+            try:
+                self._send_stop_confirmation(command, local)
+            except AckRejected as exc:
+                if not exc.recoverable:
+                    self._pending_stop_confirmations.pop(command.command_id, None)
+        for cid, (command, retry_at) in tuple(self._unknown_stops.items()):
+            if time.monotonic() >= retry_at:
+                self._unknown_stops.pop(cid, None)
+                try:
+                    self._stop_orphan(command)
+                except AckRejected:
+                    pass
         if self._pending_confirmation is not None:
-            self.handle_command(self._pending_confirmation)
+            try:
+                self.handle_command(self._pending_confirmation)
+            except (AckRejected, StaleCommand):
+                pass
 
     def _confirm_start_failure(self, command, saved):
         if self.journal is not None:
@@ -263,7 +298,11 @@ class SessionCoordinator:
         self._completed_commands[command.command_id] = None
 
     def reject_start(self, command):
-        occurred_at = self._now()
+        tick = time.monotonic()
+        command_clock = getattr(type(self.control), "command_clock", None)
+        reference = getattr(self.control, "clock_reference", None)
+        occurred_at = (command_clock(self.control, command, tick)[0]
+                       if command_clock and reference is not None else self._now())
         if self.journal is not None:
             saved = self.journal.prepare(command)
             if saved["state"] == "prepared":
@@ -282,11 +321,11 @@ class SessionCoordinator:
         if self._pending_start is None and (
                 command.session_id in self._stopped_sessions
                 or (self.journal is not None and self.journal.stop_requested(command.session_id))):
-            raise RuntimeError("AGENT_SESSION_STOPPED")
+            raise StaleCommand("AGENT_SESSION_STOPPED")
 
         if self.session_id is not None or (
                 self._starting_session is not None and self._starting_session != command.session_id):
-            raise RuntimeError("Ya existe una sesion en el agente")
+            raise StaleCommand("Ya existe una sesion en el agente")
 
         if self._pending_start is not None:
             pending_id, pending_session, started_at, runner = (
@@ -297,18 +336,25 @@ class SessionCoordinator:
                 pending_id != command.command_id
                 or pending_session != command.session_id
             ):
-                raise RuntimeError(
+                raise StaleCommand(
                     "Existe otra orden de inicio pendiente de confirmacion"
                 )
 
         else:
-            now = self._now()
+            authorize = getattr(type(self.control), "authorize_start", None)
+            if (authorize is not None and self.control.connection is not None
+                    and not authorize(self.control, command)):
+                raise StaleCommand("AGENT_COMMAND_REVOKED")
             accepted_tick = time.monotonic()
-
-            if not command.scheduled_start <= now < command.scheduled_end:
-                raise RuntimeError(
-                    "Inicio fuera de la ventana autorizada"
-                )
+            command_clock = getattr(type(self.control), "command_clock", None)
+            if command_clock is not None and (self.control.connection is not None
+                    or getattr(self.control, "stop_event", None) is not None):
+                now, latest = command_clock(self.control, command, accepted_tick)
+            else:
+                now = latest = self._now()
+            latest = max(now, latest)
+            if not self.start_allowed() or not command.scheduled_start <= now <= latest < command.scheduled_end:
+                raise StaleCommand("Inicio fuera de la ventana autorizada")
 
             if command.audio_chunk_overlap is not None and (
                     command.audio_chunk_duration is None or type(command.audio_chunk_overlap) is not int
@@ -334,15 +380,16 @@ class SessionCoordinator:
             runner.capture_command_id = command.command_id
             runner.capture_started_at = now
             runner.capture_started_tick = accepted_tick
-            self._deadline = accepted_tick + (command.scheduled_end - now).total_seconds()
+            self._deadline = accepted_tick + (command.scheduled_end - latest).total_seconds()
             runner.capture_deadline = self._deadline
+            runner.capture_clock = (accepted_tick, now, latest)
             runner.authorized_end = command.scheduled_end
             with self._capture_state_lock:
-                stopped = command.session_id in self._stopped_sessions
+                stopped = command.session_id in self._stopped_sessions or not self.start_allowed()
                 if not stopped:
                     self._starting_runner, self._starting_session = runner, command.session_id
             if stopped:
-                return self.reject_start(command)
+                raise StaleCommand("AGENT_SESSION_STOPPED")
 
             if getattr(self.config, "autonomous", False):
                 def expire():
@@ -357,6 +404,10 @@ class SessionCoordinator:
 
                 def early_capture():
                     try:
+                        with self._capture_state_lock:
+                            if (not self.start_allowed() or command.session_id in self._stopped_sessions):
+                                runner.stop()
+                                return
                         runner.run(command.session_id, runner.capture_started_at)
                     except Exception as exc:
                         self.capture_error = exc
@@ -401,12 +452,17 @@ class SessionCoordinator:
 
         # Confirmar el inicio con SCRUM-71.
         self._pending_confirmation = command
-        self.control.acknowledge(
-            self.config.box_id,
-            command.command_id,
-            success=True,
-            occurred_at=started_at,
-        )
+        try:
+            self.control.acknowledge(self.config.box_id, command.command_id,
+                                     success=True, occurred_at=started_at)
+        except AckRejected as exc:
+            if not exc.recoverable:
+                runner.local_end_reason = "AGENT_INTERRUPTED"
+                runner.stop()
+                self._pending_start = None
+                self._pending_confirmation = None
+                self._completed_commands[command.command_id] = None
+            raise
 
         # Guardar la confirmacion en el registro persistente.
         if self.journal is not None:
@@ -414,6 +470,8 @@ class SessionCoordinator:
 
         with self._capture_state_lock:
             if getattr(self.config, "autonomous", False):
+                if not self.start_allowed():
+                    runner.stop()
                 if (runner.stop_event.is_set() or runner.capture_finished.is_set()
                         or self.capture_error is not None or time.monotonic() >= self._deadline):
                     # Confirmar tarde habilita recuperar pendientes, nunca reinicia audio.
@@ -506,6 +564,7 @@ class SessionCoordinator:
         self._release_capture(command.session_id)
         last = local["final_sequence"]
         if last is None:
+            self._unknown_stops[command.command_id] = (command, time.monotonic() + 2)
             return None
         if self.journal is not None:
             self.journal.mark_executed(command,
@@ -517,14 +576,21 @@ class SessionCoordinator:
         if self.journal is None:
             raise RuntimeError("AGENT_RECOVERY_REQUIRED")
         self.journal.prepare(command)
+        if not self.journal.has_start(command.session_id):
+            # Una raíz nueva no puede afirmar que la instalación anterior generó cero WAV.
+            self._unknown_stops.setdefault(command.command_id, (command, time.monotonic() + 10))
+            return None
         local = self.local_state.get(command.session_id)
-        if local is None:
-            if self.session_id is not None:
-                raise RuntimeError("AGENT_SESSION_CONFLICT")
+        if local is None or local["final_sequence"] is None:
+            if self.capture_in_progress:
+                self._unknown_stops.setdefault(command.command_id, (command, time.monotonic() + 2))
+                return None
             wait_until_idle(self.state_root)
             local = self._local_end(command.session_id)
         if local["final_sequence"] is None:
+            self._unknown_stops[command.command_id] = (command, time.monotonic() + 2)
             return None
+        self._unknown_stops.pop(command.command_id, None)
         self.journal.mark_executed(command,
             datetime.fromisoformat(local["capture_ended_at"]), local["final_sequence"])
         self._pending_stop_confirmations[command.command_id] = (command, local)
@@ -560,29 +626,17 @@ class SessionCoordinator:
         ):
             raise ValueError("Los datos de la orden no coinciden")
 
+        wait_until_idle(self.state_root)
+        self._local_end(command.session_id, reason_code="RECOVERY_STOPPED")
         if saved["state"] == "prepared":
-            raise RuntimeError(
-                "Inicio preparado: requiere reconciliacion manual"
-            )
-
-        if saved["state"] not in ("executed", "acknowledged"):
-            raise ValueError("Estado persistido desconocido")
-
-        # El proceso reiniciado no conserva el CaptureRunner anterior.
-        if command.command_id not in self._reported_recovered_starts:
-            self.control.interrupted(
-                self.config.box_id,
-                command.session_id,
-                error_code="AGENT_INTERRUPTED",
-            )
-
-            self._reported_recovered_starts.add(command.command_id)
-
-        raise RuntimeError(
-            "Inicio recuperado sin CaptureRunner activo: "
-            "requiere reconciliacion manual"
-        )
-
+            # No hay primera muestra durable: cerrar sin volver a abrir.
+            return self.reject_start(command)
+        if saved["state"] == "executed":
+            self.control.acknowledge(self.config.box_id, command.command_id,
+                occurred_at=datetime.fromisoformat(saved["occurred_at"]))
+            self.journal.mark_acknowledged(command)
+        self._completed_commands[command.command_id] = command.session_id
+        return command.session_id
 
     def recover_stop_confirmation(self, command: Command):
         """Recupera la confirmacion de una detencion ya ejecutada."""
@@ -676,23 +730,16 @@ class SessionCoordinator:
     def heartbeat(self):
         """Informa actividad mediante el adaptador de SCRUM-71."""
 
-        if self.session_id is None:
-            raise RuntimeError("No existe una sesion activa")
-
-        if self.capture_error is not None:
+        with self._capture_state_lock:
+            session_id = self.session_id
+            error = self.capture_error
+        if session_id is None:
+            return None
+        if error is not None:
             if not self._interruption_reported:
-                self.control.interrupted(
-                    self.config.box_id,
-                    self.session_id,
-                    error_code="AGENT_INTERRUPTED",
-                )
+                self.control.interrupted(self.config.box_id, session_id, error_code="AGENT_INTERRUPTED")
                 self._interruption_reported = True
-
-            raise RuntimeError(
-                "La captura termino con un fallo tecnico"
-            ) from self.capture_error
-
-        return self.control.heartbeat(
-            self.config.box_id,
-            self.session_id,
-        )
+            if not getattr(self.config, "autonomous", False):
+                raise RuntimeError("La captura termino con un fallo tecnico") from error
+            return None
+        return self.control.heartbeat(self.config.box_id, session_id)

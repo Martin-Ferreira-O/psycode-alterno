@@ -64,3 +64,17 @@ una hora de ventana autorizada puede contener menos de una hora efectiva de audi
 El diagnóstico incluido negocia `fragment_profile_version=2` por HTTPS y
 recibe explícitamente `audio_chunk_overlap: 0`. Su perfil queda fijo durante
 PUT/GET/DELETE; v1 conserva 1 s y la ausencia de perfil conserva 10 s/1 s.
+
+Desde 2.0.3, el agente ancla UTC al reloj monotónico mediante el intercambio
+`hello/ready`, usa un límite conservador que incluye el viaje de ida y vuelta
+y vuelve a validar la orden de inicio con `sync` antes de abrir el micrófono.
+La referencia y el plazo quedan fijos durante la captura. Si hay una
+discontinuidad de adquisición, se conserva el parcial previo al salto y se
+cierra la sesión sin comprimir la pausa.
+
+Un inicio ejecutado con primera muestra durable se reconcilia desde el journal
+si el outbox todavía no existe. Los ACK rechazados de forma definitiva quedan
+en `ack-outbox/intervention` junto con su código técnico. El audio de un inicio
+sin confirmación permanece retenido. Si una instalación nueva carece del
+historial de una detención, recupera el directorio de estado previo o revisa la
+sesión en el servidor antes de resolver la secuencia final.

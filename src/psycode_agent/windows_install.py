@@ -103,7 +103,7 @@ def _resume_registered_task():
     _powershell(TASK + """
 if ($task) {
     Enable-ScheduledTask -InputObject $task | Out-Null
-    Start-ScheduledTask -InputObject $task
+    if ($task.State -ne 'Running') { Start-ScheduledTask -InputObject $task }
 }
 """)
 
@@ -182,9 +182,16 @@ def maintenance(env_file, action):
             return
         if action == "maintenance-stop" and _enabled():
             write_private_text(marker, "enabled")
-        _quiesce(env_file)
-        if action in {"maintenance-stop", "maintenance-remove"}:
-            _wait_frozen_exit()
+        try:
+            _quiesce(env_file)
+            if action in {"maintenance-stop", "maintenance-remove"}:
+                _wait_frozen_exit()
+        except (PairingError, OSError, subprocess.SubprocessError):
+            if action == "maintenance-stop" and marker.exists():
+                _resume_registered_task()
+                # Si la instancia vieja sigue cerrando, su petición de parada
+                # se conserva; el próximo inicio coordinado retira el marcador.
+            raise
         if action == "maintenance-remove":
             _powershell(TASK + "if ($task) { Unregister-ScheduledTask -InputObject $task -Confirm:$false }")
         if action in {"maintenance-remove", "pause"}:
@@ -478,5 +485,14 @@ def diagnose(env_file):
             except (OSError, ValueError, KeyError, TypeError):
                 pass
             lines.extend(_background_failure_reports(env_file))
+            try:
+                sample = json.loads((root / "control-status.json").read_text(encoding="utf-8"))
+                phase, code = sample["phase"], sample["code"]
+                if phase in {"connecting", "handshake", "sync", "ready", "application",
+                             "storage", "disconnected", "access_disabled"}:
+                    detail = f" ({code})" if isinstance(code, str) and code.isascii() and code.isidentifier() and code.isupper() else ""
+                    lines.append(f"Último estado del control WSS: {phase}{detail}.")
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
             lines.append("Control central: comprueba la conexión actual en Gestión de PCs.")
         return "\n".join(lines)

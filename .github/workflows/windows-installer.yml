@@ -2,13 +2,15 @@ name: Windows installer
 
 on:
   workflow_dispatch:
+  push:
+    branches: [codex/auditoria-websocket-203]
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/codex/validar-inicio-highest'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/auditoria-websocket-203'
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
@@ -54,6 +56,14 @@ jobs:
             throw 'Falta el manifiesto SHA-256 del instalador.'
           }
 
+      - name: Verificar el registro y la reanudación de la tarea elevada
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          uv run --no-sync python scripts/windows-highest-acceptance.py
+          if ($LASTEXITCODE -ne 0) { throw 'Falló la aceptación de la tarea elevada.' }
+
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: PsycodeAgent-Windows-x64
@@ -62,11 +72,3 @@ jobs:
             dist/PsycodeAgent-Setup-*-x64.exe.sha256
           if-no-files-found: error
           retention-days: 14
-
-      - name: Verificar el registro y la reanudación de la tarea elevada
-        shell: pwsh
-        env:
-          PYTHONUTF8: '1'
-        run: |
-          uv run --no-sync python scripts/windows-highest-acceptance.py
-          if ($LASTEXITCODE -ne 0) { throw 'Falló la aceptación de la tarea elevada.' }

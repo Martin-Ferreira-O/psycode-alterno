@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .command_journal import CommandJournal
@@ -148,12 +148,13 @@ def wait_until_idle(root):
             time.sleep(0.05)
 
 
-def open_worker(config, root, command_id, session_id, deadline):
+def open_worker(config, root, command_id, session_id, deadline, *, clock=None):
     payload = json.dumps({
         "root": str(root), "box": config.box_id, "command_id": str(command_id),
         "session_id": str(session_id), "name": getattr(config, "audio_input", ""),
         "endpoint_id": getattr(config, "audio_input_id", ""),
         "deadline": deadline,
+        "clock": [clock[0], clock[1].isoformat(), clock[2].isoformat()] if clock else None,
     }).encode() + b"\n"
     child = subprocess.Popen(_worker_command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, **_process_options())
     try:
@@ -187,12 +188,20 @@ def _authorization(request):
     start = datetime.fromisoformat(saved["scheduled_start"])
     end = datetime.fromisoformat(saved["scheduled_end"])
     tick = time.monotonic()
-    now = datetime.now(timezone.utc)
+    clock = request.get("clock")
+    if clock is not None:
+        origin, lower, upper = clock
+        if not math.isfinite(origin) or origin > tick:
+            raise RuntimeError("MICROPHONE_AUTHORIZATION_INVALID")
+        elapsed = timedelta(seconds=tick - origin)
+        earliest = datetime.fromisoformat(lower) + elapsed
+        latest = datetime.fromisoformat(upper) + elapsed
+    else:
+        earliest = latest = datetime.now(timezone.utc)
     deadline = request["deadline"]
-    if not (start <= now < end and math.isfinite(deadline) and deadline > tick):
+    if not (start <= earliest <= latest < end and math.isfinite(deadline) and deadline > tick):
         raise RuntimeError("MICROPHONE_AUTHORIZATION_EXPIRED")
-    # Un ajuste posterior del reloj no puede extender el plazo monotónico del padre.
-    return min(deadline, tick + (end - now).total_seconds())
+    return min(deadline, tick + (end - latest).total_seconds())
 
 
 def _stream_pcm(request, source, output):

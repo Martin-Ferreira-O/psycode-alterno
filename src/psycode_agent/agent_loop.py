@@ -5,7 +5,8 @@ import time
 
 import httpx
 
-from .session_coordinator import SessionCoordinator, StopCaptureError
+from .session_coordinator import SessionCoordinator, StaleCommand, StopCaptureError
+from .control import AckRejected
 from .command_journal import CommandJournal
 
 
@@ -92,10 +93,16 @@ class AgentLoop:
         orders = self.control.commands(self.config.box_id)
 
         for command in orders:
-            if not self.capture_allowed and command.kind == "inicio":
-                self.coordinator.reject_start(command)
+            try:
+                if not self.capture_allowed and command.kind == "inicio":
+                    self.coordinator.reject_start(command)
+                    continue
+                self.coordinator.handle_command(command)
+            except (StaleCommand, AckRejected):
                 continue
-            self.coordinator.handle_command(command)
+            except StopCaptureError as exc:
+                pending_error = exc
+                continue
 
         session_id = self.coordinator.session_id
 

@@ -283,6 +283,10 @@ class CommandJournal:
         self._write(command.command_id, data)
         return data
 
+    def has_start(self, session_id):
+        return any(data["session_id"] == str(session_id) and data["kind"] == "inicio"
+                   for data in self._records())
+
     def start_confirmed(self, session_id):
         """Solo un inicio con ACK durable habilita los envíos de esa sesión."""
         session_id = str(UUID(str(session_id)))

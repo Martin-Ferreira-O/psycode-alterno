@@ -1,5 +1,6 @@
 """Captura, red, agenda y vigilancia progresan separadamente."""
 import json
+import math
 import os
 import random
 import sys
@@ -20,6 +21,7 @@ from .fragment_store import FragmentStore
 from .process_supervision import update_gate
 from .smile import SmileCollector
 from .smile_check import CAPABILITY as SMILE_CHECK_CAPABILITY, SmileCheckWorker
+from .session_coordinator import StopCaptureError
 from .storage_guard import StorageGuard
 from .upload_queue import UploadQueue
 from .upload_worker import UploadWorker
@@ -44,6 +46,10 @@ def validate_config(config):
         if (not url.hostname or url.username or url.password or url.query or url.fragment
                 or not (url.scheme == secure or (url.scheme == local and url.hostname in {"localhost", "127.0.0.1", "::1"}))):
             raise ValueError("SECURE_URL_REQUIRED")
+    if (not math.isfinite(config.http_timeout) or config.http_timeout <= 0
+            or config.control_proxy not in {"direct", "system"}
+            or (config.control_ca_file and urlsplit(config.websocket_url).scheme != "wss")):
+        raise ValueError("INVALID_CONTROL_POLICY")
     if not config.agent_token:
         raise ValueError("AGENT_CONFIGURATION_INCOMPLETE")
     if min(config.reconnect_max, config.max_clock_skew, config.min_free_bytes,
@@ -66,6 +72,7 @@ def run(config, stop):
         if collector:
             threading.Thread(target=collector.run, name="smile-collector", daemon=True).start()
         control = WebSocketControl(config)
+        control.stop_event = stop
         loop = None
         failures = 0
         # Un reinicio con WSS caído no debe inmovilizar HTTPS ya autorizado.
@@ -90,11 +97,28 @@ def run(config, stop):
         if storage_status["must_stop"]:
             storage.release_for_close()
         control.on_stop = loop.coordinator.request_stop
-        negotiated = False
+        stop_request = state_root(config) / "stop.request"
+        loop.coordinator.start_allowed = lambda: not stop.is_set() and not stop_request.exists()
+        pending_count = 0
+        last_phase = None
+
+        def report_control(phase, code=""):
+            nonlocal last_phase
+            if last_phase == (phase, code):
+                return
+            try:
+                atomic_write_json(state_root(config) / "control-status.json", {
+                    "phase": phase, "code": code,
+                    "observed_at": datetime.now(timezone.utc).isoformat(),
+                })
+            except OSError:
+                return
+            last_phase = (phase, code)
+
+        report_control("connecting")
         upload_queue = UploadQueue(FragmentStore(state_root(config) / "fragments"), BackendClient(effective))
         uploader = UploadWorker(upload_queue, connectivity=connectivity)
         uploader.start()
-        heartbeat_stop = threading.Event()
         monitor_stop = threading.Event()
         smile_check_stop = None
         gate_held = False
@@ -103,6 +127,7 @@ def run(config, stop):
         observations_stop = threading.Event()
 
         def publish_capture_observations():
+            nonlocal pending_count
             target = state_root(config) / config.box_id / "observations" / "current.json"
             while not observations_stop.is_set():
                 coordinator = loop.coordinator
@@ -117,6 +142,10 @@ def run(config, stop):
                 try:
                     atomic_write_json(target, payload)
                 except (OSError, TypeError, ValueError):
+                    pass
+                try:
+                    pending_count = len(FragmentStore(state_root(config) / "fragments").pending())
+                except OSError:
                     pass
                 observations_stop.wait(5)
 
@@ -161,6 +190,8 @@ def run(config, stop):
         try:
             while not stop.is_set():
                 try:
+                    if control._error is not None and isinstance(control._error, (ControlRejected, ConnectionError)):
+                        raise control._error
                     if control.connection is None or control._error is not None:
                         if gate_held and not loop.coordinator.capture_in_progress:
                             command_gate.close()
@@ -182,17 +213,11 @@ def run(config, stop):
                         upload_queue.client.config = effective
                         loop.config = effective
                         loop.coordinator.config = effective
-                        if not negotiated:
-                            negotiated = True
-                            loop.heartbeat_interval = effective.heartbeat_interval
-                            def heartbeats():
-                                while not heartbeat_stop.wait(loop.heartbeat_interval):
-                                    try:
-                                        if loop.coordinator.session_id is not None:
-                                            loop.coordinator.heartbeat()
-                                    except Exception:
-                                        pass
-                            threading.Thread(target=heartbeats, name="session-heartbeat", daemon=True).start()
+                        loop.heartbeat_interval = effective.heartbeat_interval
+                        report_control("ready")
+                    if stop.is_set() or stop_request.exists():
+                        stop.set()
+                        break
                     loop.capture_allowed = not storage_status["must_stop"]
                     if uses_update_gate and not gate_held:
                         gate_held = command_gate.enter_context(update_gate(state_root(config)))
@@ -206,17 +231,16 @@ def run(config, stop):
                         if gate_held and not loop.coordinator.capture_in_progress:
                             command_gate.close()
                             gate_held = False
-                    failures = 0
-                    pending = len(FragmentStore(state_root(config) / "fragments").pending())
                     if time.monotonic() - getattr(control, "last_status", 0) > 30:
                         control.status(
                             capturing=loop.coordinator.session_id is not None,
-                            pending=pending,
+                            pending=pending_count,
                             free_bytes=storage_status["free_bytes"],
                             remaining_seconds=storage_status.get("remaining_seconds"),
                             smile_last_sync=collector.last_sync if collector else None,
                             operational_code=(
                                 storage_status.get("operational_code", "")
+                                or ("RECOVERY_REQUIRED" if loop.coordinator.has_control_intervention else "")
                                 or (
                                     "UPLOAD_INTERVENTION"
                                     if uploader
@@ -228,25 +252,57 @@ def run(config, stop):
                                     )
                                 )
                             ),
-                        )                        
+                        )
                         control.last_status = time.monotonic()
+                        failures = 0
+                        report_control("ready")
+                    replay = getattr(type(control), "replay_acknowledgements", None)
+                    if replay is not None:
+                        replay(control, periodic=True)
                     stop.wait(config.control_tick_interval)
+                except StopCaptureError:
+                    report_control("storage", "AGENT_STOP_FAILED")
+                    stop.wait(config.control_tick_interval)
+                except ControlRejected as exc:
+                    if str(exc) == "CONTROL_CREDENTIAL_INVALID":
+                        report_control("access_disabled", str(exc))
+                        raise
+                    report_control("application", str(exc))
+                    if not exc.correlated:
+                        control.close()
+                        failures += 1
+                    if str(exc) == "CONNECTION_REPLACED":
+                        stop.wait(random.uniform(120, 180))
+                    else:
+                        stop.wait(random.uniform(1, min(60, max(2, config.reconnect_max))))
                 except (ConnectionError, TimeoutError, OSError) as exc:
                     failures += 1
-                    try:
-                        connectivity.record("wss", False,
-                            cause="TIMEOUT" if isinstance(exc, TimeoutError) else "CONNECTION_ERROR")
-                    except Exception:
-                        pass
-                    # Una caída de red no revoca la ventana ya recibida.
+                    if not isinstance(exc, (ConnectionError, TimeoutError)) and control.connection is not None:
+                        report_control("storage", "LOCAL_STORAGE_ERROR")
+                    else:
+                        phase = getattr(control, "phase", "connecting")
+                        if not isinstance(phase, str):
+                            phase = "connecting"
+                        code = str(exc)
+                        if not code.isascii() or not code.isidentifier() or not code.isupper():
+                            code = "TLS_ERROR" if type(exc).__name__.startswith("SSL") else "CONNECTION_ERROR"
+                        report_control(phase if phase != "ready" else "disconnected", code)
+                        control.close()
+                        try:
+                            connectivity.record("wss", False, cause="TIMEOUT" if isinstance(exc, TimeoutError)
+                                                else "CONNECTION_ERROR")
+                        except Exception:
+                            pass
                     ceiling = min(60.0, config.reconnect_max, 2 ** min(failures, 16))
-                    stop.wait(random.uniform(ceiling / 2, ceiling))
-                except ControlRejected:
-                    raise
+                    delay = random.uniform(ceiling / 2, ceiling)
+                    retry_after = getattr(exc, "retry_after", 0)
+                    if retry_after:
+                        delay = max(retry_after, delay) + random.uniform(0, min(10, delay))
+                    stop.wait(delay)
         finally:
+            control.close()
             monitor_stop.set()
             observations_stop.set()
-            heartbeat_stop.set()
             if smile_check_stop is not None:
                 smile_check_stop.set()
             if collector:
@@ -256,4 +312,3 @@ def run(config, stop):
                 loop.coordinator.shutdown_after_control_failure()
             if uploader is not None:
                 uploader.stop(timeout=2)
-            control.close()

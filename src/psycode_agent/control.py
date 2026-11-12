@@ -1,89 +1,239 @@
 """Cliente WS con lector independiente, cola acotada y ACK durable."""
 from importlib.metadata import version
 import json
-import os
-import queue
-import random
+import asyncio
+from concurrent.futures import CancelledError as concurrent_cancelled
+import math
+import ssl
 import threading
 import time
-from datetime import datetime, timezone
-from pathlib import Path
-from uuid import UUID
-from websockets.sync.client import connect
-from websockets.exceptions import ConnectionClosed, InvalidStatus
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
+from .control_transport import ControlTransport
 from .domain import Command
-from .filesystem import private_directory, open_private, atomic_write_json, durable_unlink, durable_replace
+from .filesystem import private_directory, atomic_write_json, durable_unlink, durable_replace
 from .protocol import MAX_BYTES, decode, envelope, instant, identifier
 from .config import state_root
 from .smile_check import CAPABILITY as SMILE_CHECK_CAPABILITY
 
 class ControlRejected(RuntimeError):
-    pass
+    def __init__(self, code, *, recoverable=False, correlated=False):
+        super().__init__(code)
+        self.recoverable = recoverable
+        self.correlated = correlated
+
+
+class ControlUnavailable(ConnectionError):
+    def __init__(self, code, retry_after=0):
+        super().__init__(code)
+        self.retry_after = retry_after
+
+
+class AckRejected(ControlRejected):
+    """El servidor rechazó una orden; las otras siguen siendo utilizables."""
+
+
+@dataclass(frozen=True)
+class ControlClock:
+    utc: datetime
+    tick: float
+    uncertainty: float
+
+    def at(self, tick):
+        return self.utc + timedelta(seconds=tick - self.tick)
+
+
+@dataclass
+class _Connection:
+    transport: ControlTransport
+    socket: object = None
+    ready: dict = None
+    clock: ControlClock = None
+    usable: bool = False
+    error: Exception = None
+    commands: dict = field(default_factory=dict)
+    requests: dict = field(default_factory=dict)
+    observed_at: dict = field(default_factory=dict)
+
 
 class WebSocketControl:
     def __init__(self, config):
         self.config = config
-        self.connection = None
+        self._active = None
         self.ready = None
         self._commands = {}
-        self._requests = {}
+        self._stops = {}
         self._lock = threading.RLock()
-        self._reader = None
-        self._error = None
-        self._closed = threading.Event()
+        self._ack_lock = threading.RLock()
+        self.stop_event = None
         self.on_stop = None
+        self.last_status = 0
+        self._ack_retry_at = {}
+        self._last_replay = 0
+        self.phase = "connecting"
+        self.yield_replaced_lease = False
         self._outbox = state_root(config) / config.box_id / "ack-outbox"
         private_directory(self._outbox)
+
+    @property
+    def connection(self):
+        with self._lock:
+            ctx = self._active
+            return ctx.socket if ctx is not None and ctx.usable else None
+
+    @property
+    def _error(self):
+        with self._lock:
+            return self._active.error if self._active is not None else None
+
+    @property
+    def clock_reference(self):
+        with self._lock:
+            ctx = self._active
+            return ctx.clock if ctx is not None and ctx.usable and ctx.error is None else None
+
+    def command_clock(self, command, tick):
+        with self._lock:
+            ctx = self._active
+            if ctx is None or not ctx.usable or ctx.error is not None:
+                raise ConnectionError("CONTROL_DISCONNECTED")
+            now = ctx.clock.at(tick)
+            observed = ctx.observed_at.get(command.command_id)
+            if observed is None and command.kind == "inicio":
+                from .command_journal import CommandJournal
+                if CommandJournal(state_root(self.config), self.config.box_id).get(command.command_id) is None:
+                    raise AckRejected("CONTROL_COMMAND_STALE")
+            return max(now, observed or now), now + timedelta(seconds=ctx.clock.uncertainty)
 
     def _check_box(self, box):
         if box != self.config.box_id:
             raise ValueError("BOX_FORBIDDEN")
 
     def open(self):
+        self.close()
+        ctx = _Connection(ControlTransport())
+        with self._lock:
+            self._active = ctx
         try:
-            return self._open()
+            self.phase = "connecting"
+            self._wait(ctx, self._negotiate(ctx))
+            self.phase = "sync"
+            self._request("sync", {}, "state", ctx=ctx)
+            with self._lock:
+                if self._active is not ctx or ctx.error is not None:
+                    raise ConnectionError("CONTROL_DISCONNECTED") from ctx.error
+                ctx.usable = True
+                self.ready = ctx.ready
+                self.last_status = 0
+            self.replay_acknowledgements()
+            self.phase = "ready"
+            return ctx.ready
         except InvalidStatus as exc:
             self.close()
-            if exc.response.status_code in {408, 425, 429, 500, 502, 503, 504}:
-                raise ConnectionError("CONTROL_SERVER_UNAVAILABLE") from None
-            raise ControlRejected("CONTROL_HANDSHAKE_REJECTED") from None
-        except (ConnectionClosed, EOFError):
+            status = exc.response.status_code
+            headers = getattr(exc.response, "headers", {})
+            if status == 401 and headers.get("X-Psycode-Control-Error") == "CREDENTIAL_INVALID":
+                raise ControlRejected("CONTROL_CREDENTIAL_INVALID") from None
+            if status == 404:
+                raise ControlRejected("CONTROL_ROUTE_NOT_FOUND") from None
+            if status == 429:
+                retry = headers.get("Retry-After", "")
+                try:
+                    delay = int(retry)
+                except (ValueError, TypeError):
+                    try:
+                        delay = (parsedate_to_datetime(retry) - datetime.now(timezone.utc)).total_seconds()
+                    except (ValueError, TypeError, OverflowError):
+                        delay = 0
+                raise ControlUnavailable("CONTROL_RATE_LIMITED", max(0, delay)) from None
+            raise ControlUnavailable("CONTROL_HTTP_" + str(status)) from None
+        except (ConnectionClosed, EOFError) as exc:
             self.close()
-            raise ConnectionError("CONTROL_DISCONNECTED") from None
+            raise self._closed_error(exc) from None
+        except (InvalidHandshake, ValueError, KeyError, TypeError):
+            self.close()
+            raise ControlUnavailable("CONTROL_INVALID_HANDSHAKE") from None
         except BaseException:
             self.close()
             raise
 
-    def _open(self):
-        self._closed.clear()
-        self._error = None
-        self.connection = connect(self.config.websocket_url,
+    @staticmethod
+    def _closed_error(exc):
+        code = getattr(getattr(exc, "rcvd", None), "code", None)
+        if code == 4401:
+            return ControlRejected("CONTROL_CREDENTIAL_INVALID")
+        if code == 4409:
+            return ControlUnavailable("CONNECTION_REPLACED", retry_after=120)
+        return ConnectionError("CONTROL_DISCONNECTED")
+
+    def _wait(self, ctx, coroutine):
+        try:
+            future = ctx.transport.submit(coroutine)
+        except RuntimeError:
+            coroutine.close()
+            raise ConnectionError("CONTROL_DISCONNECTED") from None
+        return ctx.transport.result(future, self.config.http_timeout, self.stop_event)
+
+    async def _negotiate(self, ctx):
+        proxy = getattr(self.config, "control_proxy", "direct")
+        ca_file = getattr(self.config, "control_ca_file", "")
+        tls = {"ssl": ssl.create_default_context(cafile=ca_file or None)} if ca_file else {}
+        ctx.socket = await ctx.transport.open(self.config.websocket_url,
             additional_headers={"Authorization": "Agent " + self.config.agent_token},
             open_timeout=self.config.http_timeout, close_timeout=2,
-            max_size=MAX_BYTES, max_queue=16, ping_interval=20, ping_timeout=20, proxy=None)
-        hello = envelope("hello", {"agent_version": version("psycode-agent"), "capabilities": [
-            "audio.v1", "audio.v2", "audio.chunk-config.v1", "audio.chunk-config.v2", "agenda.excel.v1", "agenda.smile-json.v1", SMILE_CHECK_CAPABILITY,
-        ]})
-        self.connection.send(json.dumps(hello))
-        message = decode(self.connection.recv(timeout=self.config.http_timeout))
+            max_size=MAX_BYTES, max_queue=16, ping_interval=20, ping_timeout=20,
+            proxy=True if proxy == "system" else None, **tls)
+        with self._lock:
+            if self._active is not ctx:
+                raise ConnectionError("CONTROL_DISCONNECTED")
+            self.phase = "handshake"
+        capabilities = ["audio.v1", "audio.v2", "audio.chunk-config.v1", "audio.chunk-config.v2",
+                        "agenda.excel.v1", "agenda.smile-json.v1", SMILE_CHECK_CAPABILITY]
+        if self.yield_replaced_lease:
+            capabilities.append("control.yield-replaced.v1")
+        hello = envelope("hello", {"agent_version": version("psycode-agent"), "capabilities": capabilities})
+        before = time.monotonic()
+        await ctx.socket.send(json.dumps(hello))
+        raw = await ctx.socket.recv()
+        after = time.monotonic()
+        message = decode(raw)
+        if message["type"] == "error":
+            raise self._rejection(message)
         if message["type"] != "ready" or message.get("correlation_id") != hello["message_id"]:
-            self.close()
             raise ControlRejected("PROTOCOL_INCOMPATIBLE")
-        self.ready = message["payload"]
-        if self.ready["box"] != self.config.box_id:
-            self.close()
+        ctx.ready = message["payload"]
+        capabilities = ctx.ready["capabilities"]
+        if not isinstance(capabilities, list) or len(capabilities) > 32 or any(
+                not isinstance(value, str) or len(value) > 64 for value in capabilities):
+            raise ControlRejected("INVALID_READY")
+        if ctx.ready["box"] != self.config.box_id:
             raise ControlRejected("BOX_FORBIDDEN")
-        skew = abs((instant(self.ready["server_time"]) - datetime.now(timezone.utc)).total_seconds())
-        if skew > self.config.max_clock_skew:
-            self.close()
+        interval = ctx.ready["heartbeat_interval"]
+        if type(interval) not in (int, float) or not math.isfinite(interval) or interval <= 0:
+            raise ControlRejected("INVALID_READY")
+        server_time = instant(ctx.ready["server_time"])
+        rtt = after - before
+        skew = abs((server_time - datetime.now(timezone.utc)).total_seconds() + rtt / 2)
+        if skew > self.config.max_clock_skew + rtt / 2:
             raise ControlRejected("CLOCK_SKEW")
-        self._reader = threading.Thread(target=self._receive, name="control-reader", daemon=True)
-        self._reader.start()
-        self.replay_acknowledgements()
-        self.sync()
-        return self.ready
+        # ready se fechó entre ambos ticks. Usar el extremo inferior para
+        # las marcas UTC y el superior para calcular el fin de autorización.
+        ctx.clock = ControlClock(server_time, after, rtt)
+        asyncio.create_task(self._receive(ctx))
 
-    def _put_command(self, p):
+    @staticmethod
+    def _rejection(message):
+        data = message["payload"]
+        code = data.get("code", "")
+        if not isinstance(code, str) or not code.isascii() or not code.isidentifier() or not code.isupper() or len(code) > 64:
+            code = "CONTROL_REJECTED"
+        return ControlRejected(code, recoverable=data.get("recoverable") is True,
+                               correlated="correlation_id" in message)
+
+    def _put_command(self, p, ctx=None, sent_at=None):
+        ready = ctx.ready if ctx is not None else self.ready
         required = {"command_id", "session_id", "box", "kind", "scheduled_start", "scheduled_end"}
         if not required <= p.keys() or p.keys() - required - {"audio_chunk_duration", "audio_chunk_overlap"}:
             raise ControlRejected("INVALID_COMMAND")
@@ -96,88 +246,154 @@ class WebSocketControl:
             import math
             duration = command.audio_chunk_duration
             limit = max(10, math.ceil((command.scheduled_end - command.scheduled_start).total_seconds()))
-            if (not self.ready or not {"audio.chunk-config.v1", "audio.chunk-config.v2"}.intersection(self.ready.get("capabilities", []))
+            if (not ready or not {"audio.chunk-config.v1", "audio.chunk-config.v2"}.intersection(ready.get("capabilities", []))
                     or command.kind != "inicio" or type(duration) is not int or not 10 <= duration <= limit):
                 raise ControlRejected("INVALID_COMMAND")
         if "audio_chunk_overlap" in p:
-            if (not self.ready or "audio.chunk-config.v2" not in self.ready.get("capabilities", [])
+            if (not ready or "audio.chunk-config.v2" not in ready.get("capabilities", [])
                     or command.kind != "inicio" or command.audio_chunk_duration is None
                     or type(command.audio_chunk_overlap) is not int or command.audio_chunk_overlap != 0):
                 raise ControlRejected("INVALID_COMMAND")
         with self._lock:
-            if len(self._commands) >= 64 and command.command_id not in self._commands:
-                raise ControlRejected("CONTROL_QUEUE_FULL")
-            self._commands[command.command_id] = command
-        if command.kind == "detencion" and self.on_stop is not None:
-            self.on_stop(command)
-
-    def _receive(self):
-        try:
-            while not self._closed.is_set():
-                m = decode(self.connection.recv())
-                if m["type"] == "command":
-                    self._put_command(m["payload"])
+            if ctx is not None and (self._active is not ctx or ctx.error is not None):
+                return
+            commands = ctx.commands if ctx is not None else self._commands
+            if len(commands) >= 64 and command.command_id not in commands:
+                if command.kind == "inicio":
+                    return  # El servidor reentrega; los cortes tienen prioridad.
+                start = next((key for key, item in commands.items() if item.kind == "inicio"), None)
+                if start is not None:
+                    commands.pop(start)
                 else:
-                    with self._lock:
-                        waiter = self._requests.get(m.get("correlation_id"))
-                    if waiter is not None:
-                        waiter.put_nowait(m)
-                    elif m["type"] == "error":
-                        raise ControlRejected(m["payload"].get("code", "CONTROL_REJECTED"))
-        except Exception as exc:
-            self._error = exc
-            with self._lock:
-                for waiter in self._requests.values():
-                    try:
-                        waiter.put_nowait(None)
-                    except queue.Full:
-                        pass
+                    commands.pop(next(iter(commands)))
+            commands[command.command_id] = command
+            if ctx is not None and command.kind == "inicio":
+                ctx.observed_at[command.command_id] = sent_at
+                if len(ctx.observed_at) > 128:
+                    ctx.observed_at.pop(next(iter(ctx.observed_at)))
+            if command.kind == "detencion":
+                self._stops[command.command_id] = command
+                if len(self._stops) > 64:
+                    self._stops.pop(next(iter(self._stops)))
+                if self.on_stop is not None:
+                    self.on_stop(command)
 
-    def _request(self, kind, payload, expected):
-        if self._error is not None or self.connection is None:
-            raise ConnectionError("CONTROL_DISCONNECTED") from self._error
-        m = envelope(kind, payload)
-        waiter = queue.Queue(maxsize=1)
-        with self._lock:
-            if len(self._requests) >= 32:
-                raise ConnectionError("CONTROL_QUEUE_FULL")
-            self._requests[m["message_id"]] = waiter
+    async def _receive(self, ctx):
         try:
-            self.connection.send(json.dumps(m))
-            result = waiter.get(timeout=self.config.http_timeout)
-            if result is None:
+            async for raw in ctx.socket:
+                m = decode(raw)
+                with self._lock:
+                    if self._active is not ctx or ctx.error is not None:
+                        return
+                    if m["type"] == "command":
+                        self._put_command(m["payload"], ctx, instant(m["sent_at"]))
+                        continue
+                    correlation = m.get("correlation_id")
+                    request = ctx.requests.get(correlation)
+                    if request is not None:
+                        kind, waiter = request
+                        if m["type"] == "state" and kind == "sync":
+                            ctx.commands.clear()
+                            ctx.observed_at.clear()
+                            for command in m["payload"]["commands"]:
+                                self._put_command(command, ctx, instant(m["sent_at"]))
+                        if not waiter.done():
+                            waiter.set_result(m)
+                    elif m["type"] == "error" and correlation is None:
+                        raise self._rejection(m)
+            self._invalidate(ctx, ConnectionError("CONTROL_DISCONNECTED"))
+        except ConnectionClosed as exc:
+            self._invalidate(ctx, self._closed_error(exc))
+        except Exception as exc:
+            self._invalidate(ctx, exc)
+
+    def _invalidate(self, ctx, exc):
+        with self._lock:
+            if ctx.error is None:
+                ctx.error = exc
+            if self._active is ctx and str(exc) == "CONNECTION_REPLACED":
+                self.yield_replaced_lease = True
+            ctx.usable = False
+        ctx.transport.abort()
+
+    async def _exchange(self, ctx, message, expected):
+        if ctx.error is not None:
+            raise ctx.error
+        waiter = asyncio.get_running_loop().create_future()
+        with self._lock:
+            if self._active is not ctx or len(ctx.requests) >= 32:
                 raise ConnectionError("CONTROL_DISCONNECTED")
+            ctx.requests[message["message_id"]] = (message["type"], waiter)
+        try:
+            await ctx.socket.send(json.dumps(message))
+            result = await waiter
             if result["type"] == "error":
-                raise ControlRejected(result["payload"].get("code", "CONTROL_REJECTED"))
+                raise self._rejection(result)
             if result["type"] != expected:
-                raise ControlRejected("INVALID_RECEIPT")
+                raise ControlUnavailable("INVALID_RECEIPT")
             return result["payload"]
-        except queue.Empty:
-            raise TimeoutError("CONTROL_RECEIPT_TIMEOUT") from None
-        except ConnectionClosed:
-            raise ConnectionError("CONTROL_DISCONNECTED") from None
         finally:
             with self._lock:
-                self._requests.pop(m["message_id"], None)
+                ctx.requests.pop(message["message_id"], None)
+
+    def _request(self, kind, payload, expected, *, ctx=None):
+        with self._lock:
+            active = self._active
+            if ctx is None:
+                ctx = active
+                if ctx is not None and ctx.error is not None:
+                    self._raise_connection_error(ctx.error)
+                if ctx is None or not ctx.usable:
+                    raise ConnectionError("CONTROL_DISCONNECTED")
+            if ctx is not active:
+                raise ConnectionError("CONTROL_DISCONNECTED")
+        try:
+            return self._wait(ctx, self._exchange(ctx, envelope(kind, payload), expected))
+        except concurrent_cancelled:
+            self._raise_connection_error(ctx.error)
+        except (TimeoutError, ConnectionClosed, ControlUnavailable) as exc:
+            if isinstance(exc, ConnectionClosed):
+                exc = self._closed_error(exc)
+            self._invalidate(ctx, exc)
+            raise exc from None
+
+    @staticmethod
+    def _raise_connection_error(exc):
+        if isinstance(exc, (ControlRejected, ConnectionError)):
+            if str(exc) == "CONNECTION_REPLACED":
+                raise ControlUnavailable("CONNECTION_REPLACED", retry_after=120) from None
+            raise exc
+        raise ConnectionError("CONTROL_DISCONNECTED") from exc
 
     def sync(self):
-        result = self._request("sync", {}, "state")
-        with self._lock:
-            self._commands.clear()
-            for command in result["commands"]:
-                self._put_command(command)
-        return result
+        return self._request("sync", {}, "state")
+
+    def authorize_start(self, command):
+        # Una orden encolada puede pertenecer a un lease reemplazado o haber
+        # sido cancelada antes de que el runtime la consumiera.
+        snapshot = self.sync()
+        return any(item["command_id"] == str(command.command_id)
+                   and item["session_id"] == str(command.session_id)
+                   and item["kind"] == "inicio" for item in snapshot["commands"])
 
     def commands(self, box):
         self._check_box(box)
-        if self._error is not None:
-            raise ConnectionError("CONTROL_DISCONNECTED") from self._error
         with self._lock:
-            orders = sorted(self._commands.values(), key=lambda c: (c.kind != "detencion", c.scheduled_start))
-            self._commands.clear()
+            ctx = self._active
+            if ctx is None or not ctx.usable or ctx.error is not None:
+                self._raise_connection_error(ctx.error if ctx is not None else None)
+            orders = sorted((ctx.commands | self._stops).values(),
+                            key=lambda c: (c.kind != "detencion", c.scheduled_start))
+            ctx.commands.clear()
+            self._stops.clear()
         return tuple(orders)
 
     def acknowledge(self, box, command_id, *, success=True, last_sequence=None, error_code="", occurred_at=None):
+        with self._ack_lock:
+            return self._acknowledge(box, command_id, success=success, last_sequence=last_sequence,
+                                     error_code=error_code, occurred_at=occurred_at)
+
+    def _acknowledge(self, box, command_id, *, success, last_sequence, error_code, occurred_at):
         self._check_box(box)
         # Obtener session_id de la orden durable; no adivinar desde una sesión global.
         from .command_journal import CommandJournal
@@ -192,6 +408,9 @@ class WebSocketControl:
             data["error_code"] = error_code
         self._validate_ack_record(data, record)
         path = self._outbox / (str(command_id) + ".json")
+        if (self._intervention_path(path).exists()
+                or (self._outbox / "quarantine" / path.name).exists()):
+            raise AckRejected("ACK_INTERVENTION")
         persist = not path.exists()
         if path.exists():
             try:
@@ -203,21 +422,42 @@ class WebSocketControl:
                 persist = True
             if saved != data:
                 if saved["success"] is False and success:
-                    result = self._request("command_ack", saved, "command_receipt")
-                    if (result.get("command_id") != str(command_id)
-                            or result.get("session", {}).get("session_id") != saved["session_id"]):
-                        raise ControlRejected("INVALID_RECEIPT")
-                    # El resultado nuevo debe sobrevivir si se pierde su respuesta.
+                    # Persistir el resultado nuevo antes de esperar a la red.
+                    # El servidor admite el éxito aunque no haya recibido el fallo.
                     persist = True
                 else:
                     data = saved
         if persist:
             atomic_write_json(path, data)
-        result = self._request("command_ack", data, "command_receipt")
-        if result.get("command_id") != str(command_id) or result.get("session", {}).get("session_id") != data["session_id"]:
-            raise ControlRejected("INVALID_RECEIPT")
+        return self._deliver_ack(path, data, record)
+
+    def _intervention_path(self, path):
+        return self._outbox / "intervention" / path.name
+
+    def _deliver_ack(self, path, data, record):
+        if time.monotonic() < self._ack_retry_at.get(path.name, 0):
+            raise AckRejected("ACK_RETRY_PENDING", recoverable=True, correlated=True)
+        try:
+            result = self._request("command_ack", data, "command_receipt")
+        except ControlRejected as exc:
+            if not exc.correlated or str(exc) in {"CONNECTION_REPLACED", "CONTROL_CREDENTIAL_INVALID"}:
+                raise
+            # Un cierre histórico puede quedar validado al reconciliarse por HTTPS.
+            retry = exc.recoverable or (record["kind"] == "detencion" and str(exc) == "INVALID_TIMESTAMP")
+            if retry:
+                self._ack_retry_at[path.name] = time.monotonic() + 10
+            else:
+                target = self._intervention_path(path)
+                private_directory(target.parent)
+                durable_replace(path, target)
+                atomic_write_json(target.with_suffix(".reason"), {"code": str(exc)})
+            raise AckRejected(str(exc), recoverable=retry, correlated=True) from None
+        if (result.get("command_id") != data["command_id"]
+                or result.get("session", {}).get("session_id") != data["session_id"]):
+            raise ControlUnavailable("INVALID_RECEIPT")
         self._confirm_local(data)
         durable_unlink(path)
+        self._ack_retry_at.pop(path.name, None)
         return result["session"]
 
     @staticmethod
@@ -254,14 +494,14 @@ class WebSocketControl:
             record["state"] = "acknowledged"
             journal._write(data["command_id"], record)
 
-    def _read_ack(self, path):
+    def _read_ack(self, path, command_stem=None):
         from .recovery import read_json
         data = read_json(path)
         required = {"command_id", "session_id", "success", "occurred_at"}
         if (not isinstance(data, dict) or not required <= data.keys()
                 or data.keys() - required - {"last_sequence", "error_code"}
                 or type(data["success"]) is not bool
-                or str(identifier(data["command_id"])) != path.stem):
+                or str(identifier(data["command_id"])) != (command_stem or path.stem)):
             raise ValueError("AGENT_ACK_INVALID")
         identifier(data["session_id"])
         instant(data["occurred_at"])
@@ -277,33 +517,84 @@ class WebSocketControl:
             destination = target / f"{path.name}.{suffix}"
         durable_replace(path, destination)
 
-    def replay_acknowledgements(self):
-        # Recuperar publicaciones completas de outbox antiguas y actuales.
+    def replay_acknowledgements(self, *, limit=8, periodic=False):
+        with self._ack_lock:
+            now = time.monotonic()
+            if periodic and now - self._last_replay < 10:
+                return
+            self._last_replay = now
+            return self._replay_acknowledgements(limit)
+
+    def _replay_acknowledgements(self, limit):
+        from .command_journal import CommandJournal
+        journal = CommandJournal(state_root(self.config), self.config.box_id)
         for part in sorted(self._outbox.glob("*.part")):
             destination = part.with_name(part.name[:-5] if part.name.endswith(".json.part")
                                           else part.stem + ".json")
-            if not destination.exists():
+            try:
+                data = self._read_ack(part, destination.stem)
+                record = journal.get(data["command_id"])
+                self._validate_ack_record(data, record)
+                if destination.exists():
+                    try:
+                        previous = self._read_ack(destination)
+                        self._validate_ack_record(previous, record)
+                    except (ValueError, KeyError, TypeError, RuntimeError):
+                        self._quarantine_ack(destination)
+                    else:
+                        if previous == data:
+                            durable_unlink(part)
+                            continue
+                        if previous["success"] or not data["success"]:
+                            raise ValueError("AGENT_ACK_CONFLICT")
+                durable_replace(part, destination)
+            except (ValueError, KeyError, TypeError, RuntimeError):
+                self._quarantine_ack(part)
+
+        # El journal es la evidencia original aunque el proceso haya caído
+        # antes de escribir el outbox. No volver a derivar la hora o secuencia.
+        for record in journal._records():
+            if record["state"] != "executed":
+                continue
+            path = self._outbox / (record["command_id"] + ".json")
+            if (self._intervention_path(path).exists()
+                    or (self._outbox / "quarantine" / path.name).exists()):
+                continue
+            data = dict(command_id=record["command_id"], session_id=record["session_id"],
+                        occurred_at=record["occurred_at"], success=not record.get("error_code"))
+            if record.get("error_code"):
+                data["error_code"] = record["error_code"]
+            if record["last_sequence"] is not None:
+                data["last_sequence"] = record["last_sequence"]
+            if path.exists():
                 try:
-                    data = json.loads(part.read_text(encoding="utf-8"))
-                    if str(identifier(data["command_id"])) != destination.stem:
-                        raise ValueError("AGENT_ACK_INVALID")
-                    durable_replace(part, destination)
-                except (ValueError, KeyError, TypeError):
-                    self._quarantine_ack(part)
+                    previous = self._read_ack(path)
+                    self._validate_ack_record(previous, record)
+                except (ValueError, KeyError, TypeError, RuntimeError):
+                    self._quarantine_ack(path)
+                    continue
+                else:
+                    if previous["success"] or not data["success"]:
+                        continue
+            atomic_write_json(path, data)
+        attempts = 0
         for path in sorted(self._outbox.glob("*.json")):
+            if time.monotonic() < self._ack_retry_at.get(path.name, 0):
+                continue
             try:
                 data = self._read_ack(path)
-                from .command_journal import CommandJournal
-                record = CommandJournal(state_root(self.config), self.config.box_id).get(data["command_id"])
+                record = journal.get(data["command_id"])
                 self._validate_ack_record(data, record)
             except (ValueError, KeyError, TypeError, RuntimeError):
                 self._quarantine_ack(path)
                 continue
-            result = self._request("command_ack", data, "command_receipt")
-            if result.get("command_id") != data["command_id"] or result.get("session", {}).get("session_id") != data["session_id"]:
-                raise ControlRejected("INVALID_RECEIPT")
-            self._confirm_local(data)
-            durable_unlink(path)
+            attempts += 1
+            try:
+                self._deliver_ack(path, data, record)
+            except AckRejected:
+                pass
+            if attempts >= limit:
+                break
 
     def heartbeat(self, box, session_id):
         self._check_box(box)
@@ -321,9 +612,8 @@ class WebSocketControl:
         return self._request("status", diagnostics, "state")
 
     def close(self):
-        self._closed.set()
-        if self.connection is not None:
-            self.connection.close()
-        if self._reader is not None and threading.current_thread() is not self._reader:
-            self._reader.join(timeout=3)
-        self.connection = None
+        with self._lock:
+            ctx, self._active = self._active, None
+            self.ready = None
+        if ctx is not None:
+            self._invalidate(ctx, ConnectionError("CONTROL_DISCONNECTED"))

@@ -162,3 +162,26 @@ def test_revocation_keeps_only_authorized_partial_with_new_audio(seconds_since_l
         assert runner.first_audio_at == max(launch, now - timedelta(seconds=1))
         assert datetime.fromisoformat(manifests[0]['captured_at']) == runner.first_audio_at
         assert runner.audio_ready.is_set()
+
+
+def test_pcm_gap_discards_late_block_instead_of_compressing_acquisition_time(tmp_path, monkeypatch):
+    import io
+    import wave
+    from psycode_agent import audio_chunker
+
+    now = datetime.now(timezone.utc)
+    sid = uuid4()
+    process = SimpleNamespace(stdout=io.BytesIO(), stdin=Mock(), wait=lambda timeout=None: 0)
+    packets = iter([(50.0, b"\0\0" * 16000), (76.0, b"\1\0" * 16000), None])
+    monkeypatch.setattr(audio_chunker, "open_worker", lambda *args, **kwargs: process)
+    monkeypatch.setattr(audio_chunker, "read_pcm", lambda stream: next(packets))
+    runner = SimpleNamespace(capture_started_tick=50, authorized_end=now + timedelta(seconds=10),
+                             cut_at=None, audio_ready=threading.Event())
+    cfg = SimpleNamespace(box_id="box-3", chunk_duration=10, chunk_overlap=1,
+                          agent_state_root=str(tmp_path), min_free_bytes=0)
+    with pytest.raises(RuntimeError, match="MICROPHONE_DISCONTINUITY"):
+        audio_chunker.capture_audio(cfg, None, sid, now, runner=runner, stop_event=threading.Event())
+    wav, = (tmp_path / "fragments" / str(sid)).glob("*.wav")
+    with wave.open(str(wav)) as audio:
+        assert audio.getnframes() == 16000
+        assert audio.readframes(16000) == b"\0\0" * 16000

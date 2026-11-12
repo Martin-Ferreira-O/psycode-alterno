@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import errno
 import hashlib
 import os
+import random
 from pathlib import Path
 import subprocess
 import sys
@@ -106,6 +107,21 @@ def request_stop(env_file, *, wait_seconds=0):
             time.sleep(0.1)
 
 
+def _wait_for_child(child, root):
+    # Dar tiempo al cierre del micrófono y su journal. Si el hijo no progresa,
+    # el cierre del pipe de vida también detiene el subproceso de audio.
+    try:
+        child.wait(timeout=70)
+    except subprocess.TimeoutExpired:
+        _status(root, "stop_timeout")
+        child.terminate()
+        try:
+            child.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait(timeout=5)
+
+
 def supervise(env_file, stop=None):
     env_file = Path(env_file).absolute()
     root = runtime_root(env_file)
@@ -121,6 +137,7 @@ def supervise(env_file, stop=None):
             child_env['PSYCODE_SUPERVISED'] = '1'
             started = time.monotonic()
             fingerprint = hashlib.sha256(env_file.read_bytes()).digest()
+            (root / "control-status.json").unlink(missing_ok=True)
             _status(root, 'starting')
             child = subprocess.Popen(application_command('run', env_file), env=child_env, **process_options())
             try:
@@ -129,12 +146,12 @@ def supervise(env_file, stop=None):
                     if stop.wait(1) or (root / 'stop.request').exists():
                         os.close(open_private(root / 'stop.request', os.O_CREAT | os.O_WRONLY))
                         # El agente cierra el micrófono y persiste el WAV final.
-                        child.wait()
+                        _wait_for_child(child, root)
                         break
             finally:
                 if child.poll() is None:
                     os.close(open_private(root / 'stop.request', os.O_CREAT | os.O_WRONLY))
-                    child.wait()
+                    _wait_for_child(child, root)
             if stop.is_set() or (root / 'stop.request').exists():
                 break
             failures = 0 if time.monotonic() - started >= 120 else failures + 1
@@ -147,7 +164,8 @@ def supervise(env_file, stop=None):
                         break
             else:
                 _status(root, 'recovering')
-                deadline = time.monotonic() + min(60, 2 ** min(failures, 6))
+                ceiling = min(60, 2 ** min(failures, 6))
+                deadline = time.monotonic() + random.uniform(ceiling / 2, ceiling)
                 while not stop.wait(1) and time.monotonic() < deadline and not (root / 'stop.request').exists():
                     pass
         _status(root, 'stopped')
