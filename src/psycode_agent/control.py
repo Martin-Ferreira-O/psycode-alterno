@@ -73,6 +73,7 @@ class WebSocketControl:
         self._ack_retry_at = {}
         self._last_replay = 0
         self.phase = "connecting"
+        self.yield_replaced_lease = False
         self._outbox = state_root(config) / config.box_id / "ack-outbox"
         private_directory(self._outbox)
 
@@ -184,11 +185,15 @@ class WebSocketControl:
             open_timeout=self.config.http_timeout, close_timeout=2,
             max_size=MAX_BYTES, max_queue=16, ping_interval=20, ping_timeout=20,
             proxy=True if proxy == "system" else None, **tls)
-        self.phase = "handshake"
-        hello = envelope("hello", {"agent_version": version("psycode-agent"), "capabilities": [
-            "audio.v1", "audio.v2", "audio.chunk-config.v1", "audio.chunk-config.v2",
-            "agenda.excel.v1", "agenda.smile-json.v1", SMILE_CHECK_CAPABILITY,
-        ]})
+        with self._lock:
+            if self._active is not ctx:
+                raise ConnectionError("CONTROL_DISCONNECTED")
+            self.phase = "handshake"
+        capabilities = ["audio.v1", "audio.v2", "audio.chunk-config.v1", "audio.chunk-config.v2",
+                        "agenda.excel.v1", "agenda.smile-json.v1", SMILE_CHECK_CAPABILITY]
+        if self.yield_replaced_lease:
+            capabilities.append("control.yield-replaced.v1")
+        hello = envelope("hello", {"agent_version": version("psycode-agent"), "capabilities": capabilities})
         before = time.monotonic()
         await ctx.socket.send(json.dumps(hello))
         raw = await ctx.socket.recv()
@@ -199,6 +204,10 @@ class WebSocketControl:
         if message["type"] != "ready" or message.get("correlation_id") != hello["message_id"]:
             raise ControlRejected("PROTOCOL_INCOMPATIBLE")
         ctx.ready = message["payload"]
+        capabilities = ctx.ready["capabilities"]
+        if not isinstance(capabilities, list) or len(capabilities) > 32 or any(
+                not isinstance(value, str) or len(value) > 64 for value in capabilities):
+            raise ControlRejected("INVALID_READY")
         if ctx.ready["box"] != self.config.box_id:
             raise ControlRejected("BOX_FORBIDDEN")
         interval = ctx.ready["heartbeat_interval"]
@@ -302,6 +311,8 @@ class WebSocketControl:
         with self._lock:
             if ctx.error is None:
                 ctx.error = exc
+            if self._active is ctx and str(exc) == "CONNECTION_REPLACED":
+                self.yield_replaced_lease = True
             ctx.usable = False
         ctx.transport.abort()
 

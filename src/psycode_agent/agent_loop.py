@@ -100,6 +100,9 @@ class AgentLoop:
                 self.coordinator.handle_command(command)
             except (StaleCommand, AckRejected):
                 continue
+            except StopCaptureError as exc:
+                pending_error = exc
+                continue
 
         session_id = self.coordinator.session_id
 
