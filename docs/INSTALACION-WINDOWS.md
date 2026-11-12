@@ -22,7 +22,7 @@ administrador debe verificarlo antes de usar datos reales. Consulta
 
 ## Instalar y vincular
 
-1. Ejecuta `PsycodeAgent-Setup-1.6.0-x64.exe` con la cuenta operadora. El
+1. Ejecuta `PsycodeAgent-Setup-1.6.1-x64.exe` con la cuenta operadora. El
    instalador prepara OBS Studio, FFmpeg, ffprobe y MediaMTX. Descarga
    las dependencias que faltan con versiones fijas y verifica su SHA-256.
    Windows puede pedir permiso de administrador para instalar OBS. MediaMTX
@@ -174,13 +174,13 @@ identidad visual. Puedes publicar el instalador tal como sale del build.
 Si modificas el `.exe`, vuelve a generar su manifiesto SHA-256.
 
 ```powershell
-$Setup = Get-Item -LiteralPath 'PsycodeAgent-Setup-1.6.0-x64.exe'
+$Setup = Get-Item -LiteralPath 'PsycodeAgent-Setup-1.6.1-x64.exe'
 $Hash = (Get-FileHash -LiteralPath $Setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 "$Hash  $($Setup.Name)" | Set-Content -LiteralPath "$($Setup.FullName).sha256" -Encoding ascii
 ```
 
 Crea una publicación en GitHub Releases con una etiqueta que coincida con la
-versión, por ejemplo `v1.6.0`. Adjunta el `.exe` y su `.exe.sha256`
+versión, por ejemplo `v1.6.1`. Adjunta el `.exe` y su `.exe.sha256`
 antes de publicar como estable. El workflow **Publish stable Windows installer
 to Psycode** valida la versión interna y los hashes, y entrega el par al VPS.
 Para reintentar, ejecuta ese workflow en `main` con la etiqueta estable.
