@@ -68,6 +68,9 @@ def test_upgrade_preserves_state_and_restarts_only_enabled_task(protected_file, 
     wav = state / "fragment.wav"
     wav.write_bytes(b"pending synthetic bytes")
     windows_install._save(target, {"AGENT_STATE_ROOT": str(state), "PSYCODE_AGENT_TOKEN": "old-token"})
+    windows_install.save_microphone_preference(target, "box-3", "Cámara de la sala", "synthetic-endpoint")
+    preference = target.with_suffix(".microphone.sqlite3")
+    original_preference = preference.read_bytes()
     original = target.read_bytes()
     start = Mock()
     monkeypatch.setattr(windows_install, "_quiesce", Mock())
@@ -81,6 +84,7 @@ def test_upgrade_preserves_state_and_restarts_only_enabled_task(protected_file, 
     windows_install.maintenance(target, "maintenance-resume")
     start.assert_not_called()
     assert target.read_bytes() == original
+    assert preference.read_bytes() == original_preference
     assert wav.read_bytes() == b"pending synthetic bytes"
 
 
@@ -283,18 +287,44 @@ def test_apply_assigns_box_from_central_and_recovers_audio_settings(protected_fi
     assert installed["BOX_ID"] == box
     assert (installed.get("AUDIO_INPUT") or "") == audio_input
 
-    replacement = "Micrófono USB " + box
-    monkeypatch.setattr(windows_install, "microphone_status", lambda name: {"state": "ready", "selected": name})
-    windows_install.apply(protected_file, audio_input=replacement)
-    updated = settings_file.read_settings(protected_file)
-    assert updated["AUDIO_INPUT"] == replacement
-    assert updated["PSYCODE_AGENT_TOKEN"] == installed["PSYCODE_AGENT_TOKEN"]
-    assert updated["AGENT_STATE_ROOT"] == installed["AGENT_STATE_ROOT"]
     assert confirm.call_count == 2
+
+
+def test_audio_selection_is_loaded_on_restart_and_scoped_to_the_box(protected_file, monkeypatch):
+    settings = {"BOX_ID": "box-3", "AUDIO_INPUT": "Cámara USB", "PSYCODE_AGENT_TOKEN": "synthetic.token",
+                "PSYCODE_INTERNAL_BASE_URL": "https://example.test",
+                "AGENT_STATE_ROOT": str(protected_file.parents[1] / "state")}
+    windows_install._save(protected_file, settings)
+    monkeypatch.setenv("PSYCODE_ENV_FILE", str(protected_file))
+    monkeypatch.setenv("AUDIO_INPUT", "Otro micrófono")
+    monkeypatch.setattr(windows_install, "_powershell", Mock(return_value="False"))
+    quiesce = Mock()
+    monkeypatch.setattr(windows_install, "_quiesce", quiesce)
+    restarted = []
+    monkeypatch.setattr(windows_install, "start_agent", lambda _: restarted.append(AgentConfig.from_env()))
+    probe = Mock(return_value={"state": "ready", "selected": "Cámara USB"})
+    monkeypatch.setattr(windows_install, "microphone_status", probe)
+
+    assert (AgentConfig.from_env().audio_input, AgentConfig.from_env().audio_input_id) == ("Cámara USB", "")
+    report = windows_install.apply(protected_file, audio_input="Cámara USB", audio_input_id="camera-1")
+    assert "Se guardó la selección de micrófono para box-3" in report
+    assert (restarted[-1].audio_input, restarted[-1].audio_input_id) == ("Cámara USB", "camera-1")
+    assert windows_install.microphone_preference(protected_file, {"BOX_ID": "box-4"}) == ("", "")
+    assert settings_file.read_settings(protected_file) == settings
+
+    quiesce.reset_mock()
+    probe.return_value = {"state": "MICROPHONE_NOT_FOUND"}
+    with pytest.raises(pairing.PairingError, match="no está disponible"):
+        windows_install.apply(protected_file, audio_input="Cámara USB", audio_input_id="camera-2")
+    quiesce.assert_not_called()
+    assert AgentConfig.from_env().audio_input_id == "camera-1"
+
+    windows_install.apply(protected_file, audio_input="")
+    assert (restarted[-1].audio_input, restarted[-1].audio_input_id) == ("", "")
 
 
 def test_audio_diagnostic_enumerates_the_configured_input(monkeypatch):
     probe = Mock(return_value={"state": "ready", "selected": "Micrófono USB"})
     monkeypatch.setattr(windows_install, "microphone_status", probe)
-    assert "Micrófono USB" in windows_install._audio_status("Micrófono USB")
-    probe.assert_called_once_with("Micrófono USB")
+    assert "Micrófono USB" in windows_install._audio_status("Micrófono USB", "synthetic-endpoint")
+    probe.assert_called_once_with("Micrófono USB", endpoint_id="synthetic-endpoint")

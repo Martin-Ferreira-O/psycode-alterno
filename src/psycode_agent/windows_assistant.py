@@ -11,6 +11,7 @@ import httpx
 
 from .audio_test import SCENARIOS
 from .microphone import microphone_status
+from .microphone_preferences import microphone_preference
 from .windows_demo_player import show_audio_player
 from .pairing import PairingError
 from .settings_file import read_settings
@@ -130,12 +131,11 @@ def create_window(env_file, *, on_update=None):
     linked = False
     recoverable = False
     unreadable = False
-    audio_input = ""
     smile_source = ""
     controls = []
 
     def load_status(*, refresh_server=False):
-        nonlocal linked, recoverable, unreadable, audio_input, smile_source
+        nonlocal linked, recoverable, unreadable, smile_source
         try:
             current = read_settings(env_file)
             unreadable = False
@@ -143,7 +143,6 @@ def create_window(env_file, *, on_update=None):
             current = {}
             unreadable = True
         linked = bool(current.get("PSYCODE_AGENT_TOKEN"))
-        audio_input = current.get("AUDIO_INPUT") or ""
         smile_source = current.get("SMILE_SOURCE") or ""
         recoverable = _pending(env_file)
         retained = _retained_box(current)
@@ -327,30 +326,47 @@ def create_window(env_file, *, on_update=None):
                  refresh_server=True)
 
     def change_audio():
-        def choose(result):
-            if isinstance(result, str):
-                show_report(result)
+        def inspect():
+            name, endpoint_id = microphone_preference(env_file, read_settings(env_file))
+            return name, endpoint_id, microphone_status(name, endpoint_id=endpoint_id)
+
+        def choose(inventory):
+            if isinstance(inventory, str):
+                show_report(inventory)
                 return
+            name, endpoint_id, result = inventory
             if result["state"] == "MICROPHONE_UNAVAILABLE":
                 show_report("No se pudo enumerar los micrófonos. Ejecuta el diagnóstico.")
                 return
-            devices = result["devices"]
+            devices = [device for device in result["devices"] if device.get("endpoint_id")]
             names = [device["name"] for device in devices]
             choices = ["Predeterminado de Windows"]
-            inputs = [""]
-            for name in names:
-                if names.count(name) == 1:
-                    choices.append(name)
-                    inputs.append(name)
+            inputs = [("", "")]
+            current = 0 if not (name or endpoint_id) else -1
+            for device in devices:
+                label = device["name"]
+                if names.count(label) > 1:
+                    label += f" (entrada {device['index']})"
+                choices.append(label)
+                inputs.append((device["name"], device["endpoint_id"]))
+                if (device["endpoint_id"] == endpoint_id if endpoint_id
+                        else device["name"] == name and names.count(name) == 1):
+                    current = len(inputs) - 1
             selected = None
 
             class InputDialog(simpledialog.Dialog):
                 def body(self, parent):
-                    ttk.Label(parent, text="Selecciona el micrófono de la sala. Al aplicar, el agente se reiniciará.").pack()
+                    ttk.Label(parent, text="La selección se guardará en este PC y el agente se reiniciará.").pack()
+                    if name:
+                        ttk.Label(parent, text=f"Micrófono configurado: {result.get('selected') or name}",
+                                  wraplength=490).pack(anchor="w")
+                    if not devices:
+                        ttk.Label(parent, text="Windows no identificó entradas para fijar. Comprueba la conexión del micrófono.",
+                                  wraplength=490).pack(anchor="w")
                     self.combo = ttk.Combobox(parent, values=choices, state="readonly", width=65)
                     self.combo.pack(fill="x", pady=8)
-                    if audio_input in inputs:
-                        self.combo.current(inputs.index(audio_input))
+                    if current >= 0:
+                        self.combo.current(current)
                     return self.combo
 
                 def validate(self):
@@ -361,10 +377,12 @@ def create_window(env_file, *, on_update=None):
                     selected = inputs[self.combo.current()]
 
             InputDialog(window, title="Micrófono de la sala")
-            if selected is not None and selected != audio_input:
-                work(lambda: apply(env_file, audio_input=selected), show_report, "Configurando el micrófono…")
+            if selected is not None and selected != (name, endpoint_id):
+                selected_name, selected_id = selected
+                work(lambda: apply(env_file, audio_input=selected_name, audio_input_id=selected_id),
+                     show_report, "Guardando el micrófono de la sala…")
 
-        work(lambda: microphone_status(audio_input), choose, "Buscando micrófonos…", progress_target=show_report)
+        work(inspect, choose, "Buscando micrófonos…", progress_target=show_report)
 
     def test_audio(scenario):
         nonlocal busy

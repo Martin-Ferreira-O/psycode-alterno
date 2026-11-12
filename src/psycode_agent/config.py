@@ -1,10 +1,11 @@
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from dotenv import load_dotenv
 from .boxes import is_box
+from .microphone_preferences import microphone_preference
 from .settings_file import protected_config, read_settings
 
 
@@ -42,12 +43,16 @@ class AgentConfig:
     warning_hours: float = 4.0
     critical_hours: float = 1.0
     checkpoint_interval: float = 1.0
+    audio_input_id: str = ""
 
     @classmethod
     def from_env(cls):
         path = os.getenv("PSYCODE_ENV_FILE", ".env")
         if protected_config(path):
-            return cls.from_values(read_settings(path))
+            values = read_settings(path)
+            config = cls.from_values(values)
+            name, endpoint_id = microphone_preference(path, values)
+            return replace(config, audio_input=name, audio_input_id=endpoint_id)
         load_dotenv(path, interpolate=False)
         return cls.from_values(os.environ)
 

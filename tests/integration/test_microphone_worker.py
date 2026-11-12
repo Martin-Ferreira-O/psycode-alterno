@@ -15,7 +15,6 @@ from psycode_agent.domain import Command
 
 FAKE_DRIVER = '''
 import os
-import runpy
 import sys
 import threading
 import time
@@ -27,6 +26,7 @@ class CallbackAbort(Exception):
 
 class Stream:
     def __init__(self, *, samplerate, channels, dtype, device, blocksize, callback):
+        Path(os.environ["PSYCODE_TEST_MIC_CLOSED"]).with_name("opened").touch()
         assert (samplerate, channels, dtype, device, blocksize) == (16000, 1, "int16", 0, 800)
         self.callback = callback
         self.active = False
@@ -62,7 +62,17 @@ sys.modules["sounddevice"] = SimpleNamespace(
     RawInputStream=(lambda extra_settings=None, **kw: Stream(**kw)),
     CallbackAbort=CallbackAbort,
 )
-runpy.run_module("psycode_agent.microphone", run_name="__main__")
+from psycode_agent import microphone
+
+if os.environ.get("PSYCODE_TEST_PINNED_MIC") == "1":
+    microphone._devices = lambda audio, *, include_endpoint_ids: [
+        {"index": 1, "name": "Synthetic mic", "api": "Synthetic", "default": True,
+         "endpoint_id": "other-camera"},
+        {"index": 0, "name": "Renamed mic", "api": "Synthetic", "default": False,
+         "endpoint_id": "room-camera"},
+    ] if include_endpoint_ids else []
+
+raise SystemExit(microphone.main())
 '''
 
 
@@ -111,6 +121,24 @@ def test_worker_does_not_open_without_prepared_order(tmp_path, prepared):
         assert child.wait(timeout=5) == 1
         assert child.stdout.read() == b""
     assert not (tmp_path / "microphone.lock").exists()
+
+
+@pytest.mark.parametrize("endpoint_id", ["room-camera", "disconnected-camera"])
+def test_worker_uses_pinned_endpoint_even_when_the_saved_name_matches_another_input(
+        tmp_path, monkeypatch, prepared, endpoint_id):
+    command, _ = prepared
+    monkeypatch.setenv("PSYCODE_TEST_PINNED_MIC", "1")
+    config = SimpleNamespace(box_id=command.box, audio_input="Synthetic mic", audio_input_id=endpoint_id)
+    with microphone.open_worker(config, tmp_path, command.command_id, command.session_id,
+                                time.monotonic() + 5) as child:
+        if endpoint_id == "room-camera":
+            assert read_pcm(child.stdout)
+            assert microphone.close_worker(child) == 0
+        else:
+            assert child.wait(timeout=5) == 1
+            assert child.stdout.read() == b""
+    assert (tmp_path / "opened").exists() == (endpoint_id == "room-camera")
+    assert (tmp_path / "closed").exists() == (endpoint_id == "room-camera")
 
 
 def test_worker_closes_when_its_parent_crashes(tmp_path, prepared):
@@ -218,6 +246,7 @@ def test_worker_pcm_becomes_a_wav_with_the_authorized_profile(tmp_path, prepared
 
 def test_windows_lists_capture_endpoints_and_selects_shared_wasapi(monkeypatch):
     monkeypatch.setattr(microphone.sys, "platform", "win32")
+    monkeypatch.setattr(microphone, "_wasapi_endpoint_id", lambda audio, index: f"endpoint-{index}")
     audio = SimpleNamespace(
         query_hostapis=lambda: [
             {"name": "MME", "default_input_device": 0},
@@ -232,7 +261,7 @@ def test_windows_lists_capture_endpoints_and_selects_shared_wasapi(monkeypatch):
         ],
         WasapiSettings=lambda **settings: settings,
     )
-    devices = list(microphone._devices(audio))
+    devices = list(microphone._devices(audio, include_endpoint_ids=True))
     assert [item["index"] for item in devices] == [1, 4]
     assert microphone._select_input(devices, "")["index"] == 1
     settings = microphone._input_settings(audio, microphone._select_input(devices, "Micrófono USB"))
@@ -240,3 +269,4 @@ def test_windows_lists_capture_endpoints_and_selects_shared_wasapi(monkeypatch):
                         "extra_settings": {"auto_convert": True}}
     with pytest.raises(RuntimeError, match="MICROPHONE_NOT_FOUND"):
         microphone._select_input(devices, "Micrófono desconectado")
+    assert microphone._select_input(devices, "Micrófono", "endpoint-4")["index"] == 4

@@ -31,8 +31,9 @@ administrador debe verificarlo antes de usar datos reales. Consulta
    vinculado, el asistente muestra el box y el servidor configurado. Puedes
    cerrar la ventana cuando termine el inicio en segundo plano.
    [Contrato de vinculación](../contracts/pc-installation-v2.schema.json).
-3. Abre **Soporte → Cambiar micrófono** si el box requiere una entrada
-   concreta. Deja **Predeterminado de Windows** para seguir la selección del sistema.
+3. Abre **Soporte → Cambiar micrófono**, selecciona el micrófono de la cámara
+   del box y confirma. Usa **Predeterminado de Windows** si quieres seguir
+   la selección del sistema.
 4. Confirma la conexión del equipo en **Gestión de PCs** y ejecuta el diagnóstico
    local. Comprueba muestras y entrega de WAV con una sesión sintética autorizada.
    [Captura local](CAPTURA-LOCAL.md).
@@ -54,7 +55,10 @@ Si cambia la IP del VPS, conserva el nombre HTTPS mediante DNS.
 ## Ajustar audio o Smile desde Soporte
 
 - Usa **Cambiar micrófono** después de vincular para elegir una de las
-  entradas detectadas. El asistente aplica el ajuste con una parada coordinada.
+  entradas detectadas. El asistente aplica el ajuste con una parada coordinada
+  y guarda el identificador de la entrada por box en SQLite local. La selección
+  se conserva tras reiniciar Windows y al actualizar el agente. Si Windows
+  vuelve a registrar la cámara con otro identificador, selecciónala de nuevo.
 - Solo en el colector designado, abre **Importar perfil Smile**, selecciona
   el archivo privado e indica la fuente asignada por el servidor. El archivo
   aporta `SMILE_USER`, `SMILE_PASSWORD`, `SMILE_URL` y, si corresponde,
@@ -167,13 +171,13 @@ identidad visual. Puedes publicar el instalador tal como sale del build.
 Si modificas el `.exe`, vuelve a generar su manifiesto SHA-256.
 
 ```powershell
-$Setup = Get-Item -LiteralPath 'PsycodeAgent-Setup-1.6.1-x64.exe'
+$Setup = Get-Item -LiteralPath 'PsycodeAgent-Setup-2.0.0-x64.exe'
 $Hash = (Get-FileHash -LiteralPath $Setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 "$Hash  $($Setup.Name)" | Set-Content -LiteralPath "$($Setup.FullName).sha256" -Encoding ascii
 ```
 
 Crea una publicación en GitHub Releases con una etiqueta que coincida con la
-versión, por ejemplo `v1.6.1`. Adjunta el `.exe` y su `.exe.sha256`
+versión, por ejemplo `v2.0.0`. Adjunta el `.exe` y su `.exe.sha256`
 antes de publicar como estable. El workflow **Publish stable Windows installer
 to Psycode** valida la versión interna y los hashes, y entrega el par al VPS.
 Para reintentar, ejecuta ese workflow en `main` con la etiqueta estable.

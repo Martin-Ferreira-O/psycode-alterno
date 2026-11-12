@@ -98,7 +98,7 @@ def main():
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             pass
         if args.action == "diagnose":
-            result["microphone"] = microphone_status(config.audio_input)
+            result["microphone"] = microphone_status(config.audio_input, endpoint_id=config.audio_input_id)
         print(json.dumps(result))
         return
     with process_lock(config):

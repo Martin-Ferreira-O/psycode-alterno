@@ -1,4 +1,5 @@
 """Descubrimiento de entradas y proceso aislado que posee el micrófono."""
+import ctypes
 import json
 import math
 import os
@@ -23,7 +24,36 @@ PCM_HEADER = struct.Struct("<dI")
 CLOSE_TIMEOUT = 2.0
 
 
-def _devices(audio):
+def _wasapi_endpoint_id(audio, index):
+    try:
+        # Usar la misma DLL que inicializó sounddevice para resolver su índice.
+        get_device = ctypes.CDLL(audio._libname).PaWasapi_GetIMMDevice
+    except (AttributeError, OSError):
+        return ""
+    get_device.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)]
+    get_device.restype = ctypes.c_int
+    device = ctypes.c_void_p()
+    if get_device(index, ctypes.byref(device)) != 0 or not device:
+        return ""
+
+    # PortAudio conserva la propiedad de IMMDevice. GetId es el método 5
+    # de su tabla COM y devuelve una cadena que el llamador debe liberar.
+    methods = ctypes.cast(device, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+    get_id = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(methods[5])
+    value = ctypes.c_void_p()
+    free = ctypes.windll.ole32.CoTaskMemFree
+    free.argtypes = [ctypes.c_void_p]
+    free.restype = None
+    try:
+        if get_id(device, ctypes.byref(value)) == 0 and value:
+            return ctypes.wstring_at(value)
+        return ""
+    finally:
+        if value:
+            free(value)
+
+
+def _devices(audio, *, include_endpoint_ids=False):
     apis = audio.query_hostapis()
     for device in audio.query_devices():
         api = apis[device["hostapi"]]
@@ -35,14 +65,21 @@ def _devices(audio):
             # salidas con este sufijo. La DLL 19.7 incluida enumera solo entradas reales.
             if api["name"] != "Windows WASAPI" or device["name"].endswith(" [Loopback]"):
                 continue
-        yield {"index": index, "name": device["name"], "api": api["name"],
-               "default": index == api["default_input_device"] if sys.platform == "win32"
-               else index == audio.default.device[0]}
+        item = {"index": index, "name": device["name"], "api": api["name"],
+                "default": index == api["default_input_device"] if sys.platform == "win32"
+                else index == audio.default.device[0]}
+        if sys.platform == "win32" and include_endpoint_ids:
+            item["endpoint_id"] = _wasapi_endpoint_id(audio, index)
+        yield item
 
 
-def _select_input(devices, name):
-    matches = [device for device in devices
-               if (device["name"] == name if name else device["default"])]
+def _select_input(devices, name, endpoint_id=""):
+    if endpoint_id:
+        matches = [device for device in devices if device.get("endpoint_id") == endpoint_id]
+    elif name:
+        matches = [device for device in devices if device["name"] == name]
+    else:
+        matches = [device for device in devices if device["default"]]
     if len(matches) != 1:
         code = "MICROPHONE_AMBIGUOUS" if matches else "MICROPHONE_NOT_FOUND"
         raise RuntimeError(code)
@@ -57,12 +94,12 @@ def _input_settings(audio, device):
     return settings
 
 
-def _inventory(name):
+def _inventory(name, endpoint_id):
     import sounddevice as audio
 
-    devices = list(_devices(audio))
+    devices = list(_devices(audio, include_endpoint_ids=True))
     try:
-        selected = _select_input(devices, name)
+        selected = _select_input(devices, name, endpoint_id)
     except RuntimeError as exc:
         return {"devices": devices, "state": str(exc)}
     try:
@@ -80,10 +117,11 @@ def _process_options():
     return dict(stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
 
 
-def microphone_status(name=""):
+def microphone_status(name="", *, endpoint_id=""):
     """Enumerar dispositivos en un proceso nuevo sin abrir un stream de captura."""
     try:
-        result = subprocess.run([*_worker_command(), "--devices"], input=json.dumps(name).encode() + b"\n",
+        request = {"name": name, "endpoint_id": endpoint_id}
+        result = subprocess.run([*_worker_command(), "--devices"], input=json.dumps(request).encode() + b"\n",
                                 stdout=subprocess.PIPE, timeout=5, check=True, **_process_options())
         return json.loads(result.stdout)
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -114,6 +152,7 @@ def open_worker(config, root, command_id, session_id, deadline):
     payload = json.dumps({
         "root": str(root), "box": config.box_id, "command_id": str(command_id),
         "session_id": str(session_id), "name": getattr(config, "audio_input", ""),
+        "endpoint_id": getattr(config, "audio_input_id", ""),
         "deadline": deadline,
     }).encode() + b"\n"
     child = subprocess.Popen(_worker_command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, **_process_options())
@@ -185,7 +224,9 @@ def _stream_pcm(request, source, output):
         with _microphone_lock(request["root"]):
             import sounddevice as audio
 
-            device = _select_input(list(_devices(audio)), request["name"])
+            endpoint_id = request["endpoint_id"]
+            devices = list(_devices(audio, include_endpoint_ids=bool(endpoint_id)))
+            device = _select_input(devices, request["name"], endpoint_id)
             settings = _input_settings(audio, device)
             if stop.is_set() or time.monotonic() >= deadline:
                 return 0
@@ -262,7 +303,7 @@ def main():
         output = _stdio(1, "wb")
         request = json.loads(source.readline(16384))
         if sys.argv[1:] == ["--devices"]:
-            output.write(json.dumps(_inventory(request)).encode())
+            output.write(json.dumps(_inventory(**request)).encode())
             output.flush()
             return 0
         return _stream_pcm(request, source, output)

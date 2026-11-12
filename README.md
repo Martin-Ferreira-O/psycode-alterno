@@ -21,7 +21,7 @@ Agente local instalado en las computadoras de las salas de psicología. El mismo
 
 El control usa **WSS**; los WAV y reportes se envían por **HTTPS**. El agente inicia las conexiones hacia el servidor. La captura comienza únicamente por una orden central vigente y se limita a su ventana autorizada. No hay un comando de inicio manual de grabación en la CLI operativa.
 
-El paquete funciona sin Django, bases de datos, claves de proveedores ni un checkout del servidor. El instalador Windows incluye PortAudio. El asistente local vincula el box, permite elegir el micrófono y ofrece diagnóstico. Smile se consulta por HTTPS.
+El paquete funciona sin Django, una base de datos central, claves de proveedores ni un checkout del servidor. El instalador Windows incluye PortAudio. El asistente local vincula el box, permite fijar el micrófono y ofrece diagnóstico. Smile se consulta por HTTPS.
 
 ## Requisitos
 
@@ -60,7 +60,7 @@ de la duración del WAV.
 En Windows, usa el [instalador con asistente](docs/INSTALACION-WINDOWS.md).
 El procedimiento siguiente corresponde a la CLI y al desarrollo.
 
-Para nuevas altas por CLI, usar [vinculación con código temporal](docs/VINCULACION.md). El agente guarda la identidad y la credencial que asigna el servidor. El agente usa la entrada predeterminada del sistema. En Windows, el asistente permite fijar otra desde **Soporte → Cambiar micrófono**.
+Para nuevas altas por CLI, usar [vinculación con código temporal](docs/VINCULACION.md). El agente guarda la identidad y la credencial que asigna el servidor. En Windows, abre **Soporte → Cambiar micrófono** y elige la cámara del box. La selección se guarda en SQLite en ese PC y se aplica al reiniciar. Si el micrófono fijado falta, el agente rechaza el inicio de captura.
 
 Desde la raíz de este repositorio:
 
@@ -153,7 +153,7 @@ Los nombres y valores completos están en [.env.example](.env.example); su lectu
 | `PSYCODE_INTERNAL_BASE_URL` | Base HTTPS del servidor central. |
 | `PSYCODE_WEBSOCKET_URL` | Dirección WSS de control, normalmente terminada en `/ws/v1/agents`. |
 | `PSYCODE_AGENT_TOKEN` | Token de máquina `<agent_id>.<secret>`; no es el hash del servidor ni un JWT profesional. |
-| `AUDIO_INPUT` | Nombre exacto del micrófono local. Vacío usa la entrada predeterminada. |
+| `AUDIO_INPUT` | Nombre exacto del micrófono local. Vacío usa la entrada predeterminada. En el instalador de Windows, la selección guardada en el asistente tiene prioridad. |
 | `AGENT_STATE_ROOT` | Raíz absoluta persistente; por defecto `~/.psycode/capture-agent-state`. |
 | `CHUNK_DURATION`, `CHUNK_OVERLAP` | Inicialmente `60` y `1` segundos; duración mínima `10`. Configuración técnica: no cambiarlos durante una sesión. |
 | `HTTP_TIMEOUT`, `MAX_RETRIES`, `RETRY_BACKOFF` | Timeout HTTP, máximo de intentos por envío y base de espera: `15`, `3`, `2`. |

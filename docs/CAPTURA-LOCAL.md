@@ -11,13 +11,18 @@ autorización o al perder el canal con el proceso del agente.
 1. Conecta el micrófono a la computadora del box e inicia sesión con la cuenta
    que ejecuta el agente. En Windows, habilita el acceso al micrófono para
    aplicaciones de escritorio.
-2. En el asistente, abre **Soporte → Cambiar micrófono**. También puedes fijar
-   `AUDIO_INPUT` al nombre exacto mostrado por `psycode-agent diagnose`.
-   Con el valor vacío se usa la entrada predeterminada del sistema.
+2. En el asistente de Windows, abre **Soporte → Cambiar micrófono**, elige la
+   cámara de la sala y confirma. La base local `agent.microphone.sqlite3`, junto
+   a `agent.dpapi`, guarda el identificador de Windows para ese box. El agente
+   lee la selección al iniciar y la conserva aunque cambie el dispositivo
+   predeterminado. Para instalaciones por CLI, `AUDIO_INPUT` sigue aceptando el
+   nombre exacto mostrado por `psycode-agent diagnose`. Un valor vacío en la CLI
+   o **Predeterminado de Windows** en el asistente sigue la entrada del sistema.
 3. Ejecuta el diagnóstico para verificar que se detecta la entrada y se admite
-   el formato solicitado. Si el dispositivo configurado desaparece o su nombre
-   coincide con varias entradas, el agente rechaza el inicio hasta corregir
-   la selección.
+   el formato solicitado. Si la cámara fijada desaparece, el agente rechaza
+   el inicio de captura hasta que Windows vuelva a detectar ese identificador
+   o se cambie la selección. Si una configuración por nombre coincide con
+   varias entradas, el agente también rechaza el inicio.
 4. Con una sesión sintética autorizada en Psycode, comprueba que llegan muestras,
    el WAV es PCM 16 kHz mono de 16 bits y el envío comienza tras confirmar el
    inicio. Corta el control WSS y verifica el cierre al final de la ventana.
@@ -31,8 +36,9 @@ instala con el gestor del sistema, por ejemplo `libportaudio2` en Debian.
 
 Detén el agente anterior y comprueba que terminó su grabación y transmisión
 antes de instalar la nueva versión. Conserva la configuración privada y
-`AGENT_STATE_ROOT`. El agente usa el micrófono predeterminado si aún falta
-`AUDIO_INPUT`. Confirma la selección por box antes de habilitar sesiones.
+`AGENT_STATE_ROOT`. Para fijar el identificador en una instalación que ya tenía
+`AUDIO_INPUT` por nombre, vuelve a confirmar la cámara en **Cambiar micrófono**.
+Confirma la selección por box antes de habilitar sesiones.
 
 Los campos `OBSW_*` y `STREAM_URL` quedan obsoletos. Los journals, ACK, WAV y
 manifiestos se recuperan desde las rutas existentes. Las copias completas

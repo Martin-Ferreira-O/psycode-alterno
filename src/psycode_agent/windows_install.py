@@ -15,6 +15,7 @@ from .boxes import is_box
 from .config import AgentConfig
 from .filesystem import durable_unlink, lock_file, open_private, private_directory
 from .microphone import microphone_status
+from .microphone_preferences import microphone_preference, save_microphone_preference
 from .pairing import PairingError, _installation_lock, _validate_server, pair, resume_pairing
 from .process_supervision import application_command, process_options, request_stop, runtime_root, update_gate
 from .runtime import validate_config
@@ -255,7 +256,7 @@ def unlink(env_file):
     return "Equipo desvinculado. El agente está detenido y el inicio automático quedó desactivado."
 
 
-def apply(env_file, server="", code="", *, recover=False, audio_input=None):
+def apply(env_file, server="", code="", *, recover=False, audio_input=None, audio_input_id=""):
     with operation(env_file):
         previous = read_settings(env_file)
         pending = _pending(env_file)
@@ -270,15 +271,21 @@ def apply(env_file, server="", code="", *, recover=False, audio_input=None):
             raise PairingError("Introduce el código temporal que se generó en Gestión de PCs.")
 
         profile_path = env_file.with_name("profile.dpapi")
-        profile = {} if recover else read_settings(profile_path)
+        profile = {} if recover or audio_input is not None else read_settings(profile_path)
         merged = {**previous, **profile}
         if audio_input is not None:
             if not linked:
                 raise PairingError("Vincula el equipo antes de cambiar el micrófono.")
             audio_input = audio_input.strip()
-            if audio_input and microphone_status(audio_input)["state"] != "ready":
-                raise PairingError("El micrófono seleccionado no está disponible o su nombre es ambiguo.")
-            merged["AUDIO_INPUT"] = audio_input
+            if audio_input:
+                if not audio_input_id:
+                    raise PairingError("No se pudo identificar el micrófono seleccionado en Windows.")
+                result = microphone_status(audio_input, endpoint_id=audio_input_id)
+                if result["state"] != "ready":
+                    raise PairingError("El micrófono seleccionado no está disponible o no admite el formato de captura.")
+                audio_input = result["selected"]
+            else:
+                audio_input_id = ""
         saved_server = (previous.get("PSYCODE_INTERNAL_BASE_URL") or "").strip().rstrip("/")
         if recover or audio_input is not None or (linked and not server):
             server = saved_server
@@ -310,8 +317,11 @@ def apply(env_file, server="", code="", *, recover=False, audio_input=None):
             if not root.is_absolute():
                 raise PairingError("La ruta de datos debe ser absoluta.")
             private_directory(root)
-            # La recuperación reutiliza estos ajustes y conserva la identidad.
-            _save(env_file, merged)
+            if audio_input is not None:
+                save_microphone_preference(env_file, box, audio_input, audio_input_id)
+            else:
+                # La recuperación reutiliza estos ajustes y conserva la identidad.
+                _save(env_file, merged)
             if profile:
                 durable_unlink(profile_path)
             if recover:
@@ -327,8 +337,10 @@ def apply(env_file, server="", code="", *, recover=False, audio_input=None):
             raise
         start_agent(env_file)
         durable_unlink(env_file.parent / "resume-after-update")
-        return ("El agente se inicia en segundo plano. Comprueba su conexión en Gestión de PCs. "
-                + _audio_status(installed.get("AUDIO_INPUT") or ""))
+        report = "El agente se inicia en segundo plano. Comprueba su conexión en Gestión de PCs. "
+        if audio_input is not None:
+            report += f"Se guardó la selección de micrófono para {box}. "
+        return report + _audio_status(*microphone_preference(env_file, installed))
 
 
 def configure_smile(env_file, source, smile_source):
@@ -362,12 +374,13 @@ if ($legacy) {
         return "Identidad y ruta de datos importadas. Pulsa Guardar e iniciar para reanudar el agente."
 
 
-def _audio_status(name):
-    result = microphone_status(name)
+def _audio_status(name, endpoint_id=""):
+    result = microphone_status(name, endpoint_id=endpoint_id)
     if result["state"] == "ready":
         return (f"Micrófono detectado: {result['selected']}. "
                 "La recepción de muestras se verifica en una sesión autorizada.")
-    return ("Micrófono no disponible. Conecta el dispositivo y comprueba los permisos "
+    description = f"Micrófono configurado no disponible: {name}." if name else "Micrófono no disponible."
+    return (f"{description} Conecta el dispositivo y comprueba los permisos "
             "de micrófono de Windows o cambia la entrada en Soporte.")
 
 
@@ -394,7 +407,7 @@ def diagnose(env_file):
                  "Configuración y datos: directorios privados accesibles, prueba DPAPI correcta.",
                  f"BitLocker en el volumen de datos: {volume}.",
                  f"Smile: {'Perfil de colector configurado' if values.get('SMILE_SOURCE') else 'Sin perfil local; solo se requiere en el colector designado'}.",
-                 _audio_status(values.get("AUDIO_INPUT") or "")]
+                 _audio_status(*microphone_preference(env_file, values))]
         if not volume.startswith("Protegido"):
             lines.append("Solicita al administrador que compruebe el volumen de datos con Get-BitLockerVolume desde Windows PowerShell como administrador.")
         if values.get("PSYCODE_AGENT_TOKEN"):
