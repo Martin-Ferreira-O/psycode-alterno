@@ -1,13 +1,18 @@
 """Regresiones de vinculación cifrada y mantenimiento del instalador."""
 
 import base64
+import ctypes
 import os
+from pathlib import Path
+import runpy
+import sys
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import httpx
 import pytest
 
-from psycode_agent import pairing, settings_file, windows_install
+from psycode_agent import pairing, process_supervision, runtime, settings_file, windows_install
 from psycode_agent.config import AgentConfig
 from psycode_agent.filesystem import private_directory
 
@@ -328,3 +333,58 @@ def test_audio_diagnostic_enumerates_the_configured_input(monkeypatch):
     monkeypatch.setattr(windows_install, "microphone_status", probe)
     assert "Micrófono USB" in windows_install._audio_status("Micrófono USB", "synthetic-endpoint")
     probe.assert_called_once_with("Micrófono USB", endpoint_id="synthetic-endpoint")
+
+
+def test_scheduled_agent_starts_in_the_executable_directory(protected_file, tmp_path, monkeypatch):
+    executable = tmp_path / "Psycode Agent" / "PsycodeAgent.exe"
+    monkeypatch.setattr(windows_install, "application_command", lambda action, env_file: [
+        str(executable), action, "--env-file", str(env_file),
+    ])
+    scheduler = Mock()
+    monkeypatch.setattr(windows_install, "_powershell", scheduler)
+
+    windows_install.start_agent(protected_file)
+
+    script, = scheduler.call_args.args
+    assert f"-Execute '{executable}'" in script
+    assert f"-WorkingDirectory '{executable.parent}'" in script
+    assert "-RunLevel Limited" in script
+
+
+@pytest.mark.parametrize(("action", "module", "location", "label"), [
+    ("supervise", process_supervision, "process_supervision.supervisor_lock", "supervisor"),
+    ("run", runtime, "runtime.process_lock", "agente"),
+])
+def test_windows_entry_reports_background_failure_without_private_data(
+    protected_file, monkeypatch, action, module, location, label,
+):
+    windows_install._save(protected_file, {
+        "BOX_ID": "box-7", "PSYCODE_AGENT_TOKEN": "synthetic-token",
+        "PSYCODE_INTERNAL_BASE_URL": "https://example.test",
+        "AGENT_STATE_ROOT": str(protected_file.parents[1] / "state"),
+    })
+    failure = PermissionError(13, "synthetic private detail", str(protected_file))
+    failure.winerror = 5
+    monkeypatch.setattr(module, "open_private", Mock(side_effect=failure))
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(
+        kernel32=SimpleNamespace(SetDllDirectoryW=lambda _: True),
+    ), raising=False)
+    entry = Path(__file__).resolve().parents[2] / "packaging" / "windows" / "entry.py"
+    monkeypatch.setattr(sys, "argv", [str(entry), action, "--env-file", str(protected_file)])
+
+    with pytest.raises(SystemExit) as result:
+        runpy.run_path(str(entry), run_name="__main__")
+    assert result.value.code == 1
+
+    monkeypatch.setattr(windows_install, "task_state", lambda: "Ready")
+    monkeypatch.setattr(windows_install, "_volume_state", lambda _: "Protegido")
+    monkeypatch.setattr(windows_install, "_audio_status", lambda *_: "Micrófono simulado.")
+    report = windows_install.diagnose(protected_file)
+    saved = protected_file.with_name(f"{action}-failure.json").read_text(encoding="utf-8")
+    assert f"Último fallo del {label}" in report
+    assert "PermissionError" in report
+    assert f"psycode_agent.{location}:" in report
+    assert "(Windows 5)" in report
+    assert "synthetic private detail" not in saved
+    assert "synthetic-token" not in saved
+    assert str(protected_file) not in saved

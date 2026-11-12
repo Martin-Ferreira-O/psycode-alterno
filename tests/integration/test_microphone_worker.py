@@ -1,7 +1,9 @@
 """Proceso real de captura con un controlador de audio sintético."""
+import io
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
@@ -94,20 +96,33 @@ def test_capture_worker_cuts_and_releases_lock(tmp_path, monkeypatch, prepared, 
     if mode == "blocked_driver":
         monkeypatch.setenv("PSYCODE_TEST_MIC_HANG", "1")
     cfg = SimpleNamespace(box_id=command.box, audio_input="Synthetic mic")
-    deadline = time.monotonic() + (1 if mode == "deadline" else 20)
-    with microphone.open_worker(cfg, tmp_path, command.command_id, command.session_id, deadline) as child:
-        tick, pcm = read_pcm(child.stdout)
-        assert tick < deadline
-        assert pcm == b"\x01\x00" * (len(pcm) // 2)
-        with pytest.raises(OSError):
-            with microphone._microphone_lock(tmp_path):
-                pytest.fail("El micrófono ya está en uso")
-        if mode != "deadline":
-            child.stdin.close()
-        assert child.wait(timeout=5) == (1 if mode == "blocked_driver" else 0)
-        while packet := read_pcm(child.stdout):
-            tick, pcm = packet
+    deadline = time.monotonic() + (2 if mode == "deadline" else 20)
+    with (
+        ThreadPoolExecutor(max_workers=1) as reader,
+        microphone.open_worker(cfg, tmp_path, command.command_id, command.session_id, deadline) as child,
+    ):
+        try:
+            first = reader.submit(read_pcm, child.stdout).result(timeout=5)
+            assert first is not None
+            # Vaciar el pipe mientras corre el proceso. En el caso de plazo,
+            # stdin debe quedar abierto para que el cierre lo active el reloj.
+            remaining = reader.submit(child.stdout.read)
+            with pytest.raises(OSError):
+                with microphone._microphone_lock(tmp_path):
+                    pytest.fail("El micrófono ya está en uso")
+            if mode != "deadline":
+                child.stdin.close()
+            assert child.wait(timeout=5) == (1 if mode == "blocked_driver" else 0)
+            output = io.BytesIO(remaining.result(timeout=1))
+            tick, pcm = first
+            assert pcm == b"\x01\x00" * (len(pcm) // 2)
             assert tick + len(pcm) / 32000 <= deadline + 0.0001
+            while packet := read_pcm(output):
+                tick, pcm = packet
+                assert tick + len(pcm) / 32000 <= deadline + 0.0001
+        finally:
+            if child.poll() is None:
+                child.kill()
     assert (tmp_path / "closed").exists()
     microphone.wait_until_idle(tmp_path)
 

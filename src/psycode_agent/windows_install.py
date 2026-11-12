@@ -56,11 +56,12 @@ def task_state():
 
 def start_agent(env_file):
     command = application_command("supervise", env_file)
+    working_directory = Path(command[0]).parent
     _powershell(TASK + f"""
 if ($legacy -and ($legacy.Settings.Enabled -or $legacy.State -eq 'Running')) {{
     throw 'LEGACY_TASK_ENABLED'
 }}
-$action = New-ScheduledTaskAction -Execute {_quote(command[0])} -Argument {_quote(subprocess.list2cmdline(command[1:]))}
+$action = New-ScheduledTaskAction -Execute {_quote(command[0])} -Argument {_quote(subprocess.list2cmdline(command[1:]))} -WorkingDirectory {_quote(str(working_directory))}
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $sid
 $principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) `
@@ -384,6 +385,23 @@ def _audio_status(name, endpoint_id=""):
             "de micrófono de Windows o cambia la entrada en Soporte.")
 
 
+def _background_failure_reports(env_file):
+    for action, label in (("supervise", "supervisor"), ("run", "agente")):
+        try:
+            sample = json.loads(env_file.with_name(f"{action}-failure.json").read_text(encoding="utf-8"))
+            when = datetime.fromisoformat(sample["observed_at"]).astimezone()
+            detail = sample["error_type"]
+            if sample.get("location"):
+                detail += f" en {sample['location']}"
+            if type(sample.get("winerror")) is int:
+                detail += f" (Windows {sample['winerror']})"
+            elif type(sample.get("errno")) is int:
+                detail += f" (errno {sample['errno']})"
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        yield f"Último fallo del {label} ({when:%d-%m-%Y %H:%M:%S %z}): {detail}."
+
+
 def diagnose(env_file):
     with operation(env_file):
         values = read_settings(env_file)
@@ -419,5 +437,6 @@ def diagnose(env_file):
                     lines.append("El servidor rechazó el acceso. Comprueba el registro central.")
             except (OSError, ValueError, KeyError, TypeError):
                 pass
+            lines.extend(_background_failure_reports(env_file))
             lines.append("Control central: comprueba la conexión actual en Gestión de PCs.")
         return "\n".join(lines)

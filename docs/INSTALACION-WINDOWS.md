@@ -156,7 +156,7 @@ para analizarlos.
   Coffee*, 00:00–10:00. [Video de origen](https://www.youtube.com/watch?v=odycH7zxsok)
 - **Con alerta esperada.** Psycast, *Caso 16 | Valeria – Depresión con
   ideación suicida (Primera parte)*, 00:36–10:36. El botón de ideación
-  salta a 07:23 del clip para incluir la intervención de la paciente y el
+  salta a 07:00 del clip para incluir la intervención de la paciente y el
   diálogo que la precede. [Video de origen](https://www.youtube.com/watch?v=dq63EFOlp14&t=36s)
 
 ## Construir y publicar el .exe

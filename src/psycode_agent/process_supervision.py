@@ -36,6 +36,25 @@ def process_options():
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
 
 
+def record_background_failure(env_file, action, error):
+    """Conservar el origen técnico del código 1 sin guardar mensajes de excepción."""
+    sample = {
+        "observed_at": datetime.now(timezone.utc).isoformat(),
+        "error_type": type(error).__name__,
+    }
+    frame = error.__traceback__
+    while frame is not None:
+        module = frame.tb_frame.f_globals.get("__name__", "")
+        if module.startswith("psycode_agent."):
+            sample["location"] = f"{module}.{frame.tb_frame.f_code.co_name}:{frame.tb_lineno}"
+        frame = frame.tb_next
+    for field in ("winerror", "errno"):
+        code = getattr(error, field, None)
+        if type(code) is int:
+            sample[field] = code
+    atomic_write_json(env_file.with_name(f"{action}-failure.json"), sample)
+
+
 @contextmanager
 def supervisor_lock(root):
     private_directory(root)

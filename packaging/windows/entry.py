@@ -94,9 +94,19 @@ def main():
 
 
 if __name__ == "__main__":
+    arguments = sys.argv[1:]
     try:
         sys.exit(main())
-    except Exception:
+    except Exception as exc:
+        if (len(arguments) == 3 and arguments[0] in {"supervise", "run"}
+                and arguments[1] == "--env-file"):
+            try:
+                from psycode_agent.process_supervision import record_background_failure
+
+                record_background_failure(Path(arguments[2]), arguments[0], exc)
+            except Exception:
+                # Si el diagnóstico falla, conservar el resultado original de la tarea.
+                pass
         # Registrar únicamente la comprobación sintética pedida al empaquetar.
         build_log = os.environ.get("PSYCODE_BUILD_CHECK_LOG")
         if build_log and sys.argv[1:] in (["self-check"], ["self-check-ui"]):

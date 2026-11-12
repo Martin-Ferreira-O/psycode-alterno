@@ -63,6 +63,11 @@ class CaptureStopTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
+        # Estas pruebas inyectan PCM a máxima velocidad. La persistencia de
+        # checkpoints se verifica por separado con archivos reales.
+        checkpoint = patch("psycode_agent.recovery.CaptureCheckpoint", autospec=True)
+        checkpoint.start()
+        self.addCleanup(checkpoint.stop)
         self.config = SimpleNamespace(
             box_id="box-5",
             agent_state_root=temporary.name,
