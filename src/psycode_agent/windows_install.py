@@ -35,12 +35,12 @@ def installed_config():
     return Path(os.environ["LOCALAPPDATA"]) / "Psycode" / "config" / "agent.dpapi"
 
 
-def _powershell(script):
+def _powershell(script, *, timeout=25):
     program = Path(os.environ["SystemRoot"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     command = "$ErrorActionPreference = 'Stop'\n" + script
     encoded = base64.b64encode(command.encode("utf-16-le")).decode("ascii")
     result = subprocess.run([str(program), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-                            timeout=25, **{**process_options(), "stdout": subprocess.PIPE})
+                            timeout=timeout, **{**process_options(), "stdout": subprocess.PIPE})
     if result.returncode:
         raise OSError("WINDOWS_TASK_OR_VOLUME_QUERY_FAILED")
     return result.stdout.decode("ascii", errors="replace").strip()
@@ -57,18 +57,54 @@ def task_state():
 def start_agent(env_file):
     command = application_command("supervise", env_file)
     working_directory = Path(command[0]).parent
-    _powershell(TASK + f"""
+    script = TASK + f"""
 if ($legacy -and ($legacy.Settings.Enabled -or $legacy.State -eq 'Running')) {{
     throw 'LEGACY_TASK_ENABLED'
 }}
-$action = New-ScheduledTaskAction -Execute {_quote(command[0])} -Argument {_quote(subprocess.list2cmdline(command[1:]))} -WorkingDirectory {_quote(str(working_directory))}
+$register = @'
+param([string]$sid)
+$ErrorActionPreference = 'Stop'
+if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne $sid) {{
+    throw 'AGENT_TASK_ACCOUNT_MISMATCH'
+}}
+$name = 'PsycodeAgent-' + $sid
+$action = New-ScheduledTaskAction -Execute {_quote(command[0])} `
+    -Argument {_quote(subprocess.list2cmdline(command[1:]))} -WorkingDirectory {_quote(str(working_directory))}
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $sid
-$principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
+$principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) `
     -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable `
     -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 Start-ScheduledTask -TaskName $name
+'@
+$principal = [Security.Principal.WindowsPrincipal]::new($identity)
+if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {{
+    & ([ScriptBlock]::Create($register)) $sid
+}} else {{
+    $command = "& {{`n$register`n}} '$sid'"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WorkingDirectory $PSHOME `
+        -ArgumentList "-NoProfile -NonInteractive -EncodedCommand $encoded" -Verb RunAs -WindowStyle Hidden -Wait -PassThru
+    if ($process.ExitCode -ne 0) {{ throw 'AGENT_TASK_REGISTRATION_FAILED' }}
+}}
+"""
+    try:
+        # La respuesta al UAC depende del usuario. No interrumpir el registro a medias.
+        _powershell(script, timeout=None)
+    except OSError:
+        raise PairingError(
+            "No se pudo registrar el inicio automático con los privilegios más altos. "
+            "Vuelve a intentarlo y autoriza la solicitud de Windows con la misma cuenta operadora."
+        ) from None
+
+
+def _resume_registered_task():
+    _powershell(TASK + """
+if ($task) {
+    Enable-ScheduledTask -InputObject $task | Out-Null
+    Start-ScheduledTask -InputObject $task
+}
 """)
 
 
@@ -137,7 +173,11 @@ def maintenance(env_file, action):
     with operation(env_file):
         if action == "maintenance-resume":
             if marker.exists():
-                start_agent(env_file)
+                try:
+                    start_agent(env_file)
+                except PairingError:
+                    _resume_registered_task()
+                    raise
                 durable_unlink(marker)
             return
         if action == "maintenance-stop" and _enabled():
@@ -332,11 +372,11 @@ def apply(env_file, server="", code="", *, recover=False, audio_input=None, audi
             installed = read_settings(env_file)
             if not installed.get("PSYCODE_AGENT_TOKEN"):
                 raise PairingError("Aún falta confirmar la instalación con el servidor.")
+            start_agent(env_file)
         except Exception:
             if was_enabled and linked:
-                start_agent(env_file)
+                _resume_registered_task()
             raise
-        start_agent(env_file)
         durable_unlink(env_file.parent / "resume-after-update")
         report = "El agente se inicia en segundo plano. Comprueba su conexión en Gestión de PCs. "
         if audio_input is not None:

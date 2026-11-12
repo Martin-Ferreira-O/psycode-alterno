@@ -335,7 +335,9 @@ def test_audio_diagnostic_enumerates_the_configured_input(monkeypatch):
     probe.assert_called_once_with("Micrófono USB", endpoint_id="synthetic-endpoint")
 
 
-def test_scheduled_agent_starts_in_the_executable_directory(protected_file, tmp_path, monkeypatch):
+def test_scheduled_agent_uses_highest_privileges_for_the_operating_account(
+    protected_file, tmp_path, monkeypatch,
+):
     executable = tmp_path / "Psycode Agent" / "PsycodeAgent.exe"
     monkeypatch.setattr(windows_install, "application_command", lambda action, env_file: [
         str(executable), action, "--env-file", str(env_file),
@@ -348,7 +350,47 @@ def test_scheduled_agent_starts_in_the_executable_directory(protected_file, tmp_
     script, = scheduler.call_args.args
     assert f"-Execute '{executable}'" in script
     assert f"-WorkingDirectory '{executable.parent}'" in script
-    assert "-RunLevel Limited" in script
+    assert "-UserId $sid -LogonType Interactive -RunLevel Highest" in script
+    assert "-AtLogOn -User $sid" in script
+    assert "-Verb RunAs" in script
+    assert "::GetCurrent().User.Value -ne $sid" in script
+    assert "} '$sid'" in script
+
+
+@pytest.mark.parametrize("resume_after_update", [False, True])
+def test_registration_failure_reactivates_the_previous_task(
+    protected_file, monkeypatch, resume_after_update,
+):
+    windows_install._save(protected_file, {
+        "BOX_ID": "box-7", "PSYCODE_AGENT_TOKEN": "synthetic-token",
+        "PSYCODE_INTERNAL_BASE_URL": "https://example.test",
+    })
+    previous = settings_file.read_settings(protected_file)
+    marker = protected_file.with_name("resume-after-update")
+    if resume_after_update:
+        marker.touch()
+    monkeypatch.setattr(windows_install, "_enabled", lambda: True)
+    monkeypatch.setattr(windows_install, "_quiesce", Mock())
+
+    def powershell(script, **kwargs):
+        if "-RunLevel Highest" in script:
+            raise OSError("synthetic UAC cancellation")
+        return "False"
+
+    scheduler = Mock(side_effect=powershell)
+    monkeypatch.setattr(windows_install, "_powershell", scheduler)
+    with pytest.raises(pairing.PairingError, match="privilegios más altos"):
+        if resume_after_update:
+            windows_install.maintenance(protected_file, "maintenance-resume")
+        else:
+            windows_install.apply(protected_file)
+
+    rollback_script, = scheduler.call_args.args
+    assert "Enable-ScheduledTask -InputObject $task" in rollback_script
+    assert "Start-ScheduledTask -InputObject $task" in rollback_script
+    assert "Register-ScheduledTask" not in rollback_script
+    assert settings_file.read_settings(protected_file)["PSYCODE_AGENT_TOKEN"] == previous["PSYCODE_AGENT_TOKEN"]
+    assert marker.exists() == resume_after_update
 
 
 @pytest.mark.parametrize(("action", "module", "location", "label"), [

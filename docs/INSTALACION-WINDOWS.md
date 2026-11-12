@@ -6,6 +6,12 @@ sesión, sigue activo si se cierra el asistente y recupera su proceso mediante
 el supervisor existente. El Programador de tareas y el lock de la raíz de
 estado limitan la ejecución a una instancia.
 
+La tarea de inicio se registra con **Ejecutar con los privilegios más altos**
+para la cuenta operadora, que debe poder autorizar el registro como
+administradora. Windows puede solicitar esa autorización al vincular, al
+pulsar **Guardar e iniciar** o al restaurar la tarea tras una actualización.
+La tarea se ejecuta al iniciar sesión con la cuenta que vinculó el equipo.
+
 | Componente | Ruta inicial |
 | --- | --- |
 | Programa y avisos | `%LOCALAPPDATA%\Programs\Psycode Agent` |
