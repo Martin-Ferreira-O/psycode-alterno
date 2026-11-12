@@ -240,3 +240,18 @@ duración y evidencia sintética.
 Referencias de construcción y operación. [PyInstaller](https://pyinstaller.org/en/stable/),
 [Inno Setup](https://jrsoftware.org/ishelp/), [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata),
 [BitLocker](https://learn.microsoft.com/en-us/powershell/module/bitlocker/get-bitlockervolume).
+
+### Diagnóstico del canal de control
+
+El diagnóstico muestra el último paso que alcanzó la cuenta de la tarea:
+conexión, negociación, sincronización o control listo. La tarea puede estar
+ejecutándose mientras espera red. Un HTTP 403 genérico se reintenta; un 429
+respeta la espera indicada. Solo un rechazo de credencial identificado suspende
+los intentos hasta que se actualice la configuración de esa instalación.
+
+El control WSS sigue usando conexión directa de forma predeterminada. En una
+red con proxy, configura `CONTROL_PROXY=system` para usar el proxy de la cuenta
+operadora. Si la red requiere una CA adicional, configura `CONTROL_CA_FILE`
+con un archivo PEM legible por esa cuenta. Se verifica la cadena del certificado
+y el nombre del servidor. Confirma el estado «ready» en esa misma cuenta: una
+vinculación HTTPS por sí sola no comprueba el acceso WSS.

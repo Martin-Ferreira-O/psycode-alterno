@@ -44,7 +44,7 @@ def test_negotiated_duration_and_legacy_command(tmp_path):
                    kind="inicio", scheduled_start=now.isoformat(),
                    scheduled_end=(now + timedelta(hours=1)).isoformat())
     control._put_command(payload)
-    assert control.commands(cfg.box_id)[0].audio_chunk_duration is None
+    assert next(iter(control._commands.values())).audio_chunk_duration is None
     with pytest.raises(ControlRejected):
         control._put_command({**payload, "audio_chunk_duration": 600})
     control.ready = {"capabilities": ["audio.chunk-config.v1"]}
@@ -52,7 +52,7 @@ def test_negotiated_duration_and_legacy_command(tmp_path):
         with pytest.raises(ControlRejected):
             control._put_command({**payload, "audio_chunk_duration": invalid})
     control._put_command({**payload, "audio_chunk_duration": 600})
-    assert control.commands(cfg.box_id)[0].audio_chunk_duration == 600
+    assert next(iter(control._commands.values())).audio_chunk_duration == 600
 
 
 def test_journal_keeps_duration_and_rejects_changed_retry(tmp_path):
@@ -165,7 +165,7 @@ def test_v2_overlap_requires_explicit_capability_and_duration(tmp_path):
         with pytest.raises(ControlRejected):
             control._put_command(bad)
     control._put_command(payload)
-    assert control.commands("box-3")[0].audio_chunk_overlap == 0
+    assert next(iter(control._commands.values())).audio_chunk_overlap == 0
 
 
 def test_journal_recovery_preserves_v2_and_rejects_changed_overlap(tmp_path):

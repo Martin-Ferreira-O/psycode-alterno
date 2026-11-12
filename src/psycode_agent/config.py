@@ -44,6 +44,8 @@ class AgentConfig:
     critical_hours: float = 1.0
     checkpoint_interval: float = 1.0
     audio_input_id: str = ""
+    control_proxy: str = "direct"
+    control_ca_file: str = ""
 
     @classmethod
     def from_env(cls):
@@ -161,7 +163,12 @@ class AgentConfig:
                 or budget < 32000 * duration / (duration - overlap) * autonomy * 3600):
             raise ValueError("INVALID_STORAGE_POLICY")
 
+        control_proxy = get("CONTROL_PROXY", "direct").strip()
+        control_ca_file = get("CONTROL_CA_FILE", "").strip()
+        if control_proxy not in {"direct", "system"}:
+            raise ValueError("INVALID_CONTROL_PROXY")
         return cls(
+            control_proxy=control_proxy, control_ca_file=control_ca_file,
             autonomy_hours=autonomy, wav_budget_bytes=budget, reserve_bytes=reserve,
             warning_hours=warning, critical_hours=critical, checkpoint_interval=checkpoint,
             websocket_url=get("PSYCODE_WEBSOCKET_URL", backend_url.replace("https://", "wss://").replace("http://", "ws://") + "/ws/v1/agents"),

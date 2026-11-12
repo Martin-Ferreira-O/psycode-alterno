@@ -61,7 +61,7 @@ def main():
         try:
             run(config, stop)
         except ControlRejected as exc:
-            parser.exit(78 if str(exc) == 'CONTROL_HANDSHAKE_REJECTED' else 75,
+            parser.exit(78 if str(exc) == 'CONTROL_CREDENTIAL_INVALID' else 75,
                         "El servidor no autorizó la conexión o requiere revisión técnica.\n")
         return
     if args.action == "retry-smile":

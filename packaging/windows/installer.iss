@@ -87,15 +87,18 @@ begin
     Exit;
   end;
   if AutomaticUpdate then begin
+    ResumeOnExit := True;
     StopCode := AgentMaintenanceCode('maintenance-stop-idle');
-    if StopCode = 2 then
-      Result := 'El agente está atendiendo una sesión o una orden. Reabre el asistente y actualiza cuando termine.'
-    else if StopCode <> 0 then
-      Result := 'No se pudo confirmar el cierre del agente. Reabre el asistente y comprueba el diagnóstico.'
-    else
-      ResumeOnExit := True;
-  end else if not AgentMaintenance('maintenance-stop') then
-    Result := 'No se pudo confirmar el cierre del agente. Comprueba el diagnóstico y vuelve a intentarlo.';
+    if StopCode = 2 then begin
+      ResumeOnExit := False;
+      Result := 'El agente está atendiendo una sesión o una orden. Reabre el asistente y actualiza cuando termine.';
+    end else if StopCode <> 0 then
+      Result := 'No se pudo confirmar el cierre del agente. Reabre el asistente y comprueba el diagnóstico.';
+  end else begin
+    ResumeOnExit := True;
+    if not AgentMaintenance('maintenance-stop') then
+      Result := 'No se pudo confirmar el cierre del agente. Comprueba el diagnóstico y vuelve a intentarlo.';
+  end;
 end;
 
 procedure RemoveObsoleteMetadata;

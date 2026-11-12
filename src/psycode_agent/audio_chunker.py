@@ -189,7 +189,8 @@ def capture_audio(
     lock_stream = os.fdopen(open_private(output / ".capture.lock", os.O_CREAT | os.O_RDWR), "r+b")
     try:
         lock_file(lock_stream, blocking=False)
-        process = open_worker(config, root, getattr(runner, "capture_command_id", None), session_id, deadline)
+        process = open_worker(config, root, getattr(runner, "capture_command_id", None), session_id, deadline,
+                              clock=getattr(runner, "capture_clock", None))
     except BaseException:
         lock_stream.close()
         raise
@@ -230,6 +231,8 @@ def capture_audio(
     sequence = 0
     received_bytes = 0
     acquisition_base = captured_at_start
+    acquisition_end = None
+    discontinuity = False
     checkpoint = None
 
     def open_checkpoint():
@@ -288,6 +291,15 @@ def capture_audio(
                 break
             tick, block = packet
             first_block = received_bytes == 0
+            if acquisition_end is not None and tick > acquisition_end + 0.35:
+                # No comprimir una pausa en una línea de tiempo PCM continua.
+                # Publicar el parcial anterior al salto y cerrar esta sesión.
+                discontinuity = True
+                if runner is not None:
+                    runner.local_end_reason = "AGENT_INTERRUPTED"
+                break
+            packet_end = tick + len(block) / (2 * SAMPLE_RATE)
+            acquisition_end = max(packet_end, acquisition_end) if acquisition_end is not None else packet_end
             if first_block:
                 acquisition_base = captured_at_start + timedelta(seconds=max(0, tick - capture_tick))
             if limit_bytes is not None:
@@ -333,6 +345,8 @@ def capture_audio(
                 checkpoint = None
 
         return_code = stop_process()
+        if discontinuity:
+            raise RuntimeError("MICROPHONE_DISCONTINUITY")
         if runner is not None and getattr(runner, "pcm_watchdog_fault", None):
             raise RuntimeError(runner.pcm_watchdog_fault)
         if (runner is not None and deadline is not None and time.monotonic() >= deadline
