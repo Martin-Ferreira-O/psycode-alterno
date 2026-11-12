@@ -10,7 +10,7 @@ from psycode_agent import windows_install
 from psycode_agent.filesystem import private_directory
 
 
-def require_running(state_root):
+def require_running(state_root, executable):
     status = state_root / "supervisor-status.json"
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
@@ -22,21 +22,35 @@ def require_running(state_root):
         time.sleep(0.2)
     else:
         raise AssertionError("El supervisor empaquetado no arrancó")
-    assert windows_install._powershell(windows_install.TASK + """
-if ($task.State -ne 'Running' -or $task.Principal.RunLevel -ne 'Highest') {
-    throw 'La tarea no está en ejecución con Highest'
+    snapshot = json.loads(windows_install._powershell(windows_install.TASK + r"""
+[xml]$definition = Export-ScheduledTask -TaskName $name -TaskPath '\'
+$principal = $definition.Task.Principals.Principal
+$trigger = $definition.Task.Triggers.LogonTrigger
+function Is-OperatingUser([string]$user) {
+    if ($user -eq $sid) { return $true }
+    if (-not $user) { return $false }
+    try {
+        return ([Security.Principal.NTAccount]::new($user)).Translate(
+            [Security.Principal.SecurityIdentifier]).Value -eq $sid
+    } catch { return $false }
 }
-if ($task.Principal.LogonType -ne 'Interactive' -or
-    $task.Principal.UserId -notin @($sid, $identity.Name)) {
-    throw 'La tarea no usa la cuenta operadora'
-}
-$trigger = @($task.Triggers)
-if ($trigger.Count -ne 1 -or $trigger[0].CimClass.CimClassName -ne 'MSFT_TaskLogonTrigger' -or
-    -not $trigger[0].Enabled -or $trigger[0].UserId -notin @($sid, $identity.Name)) {
-    throw 'Falta el disparador al iniciar sesión con la cuenta operadora'
-}
-Write-Output 'Highest y disparador comprobados'
-""") == "Highest y disparador comprobados"
+@{
+    state = [string]$task.State
+    run_level = [string]$principal.RunLevel
+    logon_type = [string]$principal.LogonType
+    principal_matches = (Is-OperatingUser $principal.UserId)
+    logon_trigger_matches = ($trigger -and $trigger.Enabled -ne 'false' -and (Is-OperatingUser $trigger.UserId))
+    working_directory = [string]$definition.Task.Actions.Exec.WorkingDirectory
+} | ConvertTo-Json -Compress
+"""))
+    assert snapshot == {
+        "state": "Running",
+        "run_level": "HighestAvailable",
+        "logon_type": "InteractiveToken",
+        "principal_matches": True,
+        "logon_trigger_matches": True,
+        "working_directory": str(executable.parent),
+    }, snapshot
 
 
 def main():
@@ -70,7 +84,7 @@ if ($task -or $legacy) { throw 'La verificación requiere un runner sin tareas p
         ):
             try:
                 windows_install.apply(profile)
-                require_running(state)
+                require_running(state, executable)
                 print("Guardar e iniciar registró Highest y arrancó el supervisor empaquetado.")
 
                 windows_install.maintenance(profile, "maintenance-stop")
@@ -80,7 +94,7 @@ $principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -Run
 Set-ScheduledTask -TaskName $name -Principal $principal | Out-Null
 """)
                 windows_install.maintenance(profile, "maintenance-resume")
-                require_running(state)
+                require_running(state, executable)
                 print("La reanudación tras actualizar recuperó Highest de una tarea Limited.")
             finally:
                 windows_install.maintenance(profile, "maintenance-remove")
