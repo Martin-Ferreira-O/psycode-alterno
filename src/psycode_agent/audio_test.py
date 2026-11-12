@@ -99,16 +99,20 @@ def _play_windows_audio(pcm, stop):
                 winsound.PlaySound(None, 0)
 
 
-def fragments(pcm):
+def fragments(pcm, duration=10):
+    if type(duration) is not int or not 10 <= duration <= MAX_SECONDS:
+        raise AudioTestError("El servidor devolvió una duración de fragmento inválida.")
+    chunk = duration * SAMPLE_RATE
+    step = chunk - OVERLAP
     total = len(pcm) // SAMPLE_WIDTH
-    for sequence, start in enumerate(range(0, total, STEP)):
-        end = min(start + CHUNK, total)
+    for sequence, start in enumerate(range(0, total, step)):
+        end = min(start + chunk, total)
         new = start + (OVERLAP if sequence else 0)
         if end <= new:
             break
         yield sequence, encode_wav(pcm[start * SAMPLE_WIDTH:end * SAMPLE_WIDTH]), {
             "session_start_sample": start, "session_end_sample": end, "new_audio_start_sample": new,
-            "sample_rate": SAMPLE_RATE, "chunk_samples": CHUNK, "overlap_samples": OVERLAP,
+            "sample_rate": SAMPLE_RATE, "chunk_samples": chunk, "overlap_samples": OVERLAP,
         }
 
 
@@ -135,6 +139,21 @@ def _status(client, method, url, identity, expected, **kwargs):
     try:
         payload = response.json()
         data = payload["data"]
+        profile_keys = {"fragment_profile_version", "audio_chunk_duration"}
+        if profile_keys.intersection(data):
+            if (data.get("fragment_profile_version") != 1
+                    or type(data.get("fragment_profile_version")) is not int
+                    or type(data.get("audio_chunk_duration")) is not int
+                    or not 10 <= data["audio_chunk_duration"] <= max(10, (identity["samples"] + SAMPLE_RATE - 1) // SAMPLE_RATE)):
+                raise ValueError
+            duration = data["audio_chunk_duration"]
+        else:
+            duration = 10  # Servidor anterior: el diagnóstico usa el perfil legado.
+        calculated = 1 + max(0, (identity["samples"] - OVERLAP - 1) // (duration * SAMPLE_RATE - OVERLAP))
+        if expected is None:
+            expected = calculated
+        if calculated != expected or type(data["expected"]) is not int:
+            raise ValueError
         started = datetime.fromisoformat(data["started_at"])
         accepted, analyzed, uncertain = (data[k] for k in ("accepted", "analyzed", "indeterminate"))
         if (payload["success"] is not True or any(data[k] != v for k, v in identity.items())
@@ -167,9 +186,13 @@ def _report(state, *, pending=False, position=0):
     }[state["state"]]
     if pending:
         heading = "El servidor sigue analizando el audio"
+    duration = state.get("audio_chunk_duration", 10)
+    profile_note = (f"Duración configurada de fragmentos: {duration} s"
+                    if "audio_chunk_duration" in state else
+                    "Perfil de prueba del servidor anterior: 10 s; no aplica el ajuste operativo")
     text = (
         f"{heading}\n"
-        f"{SCENARIOS[state['scenario']]}\n\n"
+        f"{SCENARIOS[state['scenario']]}\n{profile_note}\n\n"
         f"Fragmentos aceptados: {state['accepted']}/{state['expected']}\n"
         f"Fragmentos analizados: {state['analyzed']}/{state['expected']}\n"
         f"Fragmentos con resultado indeterminado: {state['indeterminate']}\n"
@@ -188,9 +211,9 @@ def _report(state, *, pending=False, position=0):
 
 def stream_test(config, pcm, scenario, report, client, *, stop=None, position=0, on_playback=None):
     test_id = uuid4()
-    url = f"{config.backend_url}{BackendClient.AUDIO_TEST_ENDPOINT}/{test_id}"
+    url = f"{config.backend_url}{BackendClient.AUDIO_TEST_ENDPOINT}/{test_id}?fragment_profile_version=1"
     samples = len(pcm) // SAMPLE_WIDTH
-    expected = 1 + max(0, (samples - OVERLAP - 1) // STEP)
+    expected = None
     identity = {"test_id": str(test_id), "box": config.box_id, "scenario": scenario, "samples": samples}
 
     def wait(seconds):
@@ -203,6 +226,10 @@ def stream_test(config, pcm, scenario, report, client, *, stop=None, position=0,
         return "Prueba detenida."
     try:
         started, state = _status(client, "PUT", url, identity, expected, json={"scenario": scenario, "samples": samples})
+        expected = state["expected"]
+        duration = state.get("audio_chunk_duration", 10)
+        if "audio_chunk_duration" in state:
+            identity.update(fragment_profile_version=1, audio_chunk_duration=duration)
         playback = _play_windows_audio(pcm, stop) if on_playback is not None else nullcontext()
         with playback as audible:
             playback_start = monotonic()
@@ -211,7 +238,7 @@ def stream_test(config, pcm, scenario, report, client, *, stop=None, position=0,
             terminal = {"completed", "failed", "expired", "stopped"}
             report(_report(state, position=position))
             backend = BackendClient(config)
-            for sequence, wav, temporal in fragments(pcm):
+            for sequence, wav, temporal in fragments(pcm, duration):
                 available_at = playback_start + temporal["session_end_sample"] / SAMPLE_RATE
                 wait(max(0, available_at - monotonic()))
                 captured_at = started + timedelta(seconds=temporal["session_start_sample"] / SAMPLE_RATE)

@@ -181,7 +181,8 @@ def test_replays_in_order_retries_same_audio_and_reports_server_alert(monkeypatc
     assert "Alertas de prueba: 1" in final
 
 
-def test_stop_interrupts_wait_and_closes_the_test_without_uploading(monkeypatch):
+@pytest.mark.parametrize("negotiated", [False, True])
+def test_stop_interrupts_wait_and_closes_the_test_without_uploading(monkeypatch, negotiated):
     config = AgentConfig("box-3", "", 4455, "", "", 10, 1, backend_url="https://test.invalid",
                          agent_token="test.synthetic")
     test_id = UUID("5a5317b5-d9b2-49a4-9cbc-8ba661457960")
@@ -198,7 +199,8 @@ def test_stop_interrupts_wait_and_closes_the_test_without_uploading(monkeypatch)
         return httpx.Response(200, json={"success": True, "data": {
             "test_id": str(test_id), "box": "box-3", "scenario": "alerta", "samples": 9600000,
             "started_at": "2026-11-11T00:00:00Z", "state": "receiving" if request.method == "PUT" else "stopped",
-            "accepted": 0, "analyzed": 0, "indeterminate": 0, "expected": 67, "alerts": [],
+            "accepted": 0, "analyzed": 0, "indeterminate": 0, "expected": 1 if negotiated else 67, "alerts": [],
+            **({"fragment_profile_version": 1, "audio_chunk_duration": 600} if negotiated else {}),
         }})
 
     with httpx.Client(transport=httpx.MockTransport(server)) as client:
@@ -206,3 +208,61 @@ def test_stop_interrupts_wait_and_closes_the_test_without_uploading(monkeypatch)
 
     assert methods == ["PUT", "DELETE"]
     assert result.startswith("Prueba detenida")
+
+
+@pytest.mark.parametrize("duration,expected", [(60, 11), (600, 1)])
+def test_demo_uses_server_operational_profile_and_waits_for_complete_audio(monkeypatch, duration, expected):
+    config = AgentConfig("box-3", "", 4455, "", "", 10, 1,
+                         backend_url="https://test.invalid", agent_token="test.synthetic")
+    test_id = UUID("5a5317b5-d9b2-49a4-9cbc-8ba661457960")
+    monkeypatch.setattr(audio_test, "uuid4", lambda: test_id)
+    elapsed, uploaded, reports = [0.0], [], []
+    monkeypatch.setattr(audio_test, "monotonic", lambda: elapsed[0])
+    monkeypatch.setattr(audio_test, "sleep", lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds))
+    def upload(self, client, wav, identity, sequence, captured_at, temporal):
+        with wave.open(io.BytesIO(wav), "rb") as stream:
+            assert stream.getnframes() == temporal["session_end_sample"] - temporal["session_start_sample"]
+        assert temporal["chunk_samples"] == duration * 16000
+        assert elapsed[0] >= temporal["session_end_sample"] / 16000
+        uploaded.append((sequence, elapsed[0]))
+    monkeypatch.setattr(audio_test.BackendClient, "upload_test_fragment", upload)
+    def server(request):
+        assert request.url.params["fragment_profile_version"] == "1"
+        if request.method == "PUT":
+            assert json.loads(request.content) == {"scenario": "neutral", "samples": 600 * 16000}
+        count = len(uploaded)
+        return httpx.Response(200, json={"success": True, "data": {
+            "test_id": str(test_id), "box": "box-3", "scenario": "neutral", "samples": 600 * 16000,
+            "started_at": "2026-11-11T00:00:00Z", "state": "completed" if count == expected else "receiving",
+            "accepted": count, "analyzed": count, "indeterminate": 0, "expected": expected, "alerts": [],
+            "fragment_profile_version": 1, "audio_chunk_duration": duration,
+        }})
+    with httpx.Client(transport=httpx.MockTransport(server)) as client:
+        result = audio_test.stream_test(config, bytes(600 * 32000), "neutral", reports.append, client)
+    assert len(uploaded) == expected
+    assert uploaded[0] == (0, duration)
+    assert uploaded[-1][1] == 600
+    assert f"Duración configurada de fragmentos: {duration} s" in result
+    assert "Prueba completada" in result
+
+
+@pytest.mark.parametrize("duration", [None, True, 9, 601, "600"])
+def test_invalid_negotiated_profile_is_rejected_before_upload(duration):
+    identity = {"test_id": "synthetic", "box": "box-3", "scenario": "neutral", "samples": 600 * 16000}
+    data = {**identity, "started_at": "2026-11-11T00:00:00Z", "state": "receiving",
+            "accepted": 0, "analyzed": 0, "indeterminate": 0, "expected": 1, "alerts": [],
+            "fragment_profile_version": 1, "audio_chunk_duration": duration}
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"success": True, "data": data}))) as client:
+        with pytest.raises(audio_test.AudioTestError, match="estado de prueba inválido"):
+            audio_test._status(client, "PUT", "https://test.invalid/test", identity, None)
+
+
+def test_profile_cannot_change_during_demo():
+    identity = {"test_id": "synthetic", "box": "box-3", "scenario": "neutral", "samples": 30 * 16000,
+                "fragment_profile_version": 1, "audio_chunk_duration": 20}
+    # Both profiles produce two fragments: count alone cannot detect the change.
+    data = {**identity, "audio_chunk_duration": 21, "started_at": "2026-11-11T00:00:00Z", "state": "receiving",
+            "accepted": 0, "analyzed": 0, "indeterminate": 0, "expected": 2, "alerts": []}
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"success": True, "data": data}))) as client:
+        with pytest.raises(audio_test.AudioTestError, match="estado de prueba inválido"):
+            audio_test._status(client, "GET", "https://test.invalid/test", identity, 2)

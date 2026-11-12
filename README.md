@@ -49,6 +49,13 @@ el análisis y las alertas de prueba sin una cita. Requiere un servidor con el
 diagnóstico de audio habilitado.
 [Recorrido de la prueba en Windows](docs/INSTALACION-WINDOWS.md#probar-conexión-con-audio).
 
+La prueba solicita el perfil operativo al servidor: con 600 segundos, el clip
+completo de diez minutos se envía como un WAV. El panel informa la duración
+confirmada. Si el servidor no admite esa negociación, la prueba identifica
+explícitamente el perfil legado de 10 segundos. Cambiar la preferencia no altera
+una prueba en curso. Los extractos de texto de las alertas son independientes
+de la duración del WAV.
+
 ## Instalación en una sala
 
 En Windows, usa el [instalador con asistente](docs/INSTALACION-WINDOWS.md).

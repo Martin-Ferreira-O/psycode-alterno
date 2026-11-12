@@ -30,3 +30,17 @@ def test_no_forbidden_runtime_imports():
         for n in ast.walk(ast.parse(path.read_text())):
             names=([a.name for a in n.names] if isinstance(n,ast.Import) else [n.module or ''] if isinstance(n,ast.ImportFrom) else [])
             assert not any(name.split('.')[0] in {'backend','django','pymongo','speechmatics'} for name in names)
+
+
+def test_audio_test_profile_negotiation_contract():
+    schema = json.loads((ROOT / 'audio-test-profile-v1.schema.json').read_text())
+    validator = Draft202012Validator(schema, format_checker=FormatChecker())
+    validator.validate({'fragment_profile_version': '1'})
+    data = dict(test_id='11111111-1111-4111-8111-111111111111', box='box-3',
+                scenario='neutral', samples=9600000, started_at='2026-11-11T00:00:00Z',
+                state='receiving', expected=1, accepted=0, analyzed=0, indeterminate=0,
+                alerts=[], fragment_profile_version=1, audio_chunk_duration=600)
+    validator.validate(data)
+    assert not validator.is_valid({**data, 'audio_chunk_duration': 9})
+    assert not validator.is_valid({**data, 'fragment_profile_version': '1'})
+    assert not validator.is_valid({k: v for k, v in data.items() if k != 'audio_chunk_duration'})
