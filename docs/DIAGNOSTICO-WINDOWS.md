@@ -27,7 +27,7 @@ configurar o completar la protección y custodiar la recuperación según la
 política institucional antes de usar audio real. Si la consulta elevada falla,
 revisa la edición de Windows, el punto de montaje y las políticas del equipo.
 Windows Home puede ofrecer **Cifrado de dispositivo** en hardware compatible.
-Mantén el agente bajo la cuenta operadora sin elevar.
+Abre el asistente con la cuenta operadora que vinculó el equipo.
 
 [Comandos y estados de BitLocker](https://learn.microsoft.com/en-us/windows/security/operating-system-security/data-protection/bitlocker/operations-guide)
 · [Cifrado de dispositivo en Windows](https://support.microsoft.com/en-us/windows/security/encryption/device-encryption-in-windows)
