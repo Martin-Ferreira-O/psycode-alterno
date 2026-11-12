@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/codex/validar-inicio-highest'
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
@@ -62,3 +62,11 @@ jobs:
             dist/PsycodeAgent-Setup-*-x64.exe.sha256
           if-no-files-found: error
           retention-days: 14
+
+      - name: Verificar el registro y la reanudación de la tarea elevada
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          uv run --no-sync python scripts/windows-highest-acceptance.py
+          if ($LASTEXITCODE -ne 0) { throw 'Falló la aceptación de la tarea elevada.' }
