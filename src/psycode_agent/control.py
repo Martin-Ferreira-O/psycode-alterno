@@ -62,7 +62,7 @@ class WebSocketControl:
             open_timeout=self.config.http_timeout, close_timeout=2,
             max_size=MAX_BYTES, max_queue=16, ping_interval=20, ping_timeout=20, proxy=None)
         hello = envelope("hello", {"agent_version": version("psycode-agent"), "capabilities": [
-            "audio.v1", "audio.v2", "audio.chunk-config.v1", "agenda.excel.v1", "agenda.smile-json.v1", SMILE_CHECK_CAPABILITY,
+            "audio.v1", "audio.v2", "audio.chunk-config.v1", "audio.chunk-config.v2", "agenda.excel.v1", "agenda.smile-json.v1", SMILE_CHECK_CAPABILITY,
         ]})
         self.connection.send(json.dumps(hello))
         message = decode(self.connection.recv(timeout=self.config.http_timeout))
@@ -85,19 +85,24 @@ class WebSocketControl:
 
     def _put_command(self, p):
         required = {"command_id", "session_id", "box", "kind", "scheduled_start", "scheduled_end"}
-        if not required <= p.keys() or p.keys() - required - {"audio_chunk_duration"}:
+        if not required <= p.keys() or p.keys() - required - {"audio_chunk_duration", "audio_chunk_overlap"}:
             raise ControlRejected("INVALID_COMMAND")
         self._check_box(p["box"])
         command = Command(identifier(p["command_id"]), identifier(p["session_id"]), p["box"], p["kind"],
-                          instant(p["scheduled_start"]), instant(p["scheduled_end"]), p.get("audio_chunk_duration"))
+                          instant(p["scheduled_start"]), instant(p["scheduled_end"]), p.get("audio_chunk_duration"), p.get("audio_chunk_overlap"))
         if command.kind not in {"inicio", "detencion"} or command.scheduled_end < command.scheduled_start or (command.kind == "inicio" and command.scheduled_end == command.scheduled_start):
             raise ControlRejected("INVALID_COMMAND")
         if "audio_chunk_duration" in p:
             import math
             duration = command.audio_chunk_duration
             limit = max(10, math.ceil((command.scheduled_end - command.scheduled_start).total_seconds()))
-            if (not self.ready or "audio.chunk-config.v1" not in self.ready.get("capabilities", [])
+            if (not self.ready or not {"audio.chunk-config.v1", "audio.chunk-config.v2"}.intersection(self.ready.get("capabilities", []))
                     or command.kind != "inicio" or type(duration) is not int or not 10 <= duration <= limit):
+                raise ControlRejected("INVALID_COMMAND")
+        if "audio_chunk_overlap" in p:
+            if (not self.ready or "audio.chunk-config.v2" not in self.ready.get("capabilities", [])
+                    or command.kind != "inicio" or command.audio_chunk_duration is None
+                    or type(command.audio_chunk_overlap) is not int or command.audio_chunk_overlap != 0):
                 raise ControlRejected("INVALID_COMMAND")
         with self._lock:
             if len(self._commands) >= 64 and command.command_id not in self._commands:

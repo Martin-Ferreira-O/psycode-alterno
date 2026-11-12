@@ -99,20 +99,23 @@ def _play_windows_audio(pcm, stop):
                 winsound.PlaySound(None, 0)
 
 
-def fragments(pcm, duration=10):
+def fragments(pcm, duration=10, overlap=1):
     if type(duration) is not int or not 10 <= duration <= MAX_SECONDS:
         raise AudioTestError("El servidor devolvió una duración de fragmento inválida.")
+    if type(overlap) is not int or overlap not in (0, 1):
+        raise AudioTestError("El servidor devolvió un solapamiento inválido.")
     chunk = duration * SAMPLE_RATE
-    step = chunk - OVERLAP
+    overlap_samples = overlap * SAMPLE_RATE
+    step = chunk - overlap_samples
     total = len(pcm) // SAMPLE_WIDTH
     for sequence, start in enumerate(range(0, total, step)):
         end = min(start + chunk, total)
-        new = start + (OVERLAP if sequence else 0)
+        new = start + (overlap_samples if sequence else 0)
         if end <= new:
             break
         yield sequence, encode_wav(pcm[start * SAMPLE_WIDTH:end * SAMPLE_WIDTH]), {
             "session_start_sample": start, "session_end_sample": end, "new_audio_start_sample": new,
-            "sample_rate": SAMPLE_RATE, "chunk_samples": chunk, "overlap_samples": OVERLAP,
+            "sample_rate": SAMPLE_RATE, "chunk_samples": chunk, "overlap_samples": overlap_samples,
         }
 
 
@@ -139,17 +142,24 @@ def _status(client, method, url, identity, expected, **kwargs):
     try:
         payload = response.json()
         data = payload["data"]
-        profile_keys = {"fragment_profile_version", "audio_chunk_duration"}
+        profile_keys = {"fragment_profile_version", "audio_chunk_duration", "audio_chunk_overlap"}
+        overlap = SAMPLE_RATE
         if profile_keys.intersection(data):
-            if (data.get("fragment_profile_version") != 1
+            if (data.get("fragment_profile_version") not in (1, 2)
                     or type(data.get("fragment_profile_version")) is not int
                     or type(data.get("audio_chunk_duration")) is not int
                     or not 10 <= data["audio_chunk_duration"] <= max(10, (identity["samples"] + SAMPLE_RATE - 1) // SAMPLE_RATE)):
                 raise ValueError
+            if data["fragment_profile_version"] == 2:
+                if type(data.get("audio_chunk_overlap")) is not int or data["audio_chunk_overlap"] != 0:
+                    raise ValueError
+                overlap = 0
+            elif "audio_chunk_overlap" in data:
+                raise ValueError
             duration = data["audio_chunk_duration"]
         else:
             duration = 10  # Servidor anterior: el diagnóstico usa el perfil legado.
-        calculated = 1 + max(0, (identity["samples"] - OVERLAP - 1) // (duration * SAMPLE_RATE - OVERLAP))
+        calculated = 1 + max(0, (identity["samples"] - overlap - 1) // (duration * SAMPLE_RATE - overlap))
         if expected is None:
             expected = calculated
         if calculated != expected or type(data["expected"]) is not int:
@@ -211,7 +221,7 @@ def _report(state, *, pending=False, position=0):
 
 def stream_test(config, pcm, scenario, report, client, *, stop=None, position=0, on_playback=None):
     test_id = uuid4()
-    url = f"{config.backend_url}{BackendClient.AUDIO_TEST_ENDPOINT}/{test_id}?fragment_profile_version=1"
+    url = f"{config.backend_url}{BackendClient.AUDIO_TEST_ENDPOINT}/{test_id}?fragment_profile_version=2"
     samples = len(pcm) // SAMPLE_WIDTH
     expected = None
     identity = {"test_id": str(test_id), "box": config.box_id, "scenario": scenario, "samples": samples}
@@ -229,7 +239,9 @@ def stream_test(config, pcm, scenario, report, client, *, stop=None, position=0,
         expected = state["expected"]
         duration = state.get("audio_chunk_duration", 10)
         if "audio_chunk_duration" in state:
-            identity.update(fragment_profile_version=1, audio_chunk_duration=duration)
+            identity.update(fragment_profile_version=state["fragment_profile_version"], audio_chunk_duration=duration)
+            if state["fragment_profile_version"] == 2:
+                identity["audio_chunk_overlap"] = state["audio_chunk_overlap"]
         playback = _play_windows_audio(pcm, stop) if on_playback is not None else nullcontext()
         with playback as audible:
             playback_start = monotonic()
@@ -238,7 +250,7 @@ def stream_test(config, pcm, scenario, report, client, *, stop=None, position=0,
             terminal = {"completed", "failed", "expired", "stopped"}
             report(_report(state, position=position))
             backend = BackendClient(config)
-            for sequence, wav, temporal in fragments(pcm, duration):
+            for sequence, wav, temporal in fragments(pcm, duration, state.get("audio_chunk_overlap", 1)):
                 available_at = playback_start + temporal["session_end_sample"] / SAMPLE_RATE
                 wait(max(0, available_at - monotonic()))
                 captured_at = started + timedelta(seconds=temporal["session_start_sample"] / SAMPLE_RATE)

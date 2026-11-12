@@ -210,8 +210,8 @@ def test_stop_interrupts_wait_and_closes_the_test_without_uploading(monkeypatch,
     assert result.startswith("Prueba detenida")
 
 
-@pytest.mark.parametrize("duration,expected", [(60, 11), (600, 1)])
-def test_demo_uses_server_operational_profile_and_waits_for_complete_audio(monkeypatch, duration, expected):
+@pytest.mark.parametrize("version,duration,expected", [(1, 60, 11), (1, 600, 1), (2, 60, 10), (2, 600, 1)])
+def test_demo_uses_server_operational_profile_and_waits_for_complete_audio(monkeypatch, version, duration, expected):
     config = AgentConfig("box-3", "", 4455, "", "", 10, 1,
                          backend_url="https://test.invalid", agent_token="test.synthetic")
     test_id = UUID("5a5317b5-d9b2-49a4-9cbc-8ba661457960")
@@ -223,11 +223,12 @@ def test_demo_uses_server_operational_profile_and_waits_for_complete_audio(monke
         with wave.open(io.BytesIO(wav), "rb") as stream:
             assert stream.getnframes() == temporal["session_end_sample"] - temporal["session_start_sample"]
         assert temporal["chunk_samples"] == duration * 16000
+        assert temporal["overlap_samples"] == (0 if version == 2 else 16000)
         assert elapsed[0] >= temporal["session_end_sample"] / 16000
         uploaded.append((sequence, elapsed[0]))
     monkeypatch.setattr(audio_test.BackendClient, "upload_test_fragment", upload)
     def server(request):
-        assert request.url.params["fragment_profile_version"] == "1"
+        assert request.url.params["fragment_profile_version"] == "2"
         if request.method == "PUT":
             assert json.loads(request.content) == {"scenario": "neutral", "samples": 600 * 16000}
         count = len(uploaded)
@@ -235,7 +236,8 @@ def test_demo_uses_server_operational_profile_and_waits_for_complete_audio(monke
             "test_id": str(test_id), "box": "box-3", "scenario": "neutral", "samples": 600 * 16000,
             "started_at": "2026-11-11T00:00:00Z", "state": "completed" if count == expected else "receiving",
             "accepted": count, "analyzed": count, "indeterminate": 0, "expected": expected, "alerts": [],
-            "fragment_profile_version": 1, "audio_chunk_duration": duration,
+            "fragment_profile_version": version, "audio_chunk_duration": duration,
+            **({"audio_chunk_overlap": 0} if version == 2 else {}),
         }})
     with httpx.Client(transport=httpx.MockTransport(server)) as client:
         result = audio_test.stream_test(config, bytes(600 * 32000), "neutral", reports.append, client)
@@ -266,3 +268,29 @@ def test_profile_cannot_change_during_demo():
     with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"success": True, "data": data}))) as client:
         with pytest.raises(audio_test.AudioTestError, match="estado de prueba inválido"):
             audio_test._status(client, "GET", "https://test.invalid/test", identity, 2)
+
+
+@pytest.mark.parametrize("duration,seconds,overlap,count,last", [
+    (600, 600, 0, 1, 600), (60, 600, 0, 10, 60),
+    (60, 61, 0, 2, 1), (10, 600, 1, 67, 6),
+])
+def test_explicit_overlap_keeps_real_partial_and_legacy(duration, seconds, overlap, count, last):
+    chunks = list(audio_test.fragments(bytes(seconds * 32000), duration, overlap))
+    assert len(chunks) == count
+    sequence, wav, temporal = chunks[-1]
+    assert sequence == count - 1
+    with wave.open(io.BytesIO(wav), "rb") as stream:
+        assert stream.getnframes() == last * 16000
+    assert temporal["session_end_sample"] == seconds * 16000
+    assert temporal["session_end_sample"] > temporal["new_audio_start_sample"]
+
+
+@pytest.mark.parametrize("overlap", [None, False, 1, -1, "0", 0.0])
+def test_invalid_v2_overlap_is_rejected(overlap):
+    identity = {"test_id": "synthetic", "box": "box-3", "scenario": "neutral", "samples": 600 * 16000}
+    data = {**identity, "started_at": "2026-11-11T00:00:00Z", "state": "receiving",
+            "accepted": 0, "analyzed": 0, "indeterminate": 0, "expected": 1, "alerts": [],
+            "fragment_profile_version": 2, "audio_chunk_duration": 600, "audio_chunk_overlap": overlap}
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"success": True, "data": data}))) as client:
+        with pytest.raises(audio_test.AudioTestError):
+            audio_test._status(client, "PUT", "https://test.invalid/test", identity, None)

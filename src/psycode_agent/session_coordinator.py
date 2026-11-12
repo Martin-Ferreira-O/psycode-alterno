@@ -374,6 +374,10 @@ class SessionCoordinator:
                     "Inicio fuera de la ventana autorizada"
                 )
 
+            if command.audio_chunk_overlap is not None and (
+                    command.audio_chunk_duration is None or type(command.audio_chunk_overlap) is not int
+                    or command.audio_chunk_overlap != 0):
+                raise ValueError("INVALID_CHUNK_OVERLAP")
             capture_config = self.config
             if command.audio_chunk_duration is not None:
                 import math
@@ -381,7 +385,8 @@ class SessionCoordinator:
                 limit = max(10, math.ceil((command.scheduled_end - command.scheduled_start).total_seconds()))
                 if type(duration) is not int or not 10 <= duration <= limit:
                     raise ValueError("INVALID_CHUNK_DURATION")
-                capture_config = replace(self.config, chunk_duration=duration, chunk_overlap=1)
+                capture_config = replace(self.config, chunk_duration=duration,
+                                         chunk_overlap=1 if command.audio_chunk_overlap is None else command.audio_chunk_overlap)
                 if not 0 <= capture_config.chunk_overlap < duration:
                     raise ValueError("INVALID_CHUNK_OVERLAP")
 

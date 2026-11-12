@@ -145,7 +145,14 @@ comprueba de nuevo. El asistente solo contacta el origen HTTPS configurado.
    uno o más fragmentos.
 
 El asistente decodifica con FFmpeg el audio del escenario elegido y reproduce
-el ritmo del agente con fragmentos de 10 segundos y un segundo de solapamiento.
+el ritmo del agente con la duración operativa confirmada por el servidor.
+Solicita `fragment_profile_version=2`: el servidor devuelve versión 2 y
+`audio_chunk_overlap: 0`. Un clip de diez minutos produce 1 WAV con duración
+600 s o 10 WAV con duración 60 s. Cada envío espera a que ese audio esté
+disponible; el último parcial contiene audio nuevo. La versión 1 conserva
+solapamiento de 1 s y produce 11 WAV de 60 s; el perfil legado de 10 s/1 s
+produce 67 WAV. Un servidor que rechaza v2 necesita actualizarse; si responde
+con un perfil anterior, el asistente lo conserva durante toda la prueba.
 Saltar a otra posición cierra la recepción del tramo previo y abre una prueba
 desde la posición elegida. Las alertas del nuevo tramo muestran la posición
 dentro del clip. La prueba requiere el servidor con soporte para pruebas de

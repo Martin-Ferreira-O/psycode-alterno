@@ -44,3 +44,31 @@ def test_audio_test_profile_negotiation_contract():
     assert not validator.is_valid({**data, 'audio_chunk_duration': 9})
     assert not validator.is_valid({**data, 'fragment_profile_version': '1'})
     assert not validator.is_valid({k: v for k, v in data.items() if k != 'audio_chunk_duration'})
+
+
+def test_v2_audio_test_profile_requires_zero_overlap_without_changing_v1():
+    validator = Draft202012Validator(json.loads((ROOT / 'audio-test-profile-v2.schema.json').read_text()))
+    validator.validate({'fragment_profile_version': '2'})
+    data = dict(test_id='11111111-1111-4111-8111-111111111111', box='box-3',
+                scenario='neutral', samples=9600000, started_at='2026-11-11T00:00:00Z',
+                state='receiving', expected=10, accepted=0, analyzed=0, indeterminate=0,
+                alerts=[], fragment_profile_version=2, audio_chunk_duration=60, audio_chunk_overlap=0)
+    validator.validate(data)
+    for bad in (1, None, False):
+        assert not validator.is_valid({**data, 'audio_chunk_overlap': bad})
+    assert not validator.is_valid({k: v for k, v in data.items() if k != 'audio_chunk_overlap'})
+    v1 = Draft202012Validator(json.loads((ROOT / 'audio-test-profile-v1.schema.json').read_text()))
+    assert not v1.is_valid(data)
+
+
+def test_control_overlap_requires_start_and_duration():
+    from psycode_agent.protocol import envelope
+    validator = Draft202012Validator(json.loads((ROOT / 'control-v1.schema.json').read_text()))
+    data = dict(command_id='11111111-1111-4111-8111-111111111111',
+                session_id='22222222-2222-4222-8222-222222222222', box='box-3', kind='inicio',
+                scheduled_start='2026-11-11T00:00:00Z', scheduled_end='2026-11-11T01:00:00Z',
+                audio_chunk_duration=600, audio_chunk_overlap=0)
+    validator.validate(envelope('command', data))
+    assert not validator.is_valid(envelope('command', {**data, 'kind': 'detencion'}))
+    assert not validator.is_valid(envelope('command', {**data, 'audio_chunk_overlap': 1}))
+    assert not validator.is_valid(envelope('command', {k: v for k, v in data.items() if k != 'audio_chunk_duration'}))

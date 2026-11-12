@@ -50,7 +50,8 @@ diagnóstico de audio habilitado.
 [Recorrido de la prueba en Windows](docs/INSTALACION-WINDOWS.md#probar-conexión-con-audio).
 
 La prueba solicita el perfil operativo al servidor: con 600 segundos, el clip
-completo de diez minutos se envía como un WAV. El panel informa la duración
+completo de diez minutos se envía como un WAV. Con el perfil v2, 60 segundos
+generan 10 WAV para ese clip, sin solapamiento. El panel informa la duración
 confirmada. Si el servidor no admite esa negociación, la prueba identifica
 explícitamente el perfil legado de 10 segundos. Cambiar la preferencia no altera
 una prueba en curso. Los extractos de texto de las alertas son independientes
@@ -115,27 +116,33 @@ local debe realizarlo personal técnico entre sesiones y requiere reiniciar el a
 Las instalaciones que ya tengan `CHUNK_DURATION=10` conservan ese valor explícito;
 la actualización no reescribe su configuración privada.
 
-El solapamiento predeterminado sigue siendo de 1 segundo: un fragmento completo
-de 60 segundos aporta 59 segundos nuevos después del primero. El fragmento final
-puede ser más corto para respetar el fin autorizado. Los envíos siguen esperando
-la confirmación del inicio de sesión.
+El perfil operativo nuevo negocia solapamiento cero. Una hora de audio con
+fragmentos de 600 segundos produce exactamente 6 WAV y 6 trabajos centrales,
+sin una cola de muestras repetidas. El último fragmento puede ser más corto
+para respetar el fin autorizado y contiene audio nuevo. Los envíos siguen
+esperando la confirmación del inicio de sesión.
 
 Con un servidor compatible, la configuración operativa de la web prevalece sobre
 `CHUNK_DURATION` en cada nueva sesión. Se negocia la capacidad
-`audio.chunk-config.v1`; la orden `inicio` incluye `audio_chunk_duration` resuelta
+`audio.chunk-config.v2`; la orden `inicio` incluye `audio_chunk_overlap: 0` y
+`audio_chunk_duration` resuelta
 por el servidor (mínimo 10 segundos y como máximo la ventana autorizada, redondeada
 hacia arriba). En modo «sesión completa», se usa la duración de esa ventana:
 el primer audio puede llegar más tarde y el WAV final será parcial. El corte
 local sigue impidiendo capturar fuera del plazo. El perfil permanece fijo y el
-journal conserva la duración recibida; no se modifican archivos pendientes.
+journal conserva la duración y el solapamiento recibidos; no se modifican
+archivos pendientes ni perfiles ya entregados. Se anuncia también
+`audio.chunk-config.v1`: sus órdenes omiten el campo de solapamiento y conservan
+1 segundo. Sin negociación se conserva el perfil local existente (por defecto,
+solapamiento de 1 segundo).
 
 Instalar primero el servidor compatible y después este agente. Si uno de ambos
 no anuncia la capacidad, se conserva el contrato anterior y la duración local;
 la web no puede configurar agentes antiguos. No confundir guardar el ajuste con
 verificar su aplicación en todos los PCs. El servidor conserva por sesión el ajuste
-solicitado y el perfil efectivamente recibido. Speechmatics transcribe el WAV y
-JEV conserva su procesamiento por intervenciones y contexto acotado; aumentar el
-WAV no convierte JEV en una clasificación única de toda la sesión.
+solicitado y el perfil efectivamente recibido. Los snapshots nuevos incluyen
+`analysis_unit: "fragment"` para que el worker central aplique JEV por bloque;
+la implementación de ese análisis pertenece al servidor.
 
 ### Variables principales
 

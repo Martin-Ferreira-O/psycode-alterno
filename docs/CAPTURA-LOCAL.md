@@ -39,3 +39,23 @@ Comprobación local bajo la cuenta de OBS:
 
 La validación de red institucional, cinco boxes y captura real está pendiente.
 No se usa `audio_chunker` como CLI de captura manual durante operación normal.
+
+## Perfil operativo sin solapamiento
+
+La capacidad `audio.chunk-config.v2` requiere `audio.v2` para transportar las
+cotas PCM. La orden central `inicio` incluye `audio_chunk_duration` y
+`audio_chunk_overlap: 0`; el journal conserva ambos. La capacidad v1 se sigue
+anunciando y sus órdenes mantienen un segundo de solapamiento. Los perfiles
+ya entregados, checkpoints, WAV pendientes y confirmaciones se conservan al
+reconectar o actualizar. Un servidor rechaza una reconexión con capacidades
+insuficientes para el perfil fijado.
+
+Con 3600 s de audio y duración 600 s se generan secuencias 0 a 5: seis WAV
+contiguos, sin cola de solapamiento. Cada intervalo empieza donde termina el
+anterior. Si quedan muestras nuevas al detenerse, se conserva un último WAV
+parcial. La autorización central y el plazo local siguen limitando la captura;
+una hora de ventana autorizada puede contener menos de una hora efectiva de audio.
+
+El diagnóstico incluido negocia `fragment_profile_version=2` por HTTPS y
+recibe explícitamente `audio_chunk_overlap: 0`. Su perfil queda fijo durante
+PUT/GET/DELETE; v1 conserva 1 s y la ausencia de perfil conserva 10 s/1 s.
