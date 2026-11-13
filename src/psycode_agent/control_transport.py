@@ -9,9 +9,10 @@ from websockets.asyncio.client import connect
 class ControlTransport:
     def __init__(self):
         self.loop = asyncio.new_event_loop()
+        self.socket = None
+        self._stopping = False  # Solo lo modifica el hilo del bucle.
         self.thread = threading.Thread(target=self._run, name="control-transport", daemon=True)
         self.thread.start()
-        self.socket = None
 
     def _run(self):
         asyncio.set_event_loop(self.loop)
@@ -34,6 +35,10 @@ class ControlTransport:
 
     def abort(self):
         def shutdown():
+            # El lector y el runtime pueden pedir el cierre de la misma conexión.
+            if self._stopping:
+                return
+            self._stopping = True
             if self.socket is not None:
                 self.socket.transport.abort()
             self.loop.stop()

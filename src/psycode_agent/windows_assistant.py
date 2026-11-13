@@ -12,7 +12,7 @@ from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
-    QLineEdit, QMenu, QMessageBox, QProgressBar, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
+    QLineEdit, QMenu, QMessageBox, QProgressBar, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .audio_test import SCENARIOS
@@ -255,7 +255,7 @@ class AssistantWindow(QWidget):
 
         self.diagnostics, diagnostic = card(margin=18)
         self.diagnostic_header = QHBoxLayout()
-        self.diagnostic_header.addWidget(label("Diagnóstico del equipo", "sectionTitle"), 1)
+        self.diagnostic_header.addWidget(label("Diagnóstico del equipo", "sectionTitle", wrap=True), 1)
         self.diagnostic_header.addWidget(button("Ejecutar diagnóstico", self._diagnose, style="primary"),
                                          alignment=Qt.AlignmentFlag.AlignRight)
         diagnostic.addLayout(self.diagnostic_header)
@@ -501,11 +501,11 @@ class AssistantWindow(QWidget):
             return
         dialog = QDialog(self)
         dialog.setWindowTitle("Micrófono de la sala")
-        dialog.setMinimumWidth(450)
+        preferred_width = 450
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(22, 22, 22, 22)
         layout.setSpacing(12)
-        layout.addWidget(label("Micrófono de la sala", "sectionTitle"))
+        layout.addWidget(label("Micrófono de la sala", "sectionTitle", wrap=True))
         layout.addWidget(label("La selección se guardará en este PC y el agente se reiniciará.", "muted", wrap=True))
         if name:
             layout.addWidget(label(f"Micrófono configurado: {result.get('selected') or name}", "muted", wrap=True))
@@ -516,6 +516,7 @@ class AssistantWindow(QWidget):
         combo = QComboBox()
         combo.setAccessibleName("Entrada de audio")
         combo.setMinimumHeight(38)
+        combo.setSizePolicy(QSizePolicy.Policy.Ignored, combo.sizePolicy().verticalPolicy())
         combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         combo.setPlaceholderText("Selecciona un micrófono")
         combo.view().setTextElideMode(Qt.TextElideMode.ElideRight)
@@ -542,6 +543,10 @@ class AssistantWindow(QWidget):
         combo.currentIndexChanged.connect(lambda index: save.setEnabled(index >= 0))
         actions.addWidget(save)
         layout.addLayout(actions)
+        margins = layout.contentsMargins()
+        if actions.minimumSize().width() > preferred_width - margins.left() - margins.right():
+            actions.setDirection(QBoxLayout.Direction.TopToBottom)
+        dialog.resize(preferred_width, layout.totalHeightForWidth(preferred_width))
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         selected = combo.currentData()
         dialog.deleteLater()
@@ -662,6 +667,8 @@ class AssistantWindow(QWidget):
         super().resizeEvent(event)
         width = event.size().width()
         self.sidebar.setFixedWidth(145 if width < 640 else 190)
+        gutter = 18 if width < 850 else 30
+        self.support_page.widget().layout().setContentsMargins(gutter, 29, gutter, 23)
         columns = 1 if width < 805 else 2
         if columns != self.tool_columns:
             self._arrange_tools(columns)

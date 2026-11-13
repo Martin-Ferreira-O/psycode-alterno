@@ -116,12 +116,12 @@ def label(text="", style="", *, wrap=False, selectable=False):
     widget.setObjectName(style)
     widget.setTextFormat(Qt.TextFormat.PlainText)
     widget.setWordWrap(wrap)
+    if selectable:
+        widget.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     if wrap:
         policy = widget.sizePolicy()
         policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
         widget.setSizePolicy(policy)
-    if selectable:
-        widget.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     return widget
 
 
@@ -141,7 +141,7 @@ def card(title="", *, style="card", margin=18):
     layout.setContentsMargins(margin, margin, margin, margin)
     layout.setSpacing(8)
     if title:
-        layout.addWidget(label(title, "cardTitle"))
+        layout.addWidget(label(title, "cardTitle", wrap=True))
     return panel, layout
 
 

@@ -231,3 +231,31 @@ def test_closing_during_dns_cancels_open_without_waiting_for_resolver(tmp_path, 
     assert not thread.is_alive() and time.monotonic() - before < 1
     assert cancelled.wait(1)
     assert errors and control.connection is None
+
+
+def test_repeated_abort_does_not_interrupt_transport_cleanup():
+    import asyncio
+
+    from psycode_agent.control_transport import ControlTransport
+
+    transport = ControlTransport()
+    started = threading.Event()
+
+    async def pending():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            transport.abort()
+            await asyncio.sleep(0)
+
+    try:
+        future = transport.submit(pending())
+        assert started.wait(1)
+    finally:
+        transport.abort()
+        transport.thread.join(1)
+
+    assert not transport.thread.is_alive()
+    assert transport.loop.is_closed()
+    assert future.cancelled()
