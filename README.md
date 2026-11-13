@@ -210,9 +210,13 @@ Los nombres y valores completos están en [.env.example](.env.example); su lectu
 | `HEARTBEAT_INTERVAL` | Actividad de sesión: inicialmente `30` s; el servidor también publica su intervalo en la negociación. |
 | `CONTROL_MAX_FAILURES`, `RECONNECT_MAX` | Límite de fallos consecutivos (`6`) y base máxima de espera de reconexión (`30` s); se aplica jitter. |
 | `MAX_CLOCK_SKEW` | Desajuste máximo aceptado frente al servidor: `30` s. |
+| `CONTROL_PROXY` | `direct` por defecto; `system` usa el proxy de la cuenta. |
+| `CONTROL_CA_FILE` | Bundle CA PEM exclusivo opcional para WSS. Sin este ajuste: `SSL_CERT_FILE` o certifi; se admite `SSL_CERT_DIR` adicional. |
 | `MIN_FREE_BYTES` | Reserva de disco: `104857600` bytes. |
 | `SMILE_SOURCE` | Fuente asignada al colector; vacío desactiva la recolección. |
 | `SMILE_INTERVAL`, `SMILE_TIMEOUT` | Intervalo de recolección y timeout global del descargador: `300` s cada uno. |
+
+La política CA y los códigos TLS del canal WSS se describen en [WSS y certificados CA](docs/WSS-TLS-CA.md). Se mantienen la verificación de certificados y de hostname.
 
 WSS/HTTPS son obligatorios para destinos remotos; WS/HTTP se admiten en loopback para desarrollo. `COMMAND_POLL_INTERVAL` ya no pertenece a la configuración del agente.
 
