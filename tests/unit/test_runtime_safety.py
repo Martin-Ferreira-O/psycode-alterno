@@ -15,6 +15,150 @@ from psycode_agent.runtime import process_lock, validate_config
 from psycode_agent.session_coordinator import SessionCoordinator
 
 
+@pytest.mark.parametrize("scenario", ["reconnect", "restart"])
+def test_confirmed_remote_heartbeat_survives_ready_default(tmp_path, monkeypatch, scenario):
+    from psycode_agent import runtime
+    from psycode_agent.config import stage_configuration, configuration_journal, apply_configuration
+    from psycode_agent.control import WebSocketControl
+
+    cfg = AgentConfig('box-3', 60, 0, backend_url='http://127.0.0.1',
+        websocket_url='ws://127.0.0.1/ws/v1/agents', agent_token='synthetic',
+        agent_state_root=str(tmp_path), control_tick_interval=.001, reserve_bytes=1024)
+    config_id = str(uuid4())
+    stage_configuration(cfg, dict(config_id=config_id, version=1, base_local_revision=0,
+        desired_config={'heartbeat_interval': 15}))
+    reports, snapshots, instances = [], [], []
+    class Control(WebSocketControl):
+        opens = 0
+        def open(self):
+            self.opens += 1
+            self._active = SimpleNamespace(usable=True, error=None, configuration=None,
+                ready={'capabilities': ['audio.v2', 'agent.config.v1'], 'heartbeat_interval': 30})
+            return self._active.ready
+        def close(self):
+            self._active = None
+        def commands(self, box):
+            return ()
+        def status(self, **kwargs):
+            pass
+        def _request(self, kind, payload, expected):
+            if 'effective_config' in payload:
+                reports.append(dict(payload['effective_config']))
+            if kind == 'config_local':
+                return {'version': 0 if not snapshots and scenario == 'reconnect' else 1,
+                        'local_revision': 0}
+            assert kind in {'config_received', 'config_ack'}
+            return {'config_id': config_id, 'state': 'recibido' if kind == 'config_received' else 'aplicado'}
+
+    if scenario == 'restart':
+        applied = apply_configuration(cfg, lambda updated: None)
+        previous = Control(applied)
+        previous.open()
+        previous.configure(applied, lambda updated: None)
+        previous.close()
+        with configuration_journal(cfg) as state:
+            assert state['ack'] is None and state['last_valid']['heartbeat_interval'] == 15
+
+    client = SimpleNamespace(config=cfg)
+    stop = threading.Event()
+    class Loop(runtime.AgentLoop):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            instances.append(self)
+        def tick(self):
+            super().tick()
+            with configuration_journal(self.config) as state:
+                snapshots.append(dict(runtime=self.config.heartbeat_interval,
+                    scheduler=self.heartbeat_interval, coordinator=self.coordinator.config.heartbeat_interval,
+                    uploader=client.config.heartbeat_interval, control=self.control.config.heartbeat_interval,
+                    journal=state['effective']['heartbeat_interval'],
+                    last_valid=state['last_valid']['heartbeat_interval'],
+                    reported=reports[-1]['heartbeat_interval']))
+                assert state['ack'] is None and state['remote_version'] == 1
+            if scenario == 'reconnect' and len(snapshots) == 1:
+                raise ConnectionError('SYNTHETIC_RECONNECT')
+            stop.set()
+
+    monkeypatch.setattr(runtime, 'WebSocketControl', Control)
+    monkeypatch.setattr(runtime, 'AgentLoop', Loop)
+    monkeypatch.setattr(runtime, 'BackendClient', lambda config: client)
+    monkeypatch.setattr(runtime, 'UploadWorker', lambda *args, **kwargs: Mock())
+    monkeypatch.setattr(runtime.random, 'uniform', lambda *args: 0)
+    runtime.run(cfg, stop)
+    print('HEARTBEAT_SNAPSHOTS', scenario, snapshots)
+    assert len(snapshots) == (2 if scenario == 'reconnect' else 1)
+    assert all(value == 15 for snapshot in snapshots for value in snapshot.values()), snapshots
+    assert instances[0].control.opens == (2 if scenario == 'reconnect' else 1)
+
+
+def test_runtime_installs_configuration_between_sessions_in_all_consumers(tmp_path, monkeypatch):
+    from psycode_agent import runtime
+    from psycode_agent.config import stage_configuration, apply_configuration
+    cfg=AgentConfig('box-3',60,1,backend_url='http://127.0.0.1',
+        websocket_url='ws://127.0.0.1/ws/v1/agents',agent_token='synthetic',
+        agent_state_root=str(tmp_path),control_tick_interval=.001,reserve_bytes=1024)
+    stage_configuration(cfg,dict(config_id=str(uuid4()),version=1,base_local_revision=0,
+        desired_config={'heartbeat_interval': 15}))
+    stop=threading.Event();busy=[True];seen=[];loops=[]
+    class Control:
+        connection=None;_error=None;last_status=0;phase='ready'
+        def __init__(self,config):self.config=config
+        def open(self):self.connection=object();return {'capabilities':['audio.v2'],'heartbeat_interval':30}
+        def close(self):self.connection=None
+        def commands(self,box):return ()
+        def status(self,**kwargs):pass
+        def configure(self,config,install,*,capturing):
+            seen.append(capturing)
+            return apply_configuration(config,install,capturing=capturing)
+    client=SimpleNamespace(config=cfg)
+    original=runtime.AgentLoop
+    class Loop(original):
+        def __init__(self,*args,**kwargs):super().__init__(*args,**kwargs);loops.append(self)
+        def tick(self):
+            if busy[0]:
+                assert self.config.chunk_duration==60
+                busy[0]=False
+            else:
+                assert self.config.chunk_duration==self.coordinator.config.chunk_duration==60
+                assert self.heartbeat_interval==15 and client.config.chunk_overlap==1
+                stop.set()
+    monkeypatch.setattr(runtime,'WebSocketControl',Control)
+    monkeypatch.setattr(runtime,'AgentLoop',Loop)
+    monkeypatch.setattr(runtime,'BackendClient',lambda config:client)
+    monkeypatch.setattr(runtime,'UploadWorker',lambda *args,**kwargs:Mock())
+    monkeypatch.setattr(SessionCoordinator,'capture_in_progress',property(lambda self:busy[0]))
+    runtime.run(cfg,stop)
+    assert seen==[True,False] and stop.is_set()
+    assert client.config.chunk_duration==60 and loops[0].coordinator.config.heartbeat_interval==15
+
+
+def test_runtime_preserves_legacy_ready_heartbeat_without_configuration_extension(tmp_path, monkeypatch):
+    from psycode_agent import runtime
+    from psycode_agent.config import configuration_path
+    cfg = AgentConfig('box-3', 60, 0, backend_url='http://127.0.0.1',
+        websocket_url='ws://127.0.0.1/ws/v1/agents', agent_token='synthetic',
+        agent_state_root=str(tmp_path), heartbeat_interval=5, reserve_bytes=1024)
+    stop = threading.Event()
+    client = SimpleNamespace(config=cfg)
+    control = Mock(connection=None, _error=None, last_status=0, config=cfg)
+    def open_control():
+        control.connection = object()
+        return {'capabilities': ['audio.v2'], 'heartbeat_interval': 30}
+    control.open.side_effect = open_control
+    class Loop(runtime.AgentLoop):
+        def tick(self):
+            assert self.config.heartbeat_interval == self.heartbeat_interval == 30
+            assert self.coordinator.config.heartbeat_interval == client.config.heartbeat_interval == 30
+            assert self.control.config.heartbeat_interval == 30
+            stop.set()
+    monkeypatch.setattr(runtime, 'WebSocketControl', lambda config: control)
+    monkeypatch.setattr(runtime, 'AgentLoop', Loop)
+    monkeypatch.setattr(runtime, 'BackendClient', lambda config: client)
+    monkeypatch.setattr(runtime, 'UploadWorker', lambda *args, **kwargs: Mock())
+    runtime.run(cfg, stop)
+    assert stop.is_set() and not configuration_path(cfg).exists()
+
+
 def test_process_lock_excludes_another_process_and_preserves_state():
     with tempfile.TemporaryDirectory() as root:
         cfg=SimpleNamespace(agent_state_root=root)

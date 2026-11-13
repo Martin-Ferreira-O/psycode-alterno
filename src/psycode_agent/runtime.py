@@ -13,12 +13,13 @@ from urllib.parse import urlsplit
 
 from .agent_loop import AgentLoop
 from .backend_client import BackendClient
-from .config import state_root
+from .config import state_root, restore_configuration
 from .control import WebSocketControl, ControlRejected
 from .events import ConnectivityJournal
 from .filesystem import atomic_write_json, lock_file, open_private, private_directory
 from .fragment_store import FragmentStore
 from .process_supervision import update_gate
+from .protocol import CONFIG_CAPABILITY
 from .smile import SmileCollector
 from .smile_check import CAPABILITY as SMILE_CHECK_CAPABILITY, SmileCheckWorker
 from .session_coordinator import StopCaptureError
@@ -60,6 +61,7 @@ def validate_config(config):
 def run(config, stop):
     validate_config(config)
     with process_lock(config), ExitStack() as command_gate:
+        config = restore_configuration(config)
         if os.getenv("PSYCODE_SUPERVISED") != "1":
             (state_root(config) / "stop.request").unlink(missing_ok=True)
         from .recovery import recover_local_state
@@ -119,6 +121,14 @@ def run(config, stop):
         upload_queue = UploadQueue(FragmentStore(state_root(config) / "fragments"), BackendClient(effective))
         uploader = UploadWorker(upload_queue, connectivity=connectivity)
         uploader.start()
+
+        def install_configuration(updated):
+            nonlocal config, effective
+            config = effective = replace(updated, audio_v2=effective.audio_v2)
+            control.config = config
+            upload_queue.client.config = config
+            loop.config = loop.coordinator.config = config
+            loop.heartbeat_interval = config.heartbeat_interval
         monitor_stop = threading.Event()
         smile_check_stop = None
         gate_held = False
@@ -207,10 +217,13 @@ def run(config, stop):
                         except Exception:
                             pass
                         effective = replace(config, audio_v2="audio.v2" in ready["capabilities"],
-                            heartbeat_interval=float(ready["heartbeat_interval"]))
+                            # ready carries the server-wide legacy default;
+                            # the negotiated per-PC profile remains authoritative.
+                            heartbeat_interval=config.heartbeat_interval if CONFIG_CAPABILITY in ready["capabilities"]
+                            else float(ready["heartbeat_interval"]))
                         atomic_write_json(capability_path, {"version": 1, "box": config.box_id,
                             "backend_url": config.backend_url, "audio_v2": effective.audio_v2})
-                        upload_queue.client.config = effective
+                        control.config = upload_queue.client.config = effective
                         loop.config = effective
                         loop.coordinator.config = effective
                         loop.heartbeat_interval = effective.heartbeat_interval
@@ -219,6 +232,10 @@ def run(config, stop):
                         stop.set()
                         break
                     loop.capture_allowed = not storage_status["must_stop"]
+                    configure = getattr(type(control), "configure", None)
+                    if configure is not None:
+                        configure(control, effective, install_configuration,
+                            capturing=loop.coordinator.capture_in_progress or loop.coordinator.has_control_intervention)
                     if uses_update_gate and not gate_held:
                         gate_held = command_gate.enter_context(update_gate(state_root(config)))
                         if not gate_held:

@@ -14,6 +14,63 @@ from psycode_agent.command_journal import CommandJournal
 from psycode_agent.domain import Command
 
 
+def test_remote_configuration_messages_are_recognised():
+    for kind in ("config_sync", "config_received", "config_ack", "config_receipt", "config_local"):
+        message = envelope(kind, {})
+        assert decode(json.dumps(message)) == message
+
+
+def test_failed_configuration_receipt_rolls_back_before_reporting_after_capture(tmp_path):
+    from types import SimpleNamespace
+    from psycode_agent.config import stage_configuration,apply_configuration,configuration_journal
+    cfg=AgentConfig('box-3',60,1,agent_token='synthetic',agent_state_root=str(tmp_path))
+    cid=str(uuid4());calls=[]
+    stage_configuration(cfg,dict(config_id=cid,version=1,base_local_revision=0,
+        desired_config={'heartbeat_interval': 15}))
+    changed=apply_configuration(cfg,calls.append)
+    control=WebSocketControl(changed)
+    control._active=SimpleNamespace(usable=True,ready={'capabilities':['agent.config.v1']},configuration=None)
+    def request(kind,payload,expected):
+        if kind=='config_ack':return {'config_id':cid,'state':'fallido'}
+        assert kind=='config_local'
+        assert payload['effective_config']=={'heartbeat_interval':30}
+        return {'version':1,'local_revision':0}
+    control._request=request
+    assert control.configure(changed,calls.append,capturing=True).heartbeat_interval==15
+    with configuration_journal(changed) as state:assert state['phase']=='rollback'
+    restored=control.configure(changed,calls.append,capturing=False)
+    assert restored.heartbeat_interval==30 and calls[-1].chunk_overlap==1
+
+
+def test_remote_configuration_lost_receipt_replays_without_reapplying(tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from psycode_agent.config import restore_configuration
+    cfg = AgentConfig('box-3', 60, 1, agent_token='synthetic.' + 'x' * 43, agent_state_root=str(tmp_path))
+    message = dict(config_id=str(uuid4()), version=1, base_local_revision=0,
+        desired_config={'heartbeat_interval': 15})
+    applied = []
+    calls = []
+    def request(kind, payload, expected):
+        calls.append((kind, payload))
+        if kind == 'config_local': return {'version': 0, 'local_revision': 0}
+        if kind == 'config_received': return {'config_id': message['config_id'], 'state': 'recibido'}
+        raise TimeoutError('synthetic lost receipt')
+    control = WebSocketControl(cfg)
+    control._active = SimpleNamespace(usable=True, ready={'capabilities':['agent.config.v1']}, configuration=message)
+    control._request = request
+    with pytest.raises(TimeoutError): control.configure(cfg, applied.append)
+    assert len(applied) == 1 and applied[0].heartbeat_interval == 15
+    first_ack = calls[-1][1]
+    restarted = WebSocketControl(cfg)
+    restarted._active = SimpleNamespace(usable=True, ready={'capabilities':['agent.config.v1']}, configuration=message)
+    restarted._request = Mock(return_value={'config_id':message['config_id'], 'state':'aplicado'})
+    restored = restore_configuration(cfg)
+    restarted.configure(restored, applied.append)
+    assert len(applied) == 1
+    assert restarted._request.call_args.args[1] == first_ack
+
+
 def test_lost_receipt_replays_durable_ack_after_connection_replacement():
     committed=[]
     received=threading.Event()

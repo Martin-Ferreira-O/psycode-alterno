@@ -25,6 +25,57 @@ El control usa **WSS**; los WAV y reportes se envían por **HTTPS**. El agente i
 
 El paquete funciona sin Django, una base de datos central, claves de proveedores ni un checkout del servidor. El instalador Windows incluye PortAudio. El asistente local vincula el box, permite fijar el micrófono y ofrece diagnóstico. Smile se consulta por HTTPS.
 
+## Configuración remota (SCRUM-97)
+
+El control negocia `agent.config.v1` con un servidor compatible. Recibe ajustes
+del intervalo de comunicación por PC (1–30 s). La duración de los fragmentos y
+los modos «Duración fija»/«Sesión completa» se administran globalmente en
+Configuración operativa del servidor. La orden de inicio entrega la duración
+resuelta para esa sesión mediante `audio.chunk-config.v1/v2`; v2 usa solapamiento
+cero. Los cambios globales se aplican a sesiones nuevas, sin alterar la que está
+en curso. El asistente 2.1.1 no ofrece selectores locales de esos modos; los
+valores locales CHUNK_DURATION/CHUNK_OVERLAP son respaldo para servidores sin
+negociación, no una configuración remota por box. Informa recepción y solo confirma
+aplicación después de actualizar el runtime en un punto sin captura ni
+intervención de recuperación. No recibe comandos libres, URLs, credenciales,
+retención ni actualizaciones del programa. El perfil negociado de una sesión
+ya iniciada conserva su duración, autorización y detención.
+
+El journal privado en `<AGENT_STATE_ROOT>/<box>/configuration/` conserva revisión
+remota, revisión local, valores efectivos, último perfil válido e intención/ACK
+pendientes. Su ámbito usa un hash de endpoint e identidad estable, sin guardar
+URLs ni secretos. Está separado del journal de órdenes para que su recuperación
+no lo trate como una orden corrupta. Las escrituras usan los mecanismos
+existentes de permisos privados, lock y publicación atómica.
+
+Un ACK perdido se repite con el mismo contenido; una versión duplicada u
+obsoleta no vuelve a instalarse. Una interrupción durante la aplicación recupera
+el último perfil válido y genera un fallo durable. Un recibo fallido también
+restaura el perfil válido antes de anunciarlo como efectivo, esperando el fin
+de la captura si corresponde. La recuperación siempre conserva la credencial
+actual: no recupera secretos del journal.
+
+Al negociar `agent.config.v1`, el heartbeat del perfil local/remoto efectivo
+prevalece sobre el valor general de `ready`, también después de reconectar o
+reiniciar. Runtime, planificador, coordinador, subidor y control conservan el
+mismo intervalo que el journal y el reporte al servidor. Sin esa extensión se
+mantiene el intervalo de `ready` del contrato anterior. La negociación, los
+plazos autorizados y la prioridad de las detenciones no cambian.
+
+La ruta existente del asistente registra cambios de micrófono después de su
+parada coordinada. Los cambios de parámetros en el archivo local se detectan
+al reiniciar comparándolos con su última instantánea; guardar una preferencia
+sin modificar esos valores no restablece los valores por defecto sobre un
+perfil remoto. Se informan también los perfiles anteriores con intervalos
+fraccionarios sin redondearlos ni ampliar los parámetros editables remotamente.
+Al reconectar, una revisión local nueva rechaza una intención web basada en
+una revisión anterior en vez de sobrescribirla silenciosamente.
+
+Se conservan WSS/HTTPS y las CA configuradas. Un servidor sin esta extensión
+continúa usando el contrato de control anterior. Las pruebas sintéticas no
+certifican micrófono físico, red institucional, tarea programada ni un nuevo
+ejecutable. La distribución y validación de ese ejecutable son pasos posteriores.
+
 ## Requisitos
 
 - Para la CLI y el desarrollo, Python **3.12 o 3.13** y [uv](https://docs.astral.sh/uv/).

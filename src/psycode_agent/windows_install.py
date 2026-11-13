@@ -12,7 +12,7 @@ import sys
 from urllib.parse import urlsplit
 
 from .boxes import is_box
-from .config import AgentConfig
+from .config import AgentConfig, note_local_configuration
 from .filesystem import durable_unlink, lock_file, open_private, private_directory
 from .microphone import microphone_status
 from .microphone_preferences import microphone_preference, save_microphone_preference
@@ -379,6 +379,9 @@ def apply(env_file, server="", code="", *, recover=False, audio_input=None, audi
             installed = read_settings(env_file)
             if not installed.get("PSYCODE_AGENT_TOKEN"):
                 raise PairingError("Aún falta confirmar la instalación con el servidor.")
+            # This runs only after the existing coordinated stop/save path.
+            # Record local edits even offline; never snapshot machine secrets.
+            note_local_configuration(AgentConfig.from_values(installed), force=audio_input is not None)
             start_agent(env_file)
         except Exception:
             if was_enabled and linked:

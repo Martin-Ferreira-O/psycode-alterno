@@ -1,12 +1,32 @@
 """Control v1: límites y representación explícita sin dependencias de dominio."""
 import json
+import math
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 VERSION = "1.0"
 MAX_BYTES = 65536
 TYPES = {"hello", "ready", "sync", "state", "command", "command_ack", "command_receipt",
-         "heartbeat", "heartbeat_receipt", "interrupted", "interruption_receipt", "status", "error"}
+         "heartbeat", "heartbeat_receipt", "interrupted", "interruption_receipt", "status", "error",
+         "config_sync", "config_received", "config_ack", "config_receipt", "config_local"}
+
+CONFIG_CAPABILITY = "agent.config.v1"
+CONFIG_KEYS = {"heartbeat_interval"}
+
+
+def configuration(value, *, effective=False):
+    legacy = {"audio_chunk_duration", "audio_chunk_overlap"} if effective else set()
+    if not isinstance(value, dict) or value.keys() - CONFIG_KEYS - legacy:
+        raise ValueError("INVALID_CONFIGURATION")
+    value = {key:item for key,item in value.items() if key in CONFIG_KEYS}
+    for key, item in value.items():
+        if effective and key == "heartbeat_interval":
+            if type(item) not in (int, float) or not math.isfinite(item) or item <= 0:
+                raise ValueError("INVALID_CONFIGURATION")
+            continue
+        if type(item) is not int or not 1 <= item <= 30:
+            raise ValueError("INVALID_CONFIGURATION")
+    return dict(value)
 
 def instant(value):
     if not isinstance(value, str):

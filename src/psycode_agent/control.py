@@ -19,6 +19,8 @@ from .domain import Command
 from .filesystem import private_directory, atomic_write_json, durable_unlink, durable_replace
 from .protocol import MAX_BYTES, decode, envelope, instant, identifier
 from .config import state_root
+from .config import (configuration_journal, stage_configuration, apply_configuration, configured)
+from .protocol import CONFIG_CAPABILITY
 from .smile_check import CAPABILITY as SMILE_CHECK_CAPABILITY
 
 class ControlRejected(RuntimeError):
@@ -59,6 +61,7 @@ class _Connection:
     commands: dict = field(default_factory=dict)
     requests: dict = field(default_factory=dict)
     observed_at: dict = field(default_factory=dict)
+    configuration: dict = None
 
 
 class WebSocketControl:
@@ -76,6 +79,7 @@ class WebSocketControl:
         self._ack_retry_at = {}
         self._last_replay = 0
         self.phase = "connecting"
+        self._configuration_reported = None
         self.yield_replaced_lease = False
         self._outbox = state_root(config) / config.box_id / "ack-outbox"
         private_directory(self._outbox)
@@ -211,7 +215,7 @@ class WebSocketControl:
                 raise ConnectionError("CONTROL_DISCONNECTED")
             self.phase = "handshake"
         capabilities = ["audio.v1", "audio.v2", "audio.chunk-config.v1", "audio.chunk-config.v2",
-                        "agenda.excel.v1", "agenda.smile-json.v1", SMILE_CHECK_CAPABILITY]
+                        "agenda.excel.v1", "agenda.smile-json.v1", SMILE_CHECK_CAPABILITY, CONFIG_CAPABILITY]
         if self.yield_replaced_lease:
             capabilities.append("control.yield-replaced.v1")
         hello = envelope("hello", {"agent_version": version("psycode-agent"), "capabilities": capabilities})
@@ -309,6 +313,15 @@ class WebSocketControl:
                     if m["type"] == "command":
                         self._put_command(m["payload"], ctx, instant(m["sent_at"]))
                         continue
+                    if m["type"] == "config_sync":
+                        if CONFIG_CAPABILITY not in ctx.ready["capabilities"]:
+                            raise ControlRejected("PROTOCOL_INCOMPATIBLE")
+                        incoming = m["payload"]
+                        if type(incoming.get("version")) is not int:
+                            raise ControlRejected("INVALID_CONFIGURATION")
+                        if ctx.configuration is None or incoming["version"] >= ctx.configuration["version"]:
+                            ctx.configuration = incoming
+                        continue
                     correlation = m.get("correlation_id")
                     request = ctx.requests.get(correlation)
                     if request is not None:
@@ -388,6 +401,63 @@ class WebSocketControl:
 
     def sync(self):
         return self._request("sync", {}, "state")
+
+    def configure(self, config, install, *, capturing=False):
+        """Durable config receipts reuse the bounded request transport.
+
+        Disk/application work stays out of the independent WSS reader. The
+        runtime invokes this before consuming another capture start command.
+        """
+        with self._lock:
+            ctx = self._active
+            if ctx is None or not ctx.usable or CONFIG_CAPABILITY not in ctx.ready["capabilities"]:
+                return config
+        with configuration_journal(config) as state:
+            if state["phase"] == "rollback":
+                if capturing:
+                    return config
+                config = configured(config, state["last_valid"])
+                install(config)
+                state["effective"], state["phase"] = state["last_valid"], "stable"
+            snapshot = dict(state)
+        ack = snapshot["ack"]
+        report = (id(ctx), snapshot["local_revision"], tuple(sorted(snapshot["effective"].items())))
+        if self._configuration_reported != report and (not ack or ack["local_revision"] != snapshot["local_revision"]):
+            receipt = self._request("config_local", {"base_version": snapshot["remote_version"],
+                "local_revision": snapshot["local_revision"], "effective_config": snapshot["effective"]}, "config_receipt")
+            if receipt.get("local_revision") != snapshot["local_revision"] or type(receipt.get("version")) is not int:
+                raise ControlRejected("INVALID_RECEIPT")
+            with configuration_journal(config) as state:
+                state["remote_version"] = max(state["remote_version"], receipt["version"])
+            self._configuration_reported = report
+        with self._lock:
+            incoming, ctx.configuration = ctx.configuration, None
+        if incoming:
+            stage_configuration(config, incoming)
+        with configuration_journal(config) as state:
+            candidate = state["candidate"]
+        if candidate and not ack:
+            receipt = self._request("config_received", {"config_id": candidate["config_id"]}, "config_receipt")
+            if receipt.get("config_id") != candidate["config_id"]:
+                raise ControlRejected("INVALID_RECEIPT")
+            config = apply_configuration(config, install, capturing=capturing)
+        with configuration_journal(config) as state:
+            ack = state["ack"]
+        if ack:
+            receipt = self._request("config_ack", ack, "config_receipt")
+            if receipt.get("config_id") != ack["config_id"] or receipt.get("state") not in {"aplicado", "fallido"}:
+                raise ControlRejected("INVALID_RECEIPT")
+            with configuration_journal(config) as state:
+                if receipt["state"] == "fallido" and ack["success"] and state["local_revision"] == ack["local_revision"]:
+                    state["phase"] = "rollback"
+                    if not capturing:
+                        config = configured(config, state["last_valid"])
+                        install(config)
+                        state["effective"], state["phase"] = state["last_valid"], "stable"
+                elif ack["success"]:
+                    state["last_valid"] = state["effective"]
+                state["ack"] = None
+        return config
 
     def authorize_start(self, command):
         # Una orden encolada puede pertenecer a un lease reemplazado o haber

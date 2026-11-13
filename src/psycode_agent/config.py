@@ -1,5 +1,8 @@
 
 import os
+import json
+import hashlib
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -7,6 +10,9 @@ from dotenv import load_dotenv
 from .boxes import is_box
 from .microphone_preferences import microphone_preference
 from .settings_file import protected_config, read_settings
+from .settings_file import read_private_text
+from .filesystem import atomic_write_json, private_directory, open_private, lock_file
+from .protocol import configuration
 
 
 @dataclass(frozen=True)
@@ -198,3 +204,127 @@ class AgentConfig:
 
 def state_root(config):
     return Path(getattr(config, "agent_state_root", "") or Path.home() / ".psycode" / "capture-agent-state")
+
+
+def configuration_values(config):
+    return {"heartbeat_interval": int(config.heartbeat_interval) if float(config.heartbeat_interval).is_integer() else config.heartbeat_interval}
+
+
+def configuration_path(config):
+    scope = hashlib.sha256((config.backend_url + "\0" + config.agent_token.split(".")[0]).encode()).hexdigest()[:24]
+    # The box root belongs to CommandJournal, which quarantines non-command
+    # JSON files during recovery. Keep configuration records in their own
+    # subdirectory without changing command recovery or capture persistence.
+    return state_root(config) / config.box_id / "configuration" / (scope + ".json")
+
+
+@contextmanager
+def configuration_journal(config):
+    # Stable PC/endpoint scope; credential rotation must never restore an old
+    # secret. This journal intentionally contains no credentials or URLs.
+    path = configuration_path(config)
+    root = path.parent
+    private_directory(root)
+    with os.fdopen(open_private(path.with_suffix(".lock"), os.O_CREAT | os.O_RDWR), "r+b") as stream:
+        lock_file(stream)
+        raw = read_private_text(path)
+        state = json.loads(raw) if raw else {"remote_version": 0, "local_revision": 0,
+            "effective": configuration_values(config), "last_valid": configuration_values(config),
+            "local_values": configuration_values(config),
+            "candidate": None, "ack": None, "last_ack": None, "phase": "stable"}
+        if (not isinstance(state, dict) or any(type(state.get(k)) is not int or state[k] < 0
+                for k in ("remote_version", "local_revision"))):
+            raise ValueError("CONFIG_RECOVERY_FAILED")
+        for key in ("effective", "last_valid", "local_values"):
+            if key in state:
+                state[key] = configuration(state[key], effective=True)
+        for key in ("ack", "last_ack"):
+            if state.get(key) and "effective_config" in state[key]:
+                state[key]["effective_config"] = configuration(state[key]["effective_config"], effective=True)
+        yield state
+        atomic_write_json(path, state)
+
+
+def configured(config, values):
+    values = configuration(values, effective=True)
+    return replace(config, heartbeat_interval=values.get("heartbeat_interval", config.heartbeat_interval))
+
+
+def restore_configuration(config):
+    if not configuration_path(config).exists():
+        return config
+    note_local_configuration(config)
+    with configuration_journal(config) as state:
+        if state["phase"] == "applying":
+            state["effective"] = state["last_valid"]
+            state["phase"] = "stable"
+            if state["candidate"]:
+                state["ack"] = {"config_id": state["candidate"]["config_id"], "success": False,
+                    "effective_config": state["effective"], "local_revision": state["local_revision"],
+                    "error_code": "CONFIG_RECOVERY_FAILED"}
+                state["candidate"] = None
+        return configured(config, state["effective"])
+
+
+def note_local_configuration(config, *, force=False):
+    with configuration_journal(config) as state:
+        values = configuration_values(config)
+        configuration(values, effective=True)
+        previous = state.get("local_values", values)
+        changed = {key:value for key,value in values.items() if value != previous.get(key)}
+        if force or changed:
+            state["local_revision"] += 1
+            state["effective"] = state["last_valid"] = {**state["effective"], **changed}
+            state["phase"] = "stable"
+            # Retain a staged web change so it can be rejected explicitly
+            # against the new local revision after reconnecting.
+        state["local_values"] = values
+
+
+def stage_configuration(config, candidate):
+    from .protocol import identifier
+    if (set(candidate) != {"config_id", "version", "desired_config", "base_local_revision"}
+            or type(candidate["version"]) is not int or candidate["version"] < 1
+            or type(candidate["base_local_revision"]) is not int or candidate["base_local_revision"] < 0):
+        raise ValueError("INVALID_CONFIGURATION")
+    identifier(candidate["config_id"])
+    # Stage invalid settings too, so the authenticated server receives a
+    # durable failure rather than an endless unacknowledged retry.
+    with configuration_journal(config) as state:
+        if state["last_ack"] and state["last_ack"]["config_id"] == candidate["config_id"]:
+            state["ack"] = state["last_ack"]
+        elif state["candidate"] is None or candidate["version"] >= state["candidate"]["version"]:
+            state["candidate"] = candidate
+
+
+def apply_configuration(config, install, *, capturing=False):
+    with configuration_journal(config) as state:
+        candidate = state["candidate"]
+        if not candidate or state["ack"] or capturing:
+            return config
+        result = {"config_id": candidate["config_id"], "local_revision": state["local_revision"]}
+        if (candidate["version"] <= state["remote_version"]
+                or candidate["base_local_revision"] != state["local_revision"]):
+            result.update(success=False, error_code="CONFIG_VERSION_CONFLICT")
+        else:
+            try:
+                desired = configuration(candidate["desired_config"])
+                updated = configured(config, desired)
+                state["phase"] = "applying"
+                # Persist intent before invoking an application callback.
+                atomic_write_json(configuration_path(config), state)
+                install(updated)
+                state["last_valid"] = state["effective"]
+                state["effective"] = configuration_values(updated)
+                config = updated
+                result.update(success=True)
+            except (ValueError, OSError):
+                install(configured(config, state["last_valid"]))
+                state["effective"] = state["last_valid"]
+                result.update(success=False, error_code="CONFIG_APPLY_FAILED")
+        result["effective_config"] = state["effective"]
+        state["remote_version"] = max(state["remote_version"], candidate["version"])
+        state["ack"] = state["last_ack"] = result
+        state["candidate"] = None
+        state["phase"] = "stable"
+        return config

@@ -72,3 +72,27 @@ def test_control_overlap_requires_start_and_duration():
     assert not validator.is_valid(envelope('command', {**data, 'kind': 'detencion'}))
     assert not validator.is_valid(envelope('command', {**data, 'audio_chunk_overlap': 1}))
     assert not validator.is_valid(envelope('command', {k: v for k, v in data.items() if k != 'audio_chunk_duration'}))
+
+
+def test_remote_configuration_contract_and_legacy_reports():
+    from uuid import uuid4
+    validator=Draft202012Validator(json.loads((ROOT/'control-v1.schema.json').read_text()),format_checker=FormatChecker())
+    cid=str(uuid4())
+    effective={'audio_chunk_duration':60,'audio_chunk_overlap':1,'heartbeat_interval':.5}
+    messages={
+        'config_sync':dict(config_id=cid,version=1,base_local_revision=0,desired_config={'heartbeat_interval':15}),
+        'config_received':dict(config_id=cid),
+        'config_ack':dict(config_id=cid,success=True,local_revision=0,effective_config=effective),
+        'config_local':dict(base_version=0,local_revision=0,effective_config=effective),
+        'config_receipt':dict(config_id=cid,state='recibido')}
+    for kind,payload in messages.items():
+        message=protocol.envelope(kind,payload)
+        validator.validate(message)
+        assert protocol.decode(json.dumps(message))==message
+    validator.validate(protocol.envelope('config_receipt',dict(version=0,local_revision=0)))
+    validator.validate(protocol.envelope('config_ack',dict(config_id=cid,state='received')))
+    for desired in ({'audio_chunk_duration':True},{'audio_chunk_duration':60},{'audio_chunk_overlap':0},{'heartbeat_interval':.5},
+                    {'audio_chunk_duration':30,'audio_chunk_overlap':1},{'agent_token':'synthetic'}):
+        assert not validator.is_valid(protocol.envelope('config_sync',{**messages['config_sync'],'desired_config':desired}))
+    assert not validator.is_valid(protocol.envelope('config_ack',dict(config_id=cid)))
+    assert not validator.is_valid(protocol.envelope('config_local',dict(base_version=0,local_revision=0,effective_config={})))
