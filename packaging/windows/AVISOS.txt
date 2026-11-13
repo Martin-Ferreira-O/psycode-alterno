@@ -1,7 +1,8 @@
 ﻿Psycode Agent · Avisos de instalación
 
 Créditos: proyecto Psycode y colaboradores del agente local.
-Los avisos de los componentes distribuidos se incluyen en la carpeta Licencias.
+La interfaz usa Qt, PySide6 y Shiboken6 bajo LGPL v3. La carpeta Licencias contiene
+los avisos de los componentes distribuidos, las licencias de Qt y enlaces al código fuente.
 
 Uso: configurar este equipo para operar con el servidor y box autorizados.
 El servidor autoriza cada captura. El programa local captura el micrófono seleccionado y conserva

@@ -4,7 +4,11 @@ from queue import Empty, Queue
 from threading import Event, Thread
 from time import monotonic
 
+from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtWidgets import QBoxLayout, QDialog, QHBoxLayout, QPlainTextEdit, QSlider, QVBoxLayout
+
 from .audio_test import AudioTestError, MAX_SECONDS, SCENARIOS, run_audio_test
+from .windows_ui import button, card, label
 
 MARKERS = {
     "neutral": [(35, "Pedido en la cafetería"), (192, "Preferencias de café")],
@@ -17,176 +21,192 @@ def _timecode(seconds):
     return f"{seconds // 60:02d}:{seconds % 60:02d}"
 
 
-def show_audio_player(parent, env_file, scenario):
-    import tkinter as tk
-    from tkinter import ttk
+class AudioPlayer(QDialog):
+    def __init__(self, parent, env_file, scenario):
+        super().__init__(parent)
+        self.env_file = env_file
+        self.scenario = scenario
+        self.messages = Queue()
+        self.stop = None
+        self.start_at = 0
+        self.clock_start = None
+        self.next_position = None
+        self.closing = False
 
-    dialog = tk.Toplevel(parent)
-    dialog.title(f"Prueba de audio · {SCENARIOS[scenario]}")
-    dialog.transient(parent)
-    dialog.minsize(550, 335)
-    body = ttk.Frame(dialog, padding=18)
-    body.pack(fill="both", expand=True)
-    ttk.Label(body, text=SCENARIOS[scenario], style="Title.TLabel").pack(anchor="w")
+        self.setWindowTitle(f"Prueba de audio · {SCENARIOS[scenario]}")
+        self.setMinimumWidth(460)
+        body = QVBoxLayout(self)
+        body.setContentsMargins(23, 20, 23, 20)
+        body.setSpacing(12)
+        body.addWidget(label(SCENARIOS[scenario], "pageTitle", wrap=True))
 
-    offset = tk.DoubleVar(dialog, value=0)
-    elapsed = tk.StringVar(dialog, value="00:00 / 10:00")
-    playback_status = tk.StringVar(dialog)
-    row = ttk.Frame(body)
-    row.pack(fill="x", pady=(10, 0))
-    seek_bar = ttk.Scale(row, from_=0, to=MAX_SECONDS, variable=offset)
-    seek_bar.pack(side="left", fill="x", expand=True)
-    ttk.Label(row, textvariable=elapsed, width=15, anchor="e").pack(side="right")
+        controls, layout = card()
+        body.addWidget(controls)
+        timeline = QHBoxLayout()
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setAccessibleName("Posición del audio")
+        self.slider.setRange(0, MAX_SECONDS)
+        self.slider.setPageStep(10)
+        self.slider.actionTriggered.connect(self._slider_action)
+        self.slider.sliderReleased.connect(lambda: self.seek(self.slider.value()))
+        self.slider.valueChanged.connect(self._set_time)
+        timeline.addWidget(self.slider, 1)
+        self.elapsed = label()
+        self._set_time(0)
+        timeline.addWidget(self.elapsed)
+        layout.addLayout(timeline)
 
-    actions = ttk.Frame(body)
-    actions.pack(fill="x", pady=(8, 0))
-    markers = ttk.Frame(body)
-    markers.pack(fill="x", pady=8)
-    ttk.Label(body, textvariable=playback_status, style="Muted.TLabel", wraplength=510).pack(anchor="w")
-    results = ttk.Frame(body)
-    results.pack(fill="both", expand=True, pady=(6, 0))
-    scroll = ttk.Scrollbar(results)
-    scroll.pack(side="right", fill="y")
-    report = tk.Text(results, height=7, wrap="word", padx=8, pady=8, yscrollcommand=scroll.set, state="disabled")
-    report.pack(side="left", fill="both", expand=True)
-    scroll.configure(command=report.yview)
+        actions = QHBoxLayout()
+        self.play_button = button("Reproducir", lambda: self.start(self.slider.value()), style="primary")
+        self.stop_button = button("Parar", self.stop_clicked)
+        actions.addWidget(self.play_button)
+        actions.addWidget(self.stop_button)
+        actions.addStretch(1)
+        actions.addWidget(button("Cerrar", self.reject))
+        layout.addLayout(actions)
 
-    messages = Queue()
-    stop = None
-    start_at = 0
-    clock_start = None
-    next_position = None
-    dragging = False
-    closing = False
+        layout.addWidget(label("Momentos destacados", "fieldLabel"))
+        self.markers = QHBoxLayout()
+        for seconds, title in MARKERS[scenario]:
+            self.markers.addWidget(button(f"{_timecode(seconds)} · {title}",
+                                          lambda checked=False, point=seconds: self.seek(point, play=True)),
+                                   alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addLayout(self.markers)
+        self.playback_status = label("", "muted", wrap=True)
+        layout.addWidget(self.playback_status)
 
-    def show_report(text):
-        top = report.index("@0,0") if text else "1.0"
-        report.configure(state="normal")
-        report.delete("1.0", "end")
-        report.insert("1.0", text)
-        report.configure(state="disabled")
-        report.yview(top)
+        body.addWidget(label("Resultado del servidor", "cardTitle"))
+        self.report = QPlainTextEdit()
+        self.report.setMinimumHeight(65)
+        self.report.setReadOnly(True)
+        self.report.setAccessibleName("Resultado del servidor")
+        body.addWidget(self.report, 1)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.poll)
+        self.timer.start(80)
+        self.start(0)
+        available = self.screen().availableGeometry().size() - QSize(24, 56)
+        self.resize(QSize(690, 475).boundedTo(available))
 
-    def position_at_clock():
-        return min(MAX_SECONDS, start_at + monotonic() - clock_start) if clock_start is not None else offset.get()
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        direction = (QBoxLayout.Direction.TopToBottom if event.size().width() < 610
+                     else QBoxLayout.Direction.LeftToRight)
+        self.markers.setDirection(direction)
 
-    def start(position):
-        nonlocal start_at, stop, clock_start
-        if stop is not None or closing:
+    def _set_time(self, position):
+        self.elapsed.setText(f"{_timecode(position)} / {_timecode(MAX_SECONDS)}")
+
+    def _slider_action(self, _):
+        if not self.slider.isSliderDown():
+            self.seek(self.slider.sliderPosition())
+
+    def show_report(self, text):
+        scroll = self.report.verticalScrollBar()
+        position = scroll.value()
+        self.report.setPlainText(text)
+        scroll.setValue(position)
+
+    def position_at_clock(self):
+        if self.clock_start is not None:
+            return min(MAX_SECONDS, int(self.start_at + monotonic() - self.clock_start))
+        return self.slider.value()
+
+    def start(self, position):
+        if self.stop is not None or self.closing:
             return
-        start_at = position if position < MAX_SECONDS else 0
-        offset.set(start_at)
-        clock_start = None
-        cancel = stop = Event()
-        play_button.state(["disabled"])
-        stop_button.state(["!disabled"])
-        playback_status.set("Preparando el audio…")
-        show_report("")
+        self.start_at = position if position < MAX_SECONDS else 0
+        self.slider.setValue(self.start_at)
+        self.clock_start = None
+        cancel = self.stop = Event()
+        self.play_button.hide()
+        self.stop_button.setEnabled(True)
+        self.stop_button.show()
+        self.playback_status.setText("Preparando el audio…")
+        self.show_report("")
+        start_at = self.start_at
 
         def play():
             try:
                 result = run_audio_test(
-                    env_file, scenario, start_at, cancel,
-                    lambda text: messages.put(("report", text)),
-                    lambda clock, audible: messages.put(("playing", (clock, audible))),
+                    self.env_file, self.scenario, start_at, cancel,
+                    lambda text: self.messages.put(("report", text)),
+                    lambda clock, audible: self.messages.put(("playing", (clock, audible))),
                 )
             except AudioTestError as exc:
                 result = str(exc)
             except Exception:
                 result = "No se pudo reproducir el audio de prueba."
-            messages.put(("done", result))
+            self.messages.put(("done", result))
 
         Thread(target=play, daemon=True).start()
 
-    def interrupt():
-        nonlocal clock_start
-        if stop is not None:
-            offset.set(position_at_clock())
-            clock_start = None
-            stop.set()
-            playback_status.set("Deteniendo la prueba…")
-            stop_button.state(["disabled"])
+    def interrupt(self):
+        if self.stop is not None:
+            self.slider.setValue(self.position_at_clock())
+            self.clock_start = None
+            self.stop.set()
+            self.playback_status.setText("Deteniendo la prueba…")
+            self.stop_button.setEnabled(False)
 
-    def seek(position, *, play=False):
-        nonlocal next_position
-        position = min(MAX_SECONDS, max(0, int(position)))
-        if stop is not None:
-            next_position = position if position < MAX_SECONDS else None
-            interrupt()
-        elif play and position < MAX_SECONDS:
-            start(position)
-        offset.set(position)
-
-    def stop_clicked():
-        nonlocal next_position
-        next_position = None
-        interrupt()
-
-    def begin_seek(_event):
-        nonlocal dragging
-        dragging = True
-
-    def end_seek(_event):
-        nonlocal dragging
-        dragging = False
-        seek(offset.get())
-
-    def close():
-        nonlocal closing, next_position
-        if stop is None:
-            dialog.destroy()
+    def seek(self, position, *, play=False):
+        if self.closing:
             return
-        closing = True
-        next_position = None
-        interrupt()
+        position = min(MAX_SECONDS, max(0, position))
+        if self.stop is not None:
+            self.next_position = position if position < MAX_SECONDS else None
+            self.interrupt()
+        elif play and position < MAX_SECONDS:
+            self.start(position)
+        self.slider.setValue(position)
 
-    play_button = ttk.Button(actions, text="Reproducir", command=lambda: start(int(offset.get())), style="Primary.TButton")
-    play_button.pack(side="left")
-    stop_button = ttk.Button(actions, text="Parar", command=stop_clicked)
-    stop_button.pack(side="left", padx=8)
-    for seconds, label in MARKERS[scenario]:
-        ttk.Button(markers, text=f"{_timecode(seconds)} · {label}",
-                   command=lambda point=seconds: seek(point, play=True)).pack(side="left", padx=(0, 7))
-    seek_bar.bind("<ButtonPress-1>", begin_seek)
-    seek_bar.bind("<ButtonRelease-1>", end_seek)
-    for key in ("Left", "Right", "Up", "Down", "Home", "End"):
-        seek_bar.bind(f"<KeyRelease-{key}>", end_seek)
+    def stop_clicked(self):
+        self.next_position = None
+        self.interrupt()
 
-    def poll():
-        nonlocal stop, clock_start, next_position
+    def reject(self):
+        if self.stop is None:
+            self.timer.stop()
+            super().reject()
+        else:
+            self.closing = True
+            self.next_position = None
+            self.interrupt()
+
+    def poll(self):
         while True:
             try:
-                kind, value = messages.get_nowait()
+                kind, value = self.messages.get_nowait()
             except Empty:
                 break
-            if kind == "playing" and not stop.is_set():
-                clock_start, audible = value
-                playback_status.set("Reproduciendo y enviando audio" if audible else "Enviando audio · salida de sonido no disponible")
-            elif kind == "report" and not stop.is_set():
-                show_report(value)
-            elif kind == "done":
-                if closing:
-                    dialog.destroy()
+            if kind == "done":
+                self.slider.setValue(self.position_at_clock())
+                self.stop = self.clock_start = None
+                if self.closing:
+                    self.reject()
                     return
-                offset.set(position_at_clock())
-                stop, clock_start = None, None
-                stop_button.state(["disabled"])
-                play_button.state(["!disabled"])
-                playback_status.set("")
-                show_report(value)
-                if next_position is not None:
-                    position, next_position = next_position, None
-                    start(position)
-        if not dragging and clock_start is not None:
-            offset.set(position_at_clock())
-            if offset.get() >= MAX_SECONDS:
-                clock_start = None
-                playback_status.set("Esperando el resultado del servidor…")
-        elapsed.set(f"{_timecode(offset.get())} / {_timecode(MAX_SECONDS)}")
-        dialog.after(80, poll)
+                self.stop_button.hide()
+                self.play_button.show()
+                self.playback_status.clear()
+                self.show_report(value)
+                if self.next_position is not None:
+                    position, self.next_position = self.next_position, None
+                    self.start(position)
+            elif not self.stop.is_set():
+                if kind == "playing":
+                    self.clock_start, audible = value
+                    self.playback_status.setText("Reproduciendo y enviando audio" if audible else
+                                                 "Enviando audio · salida de sonido no disponible")
+                else:
+                    self.show_report(value)
+        if not self.slider.isSliderDown() and self.clock_start is not None:
+            self.slider.setValue(self.position_at_clock())
+            if self.slider.value() >= MAX_SECONDS:
+                self.clock_start = None
+                self.playback_status.setText("Esperando el resultado del servidor…")
 
-    dialog.protocol("WM_DELETE_WINDOW", close)
-    dialog.grab_set()
-    start(0)
-    poll()
-    dialog.wait_window()
+
+def show_audio_player(parent, env_file, scenario):
+    dialog = AudioPlayer(parent, env_file, scenario)
+    dialog.exec()
+    dialog.deleteLater()

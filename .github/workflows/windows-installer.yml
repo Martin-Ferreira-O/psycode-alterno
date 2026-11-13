@@ -18,7 +18,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Preparar Python, uv y avisos de Tcl/Tk
+      - name: Preparar Python y uv
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -28,28 +28,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Falló la instalación de uv.' }
           $scripts = & $python -c "import sysconfig; print(sysconfig.get_path('scripts'))"
           $scripts | Add-Content -Path $env:GITHUB_PATH -Encoding utf8
-          $pythonRoot = & $python -c "import sys; print(sys.base_prefix)"
-          $notices = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'tcl-tk-notices')
-          foreach ($library in @('tcl', 'tk')) {
-            $destination = Join-Path $notices.FullName "$library-license.terms"
-            $local = Get-ChildItem (Join-Path $pythonRoot "tcl\$library*\license.terms") -ErrorAction SilentlyContinue |
-              Select-Object -First 1
-            if ($local) {
-              Copy-Item -LiteralPath $local.FullName -Destination $destination
-            } else {
-              $dll = Get-Item -LiteralPath (Join-Path $pythonRoot "DLLs\${library}86t.dll")
-              $info = $dll.VersionInfo
-              $tag = "core-$($info.FileMajorPart)-$($info.FileMinorPart)-$($info.FileBuildPart)"
-              Invoke-WebRequest "https://raw.githubusercontent.com/tcltk/$library/$tag/license.terms" -OutFile $destination
-            }
-          }
           "PSYCODE_BUILD_PYTHON=$python" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
-          "PSYCODE_TCL_TK_NOTICES=$($notices.FullName)" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
 
       - name: Compilar y comprobar el instalador
         shell: pwsh
         run: |
-          .\scripts\build-windows.ps1 -Python $env:PSYCODE_BUILD_PYTHON -TclTkNotices $env:PSYCODE_TCL_TK_NOTICES
+          .\scripts\build-windows.ps1 -Python $env:PSYCODE_BUILD_PYTHON
           $setup = @(Get-ChildItem 'dist\PsycodeAgent-Setup-*-x64.exe')
           if ($setup.Count -ne 1) { throw 'Se esperaba un solo instalador.' }
           if (-not (Test-Path -LiteralPath "$($setup[0].FullName).sha256" -PathType Leaf)) {

@@ -1,13 +1,11 @@
 param(
     [string]$Iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-    [string]$Python = '3.12',
-    [string]$TclTkNotices
+    [string]$Python = '3.12'
 )
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'Construye el instalador en Windows x64.' }
 if (-not (Test-Path -LiteralPath $Iscc -PathType Leaf)) { throw 'Indica la ruta de ISCC.exe de Inno Setup 6.5 o posterior.' }
 $Iscc = (Resolve-Path -LiteralPath $Iscc).Path
-if ($TclTkNotices) { $TclTkNotices = (Resolve-Path -LiteralPath $TclTkNotices).Path }
 $Root = Split-Path $PSScriptRoot -Parent
 $BuildWorkspace = $null
 Push-Location $Root
@@ -17,19 +15,17 @@ try {
     if (Test-Path -LiteralPath $StalePackage) {
         Remove-Item -LiteralPath $StalePackage -Recurse -Force
     }
-    & uv sync --locked --no-editable --extra smile --group windows-build --python $Python --reinstall-package psycode-agent
+    & uv sync --locked --no-editable --extra smile --extra desktop --group windows-build --python $Python --reinstall-package psycode-agent
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la preparacion del entorno de construccion.' }
 
-    & uv run --no-sync python -c "import platform, struct, tkinter; assert platform.machine().lower() == 'amd64' and struct.calcsize('P') == 8; tkinter.Tcl().eval('info patchlevel')"
-    if ($LASTEXITCODE -ne 0) { throw 'Usa CPython x64 con Tcl/Tk instalado.' }
+    & uv run --no-sync python -c "import platform, struct; from PySide6 import QtWidgets; assert platform.machine().lower() == 'amd64' and struct.calcsize('P') == 8"
+    if ($LASTEXITCODE -ne 0) { throw 'Usa CPython x64 y comprueba la instalación de PySide6.' }
     & uv run --no-sync pytest -q
     if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas del agente.' }
     $Version = & uv run --no-sync python -c "from importlib.metadata import version; print(version('psycode-agent'))"
     if ($LASTEXITCODE -ne 0 -or $Version -notmatch '^\d+\.\d+\.\d+$') { throw 'La version del paquete debe ser X.Y.Z.' }
 
-    $NoticeArgs = @('packaging/windows/collect_notices.py', 'build/windows-notices')
-    if ($TclTkNotices) { $NoticeArgs += $TclTkNotices }
-    & uv run --no-sync python @NoticeArgs
+    & uv run --no-sync python packaging/windows/collect_notices.py build/windows-notices
     if ($LASTEXITCODE -ne 0) { throw 'Falta recopilar avisos del runtime.' }
 
     $BuildWorkspace = Join-Path ([IO.Path]::GetTempPath()) ('psycode-build-' + [Guid]::NewGuid().ToString('N'))
@@ -38,7 +34,7 @@ try {
     $Icon = Join-Path $Root 'packaging\windows\psycode.ico'
     & uv run --no-sync pyinstaller --noconfirm --clean --onedir --windowed --noupx --name PsycodeAgent `
         --specpath $BuildWorkspace --workpath (Join-Path $BuildWorkspace 'work') --distpath (Join-Path $Root 'dist') `
-        --icon $Icon --copy-metadata psycode-agent --collect-data tzdata --collect-data psycode_agent `
+        --icon $Icon --exclude-module tkinter --copy-metadata psycode-agent --collect-data tzdata --collect-data psycode_agent `
         --hidden-import psycode_agent.__main__ `
         --add-data "${Icon}:psycode_agent" packaging/windows/entry.py
     if ($LASTEXITCODE -ne 0) { throw 'Fallo el empaquetado del ejecutable.' }

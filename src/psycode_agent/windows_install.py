@@ -450,6 +450,16 @@ def _background_failure_reports(env_file):
 
 
 def diagnose(env_file):
+    _, lines = _diagnostic_report(env_file)
+    return "\n".join(lines)
+
+
+def diagnostic_sections(env_file):
+    sections, _ = _diagnostic_report(env_file)
+    return sections
+
+
+def _diagnostic_report(env_file):
     with operation(env_file):
         values = read_settings(env_file)
         # La prueba confirma acceso efectivo y cifrado DPAPI con la cuenta actual.
@@ -466,33 +476,55 @@ def diagnose(env_file):
         status = {"Missing": "Sin registrar", "Disabled": "En pausa", "Ready": "En espera",
                   "Queued": "En cola", "Running": "En ejecución"}.get(state, "Indeterminado")
         volume = _volume_state(root)
-        lines = [f"Box registrado: {values.get('BOX_ID') or 'Pendiente'}",
-                 f"Credencial individual: {'Guardada con DPAPI' if values.get('PSYCODE_AGENT_TOKEN') else 'Pendiente'}",
-                 f"Inicio automático: {status}",
-                 "Configuración y datos: directorios privados accesibles, prueba DPAPI correcta.",
-                 f"BitLocker en el volumen de datos: {volume}.",
-                 f"Smile: {'Perfil de colector configurado' if values.get('SMILE_SOURCE') else 'Sin perfil local; solo se requiere en el colector designado'}.",
-                 _audio_status(*microphone_preference(env_file, values))]
+        linked = bool(values.get("PSYCODE_AGENT_TOKEN"))
+        equipment = [
+            f"Box registrado: {values.get('BOX_ID') or 'Pendiente'}",
+            f"Credencial individual: {'Guardada con DPAPI' if linked else 'Pendiente'}",
+            f"Inicio automático: {status}",
+        ]
+        storage = [
+            "Configuración y datos: directorios privados accesibles, prueba DPAPI correcta.",
+            f"BitLocker en el volumen de datos: {volume}.",
+        ]
+        smile = ("Perfil de colector configurado" if values.get("SMILE_SOURCE")
+                 else "Sin perfil local; solo se requiere en el colector designado")
+        microphone = _audio_status(*microphone_preference(env_file, values))
+        lines = [*equipment, *storage, f"Smile: {smile}.", microphone]
+        connection = []
         if not volume.startswith("Protegido"):
-            lines.append("Solicita al administrador que compruebe el volumen de datos con Get-BitLockerVolume desde Windows PowerShell como administrador.")
-        if values.get("PSYCODE_AGENT_TOKEN"):
-            lines.append(f"Disco disponible: {shutil.disk_usage(root).free / 1024**3:.1f} GiB.")
+            advice = ("Solicita al administrador que compruebe el volumen de datos con "
+                      "Get-BitLockerVolume desde Windows PowerShell como administrador.")
+            storage.append(advice)
+            lines.append(advice)
+        if linked:
+            disk = f"Disco disponible: {shutil.disk_usage(root).free / 1024**3:.1f} GiB."
+            storage.append(disk)
+            lines.append(disk)
             try:
                 sample = json.loads((root / "supervisor-status.json").read_text(encoding="utf-8"))
                 age = (datetime.now(timezone.utc) - datetime.fromisoformat(sample["observed_at"])).total_seconds()
                 if state == "Running" and age >= 0 and sample["state"] == "access_disabled":
-                    lines.append("El servidor rechazó el acceso. Comprueba el registro central.")
+                    connection.append("El servidor rechazó el acceso. Comprueba el registro central.")
             except (OSError, ValueError, KeyError, TypeError):
                 pass
-            lines.extend(_background_failure_reports(env_file))
+            connection.extend(_background_failure_reports(env_file))
             try:
                 sample = json.loads((root / "control-status.json").read_text(encoding="utf-8"))
                 phase, code = sample["phase"], sample["code"]
                 if phase in {"connecting", "handshake", "sync", "ready", "application",
                              "storage", "disconnected", "access_disabled"}:
                     detail = f" ({code})" if isinstance(code, str) and code.isascii() and code.isidentifier() and code.isupper() else ""
-                    lines.append(f"Último estado del control WSS: {phase}{detail}.")
+                    connection.append(f"Último estado del control WSS: {phase}{detail}.")
             except (OSError, ValueError, KeyError, TypeError):
                 pass
-            lines.append("Control central: comprueba la conexión actual en Gestión de PCs.")
-        return "\n".join(lines)
+            connection.append("Control central: comprueba la conexión actual en Gestión de PCs.")
+        lines.extend(connection)
+        sections = [
+            ("Equipo e inicio automático", equipment),
+            ("Micrófono", [microphone]),
+            ("Protección y almacenamiento", storage),
+            ("Smile", [f"{smile}."]),
+        ]
+        if connection:
+            sections.append(("Conexión y actividad", connection))
+        return sections, lines

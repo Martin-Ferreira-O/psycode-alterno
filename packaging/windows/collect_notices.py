@@ -4,6 +4,7 @@ from importlib.metadata import distribution
 from pathlib import Path
 import shutil
 import sys
+from urllib.request import urlopen
 
 # Paquetes importados en ejecución, incluidos los datos TLS y de husos horarios.
 RUNTIME_PACKAGES = (
@@ -13,9 +14,11 @@ RUNTIME_PACKAGES = (
 )
 
 
-def collect(output, tcl_tk_notices=None):
+def collect(output):
     output.mkdir(parents=True, exist_ok=True)
-    manifest = [f"CPython {sys.version.split()[0]}", "Tcl/Tk"]
+    for obsolete in ("tcl-license.terms", "tk-license.terms"):
+        (output / obsolete).unlink(missing_ok=True)
+    manifest = [f"CPython {sys.version.split()[0]}"]
     for name in RUNTIME_PACKAGES:
         package = distribution(name)
         manifest.append(f"{name} {package.version}")
@@ -40,16 +43,36 @@ def collect(output, tcl_tk_notices=None):
         raise SystemExit("Usa una distribucion de CPython que incluya su archivo LICENSE.")
     shutil.copyfile(python_license, output / "CPython.txt")
 
-    for library in ("tcl", "tk"):
-        if tcl_tk_notices:
-            source = tcl_tk_notices / f"{library}-license.terms"
-        else:
-            source = next((python_home / "tcl").glob(f"{library}[0-9]*/license.terms"), None)
-        if not source or not source.is_file():
-            raise SystemExit("Indica -TclTkNotices con tcl-license.terms y tk-license.terms del runtime instalado.")
-        shutil.copyfile(source, output / f"{library}-license.terms")
+    manifest.extend(collect_qt(output))
     (output / "componentes.txt").write_text("\n".join(manifest) + "\n", encoding="utf-8")
 
 
+def collect_qt(output):
+    from PySide6.QtCore import qVersion
+
+    qt = qVersion()
+    pyside = distribution("PySide6-Essentials").version
+    shiboken = distribution("shiboken6").version
+    notices = output / "Qt"
+    notices.mkdir(exist_ok=True)
+    for license_file in ("GPL-3.0-only.txt", "LGPL-3.0-only.txt"):
+        url = f"https://raw.githubusercontent.com/qt/qtbase/v{qt}/LICENSES/{license_file}"
+        with urlopen(url, timeout=30) as response:
+            (notices / license_file).write_bytes(response.read())
+    minor = ".".join(qt.split(".")[:2])
+    (notices / "FUENTES.txt").write_text(
+        f"Qt {qt}, PySide6 Essentials {pyside} y Shiboken6 {shiboken} (LGPL v3).\n"
+        "Las bibliotecas dinámicas se instalan por separado en _internal y admiten "
+        "reemplazo por versiones compatibles.\n\n"
+        f"Código fuente de Qt {qt}:\n"
+        f"https://download.qt.io/official_releases/qt/{minor}/{qt}/submodules/\n\n"
+        f"Código fuente de PySide6 y Shiboken6 {pyside}:\n"
+        f"https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-{pyside}-src/\n\n"
+        f"Avisos de terceros de Qt:\nhttps://doc.qt.io/qt-{minor}/licenses-used-in-qt.html\n",
+        encoding="utf-8",
+    )
+    return [f"Qt {qt}", f"PySide6 Essentials {pyside}", f"Shiboken6 {shiboken}"]
+
+
 if __name__ == "__main__":
-    collect(Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else None)
+    collect(Path(sys.argv[1]))

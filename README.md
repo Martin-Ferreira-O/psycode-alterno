@@ -2,6 +2,8 @@
 
 Agente local instalado en las computadoras de las salas de psicología. El mismo programa se configura para cada sala (`box-N`): recibe órdenes del servidor central, controla la captura de audio y envía los fragmentos. El equipo designado como colector obtiene también la agenda de Smile desde la red institucional.
 
+[Configurar en Windows](#instalación-en-una-sala) · [Configuración por CLI](#instalación-por-cli) · [Desarrollo y pruebas](#desarrollo-y-pruebas)
+
 | Nombre | Uso |
 |---|---|
 | Psycode Agents | Proyecto del agente de las salas. |
@@ -25,7 +27,7 @@ El paquete funciona sin Django, una base de datos central, claves de proveedores
 
 ## Requisitos
 
-- Python **3.12 o 3.13** y [uv](https://docs.astral.sh/uv/).
+- Para la CLI y el desarrollo, Python **3.12 o 3.13** y [uv](https://docs.astral.sh/uv/).
 - Micrófono local accesible para la cuenta que ejecuta el agente. Consulta la [guía de captura](docs/CAPTURA-LOCAL.md).
 - Servidor central con soporte de `/ws/v1/agents`, credencial de máquina y reloj sincronizado.
 - Solo para el colector Smile: extra Python `smile` y acceso a la red y cuenta de Smile.
@@ -57,10 +59,57 @@ de la duración del WAV.
 
 ## Instalación en una sala
 
-En Windows, usa el [instalador con asistente](docs/INSTALACION-WINDOWS.md).
-El procedimiento siguiente corresponde a la CLI y al desarrollo.
+Ejecuta `PsycodeAgent-Setup-<versión>-x64.exe` con la cuenta operadora de Windows y abre
+**Psycode Agent** desde Inicio. Si Windows pide autorización al registrar el inicio
+automático, confírmala desde la misma cuenta. [Guía del instalador de Windows](docs/INSTALACION-WINDOWS.md).
 
-Para nuevas altas por CLI, usar [vinculación con código temporal](docs/VINCULACION.md). El agente guarda la identidad y la credencial que asigna el servidor. En Windows, abre **Soporte → Cambiar micrófono** y elige la cámara del box. La selección se guarda en SQLite en ese PC y se aplica al reiniciar. Si el micrófono fijado falta, el agente rechaza el inicio de captura.
+Las capturas de esta guía muestran un servidor y un equipo de ejemplo.
+
+### 1. Vincula el PC con su box
+
+Genera un código temporal para la sala en **Gestión de PCs**. En **Vinculación**,
+escribe la dirección HTTPS de Psycode y el código de cinco caracteres. Pulsa
+**Vincular e iniciar**. Si un canje anterior quedó interrumpido, usa
+**Recuperar vinculación**.
+
+![Vinculación con los campos Servidor HTTPS y Código temporal y el botón Vincular e iniciar](docs/imagenes/asistente/vinculacion.png)
+
+Cuando aparezca **Vinculado localmente**, comprueba que el box asignado sea el de
+la sala y pulsa **Abrir Soporte**.
+
+### 2. Selecciona el micrófono de la sala
+
+En **Soporte**, pulsa **Cambiar micrófono** y selecciona la entrada de la cámara
+del box. También puedes elegir **Predeterminado de Windows**. Pulsa
+**Guardar micrófono** para aplicar la selección. Si cambiaste la entrada, el
+asistente reinicia el agente de forma coordinada. El ajuste se conserva en el PC.
+
+![Soporte con las acciones de diagnóstico, audio, inicio automático y desvinculación](docs/imagenes/asistente/soporte.png)
+
+![Diálogo Micrófono de la sala con Cámara USB seleccionada y el botón Guardar micrófono](docs/imagenes/asistente/microfono.png)
+
+En el equipo designado como colector, usa **Importar perfil Smile**, elige el
+archivo privado de la cuenta e introduce la fuente asignada en Psycode.
+[Configuración de Smile en Windows](docs/INSTALACION-WINDOWS.md#ajustar-audio-o-smile-desde-soporte).
+
+### 3. Comprueba el estado del agente
+
+Pulsa **Ejecutar diagnóstico**. Revisa el box, el inicio automático, el micrófono
+y el último estado del control WSS. Confirma en **Gestión de PCs** que el box
+aparece conectado. Si el servidor admite la prueba, **Probar conexión con audio**
+permite enviar un clip incluido de cualquiera de los dos escenarios.
+
+![Diagnóstico con tarjetas de equipo, micrófono, protección y almacenamiento, Smile y conexión](docs/imagenes/asistente/diagnostico.png)
+
+Usa **Guardar e iniciar** para reanudar el inicio automático tras **Pausar agente**.
+Para renovar la credencial, elige **Soporte → Desvincular** y confirma. El
+agente conserva los datos pendientes y vuelve a **Vinculación**. Genera un nuevo
+código para el mismo box y servidor.
+
+## Instalación por CLI
+
+Para nuevas altas, usa la [vinculación por CLI con código temporal](docs/VINCULACION.md).
+El agente guarda la identidad y la credencial que asigna el servidor.
 
 Desde la raíz de este repositorio:
 
@@ -247,6 +296,9 @@ uv sync --locked --no-editable --extra smile
 uv run --no-sync pytest -q
 uv run --no-sync psycode-agent --help
 ```
+
+Para ejecutar las pruebas del asistente de Windows con un perfil simulado,
+añade `--extra desktop` al comando de sincronización.
 
 **Con `--no-editable`, ejecutar `uv sync --locked --no-editable --extra smile --reinstall-package psycode-agent` después de editar `src/` y antes de probar.** Repetir solamente `uv sync` puede conservar la instalación anterior por su caché. `uv run --no-sync` usa el paquete instalado; por sí solo no incorpora cambios del código fuente. Esta instalación evita problemas observados con archivos `.pth` ocultos en algunos entornos macOS. En un entorno editable compatible puede usarse `uv sync --locked --extra smile`.
 

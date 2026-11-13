@@ -25,34 +25,18 @@ def main():
     from psycode_agent.__main__ import main as cli_main
     from psycode_agent.settings_file import protected_config, read_settings
     from psycode_agent.smile_scraper import main as smile_main
-    from psycode_agent.windows_assistant import create_window, launch
     from psycode_agent.windows_install import installed_config, maintenance, stage_profile, stop_for_update
 
     # Restaurar la búsqueda de DLL de Windows para PowerShell.
     if not ctypes.windll.kernel32.SetDllDirectoryW(None):
         raise ctypes.WinError()
     if not arguments:
+        from psycode_agent.windows_assistant import launch
+
         launch(installed_config())
     elif arguments == ["self-check-ui"]:
-        from tkinter import ttk
-
-        window = create_window(installed_config())
-        try:
-            window.update()
-            assert window.winfo_viewable() and window.title().endswith(version("psycode-agent"))
-            widgets = [window]
-            for widget in widgets:
-                widgets.extend(widget.winfo_children())
-            test_button, = (widget for widget in widgets if isinstance(widget, ttk.Menubutton)
-                            and widget.cget("text") == "Probar conexión con audio")
-            menu = window.nametowidget(test_button.cget("menu"))
-            assert [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)] == [
-                "Sin alerta esperada", "Con alerta esperada",
-            ]
-        finally:
-            window.destroy()
+        check_ui()
     elif arguments == ["self-check"]:
-        import tkinter as tk
         from zoneinfo import ZoneInfo
         from importlib.util import find_spec
 
@@ -62,7 +46,6 @@ def main():
         assert find_spec("_psycode_update_token") is None, "Se empaquetó el módulo de credenciales antiguo."
         version("psycode-agent")
         ZoneInfo("America/Santiago")
-        tk.Tcl().eval("info patchlevel")
         for scenario in SCENARIOS:
             assert load_demo_audio(scenario)
         assert microphone_status()["state"] != "MICROPHONE_UNAVAILABLE"
@@ -91,6 +74,34 @@ def main():
     else:
         cli_main()
     return 0
+
+
+def check_ui():
+    from tempfile import TemporaryDirectory
+    from PySide6.QtWidgets import QPushButton
+
+    from psycode_agent.windows_assistant import create_window
+    from psycode_agent.windows_ui import application
+
+    app = application()
+    with TemporaryDirectory() as directory:
+        config = Path(directory) / "synthetic.env"
+        config.write_text("BOX_ID=box-3\nPSYCODE_AGENT_TOKEN=synthetic\n", encoding="utf-8")
+        window = create_window(config)
+        try:
+            window.show()
+            app.processEvents()
+            assert window.isVisible() and window.windowTitle().endswith(version("psycode-agent"))
+            assert window.pairing_nav.isChecked() and app.platformName() == "windows"
+            window.support_nav.click()
+            assert window.support_nav.isChecked()
+            audio = window.findChild(QPushButton, "audioMenu")
+            assert audio.isVisible() and audio.isEnabled()
+            assert [action.text() for action in audio.menu().actions()] == [
+                "Sin alerta esperada", "Con alerta esperada",
+            ]
+        finally:
+            window.close()
 
 
 if __name__ == "__main__":

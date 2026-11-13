@@ -3,8 +3,6 @@ import hashlib
 import io
 import json
 from pathlib import Path
-from queue import Queue
-import sys
 import shutil
 from threading import Event
 from types import SimpleNamespace
@@ -34,83 +32,6 @@ def test_only_the_selected_clip_is_read_and_corrupt_audio_is_reported(tmp_path, 
     (tmp_path / "alerta.ogg").write_bytes(b"invalid")
     with pytest.raises(audio_test.AudioTestError, match="dañado"):
         audio_test.load_demo_audio("alerta")
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="Asistente Tk de Windows")
-def test_audio_menu_starts_the_selected_demo_without_a_file_dialog(tmp_path, monkeypatch):
-    from tkinter import filedialog, ttk
-
-    from psycode_agent import windows_assistant
-
-    env_file = tmp_path / "agent.env"
-    selections = Queue()
-    monkeypatch.setattr(windows_assistant, "read_settings",
-                        lambda _: {"BOX_ID": "box-3", "PSYCODE_AGENT_TOKEN": "synthetic"})
-    monkeypatch.setattr(windows_assistant, "show_audio_player",
-                        lambda parent, config, scenario: selections.put((config, scenario)))
-    monkeypatch.setattr(filedialog, "askopenfilename", lambda **_: pytest.fail("Se abrió un selector de archivos"))
-    window = windows_assistant.create_window(env_file)
-    try:
-        widgets = [window]
-        for widget in widgets:
-            widgets.extend(widget.winfo_children())
-        button, = (widget for widget in widgets if isinstance(widget, ttk.Menubutton))
-        menu = window.nametowidget(button.cget("menu"))
-        for index, scenario in enumerate(audio_test.SCENARIOS):
-            menu.invoke(index)
-            assert selections.get(timeout=3) == (env_file, scenario)
-            assert button.instate(["!disabled"])
-    finally:
-        window.destroy()
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="Asistente Tk de Windows")
-def test_windows_player_jumps_to_marker_and_stops(tmp_path, monkeypatch):
-    import tkinter as tk
-    from tkinter import ttk
-
-    from psycode_agent import windows_demo_player
-
-    started, stopped = Queue(), Queue()
-    root = tk.Tk()
-    actions = []
-
-    def run(env_file, scenario, position, stop, report, on_playback):
-        started.put(position)
-        assert stop.wait(4)
-        stopped.put(position)
-        return "Prueba detenida"
-
-    def exercise():
-        dialog, = root.winfo_children()
-        widgets = [dialog]
-        for widget in widgets:
-            widgets.extend(widget.winfo_children())
-        buttons = {widget.cget("text"): widget for widget in widgets if isinstance(widget, ttk.Button)}
-        try:
-            actions.append(started.get(timeout=1))
-            buttons["07:00 · Expresión de malestar e ideación"].invoke()
-            dialog.after(250, lambda: finish(dialog, buttons["Parar"]))
-        except Exception as exc:
-            actions.append(exc)
-            dialog.destroy()
-
-    def finish(dialog, button):
-        try:
-            actions.extend((stopped.get(timeout=1), started.get(timeout=1)))
-            button.invoke()
-            actions.append(stopped.get(timeout=1))
-        except Exception as exc:
-            actions.append(exc)
-        dialog.after(200, dialog.destroy)
-
-    monkeypatch.setattr(windows_demo_player, "run_audio_test", run)
-    try:
-        root.after(100, exercise)
-        windows_demo_player.show_audio_player(root, tmp_path / "agent.env", "alerta")
-        assert actions == [0, 0, 420, 420]
-    finally:
-        root.destroy()
 
 
 @pytest.mark.parametrize("samples, counts", [

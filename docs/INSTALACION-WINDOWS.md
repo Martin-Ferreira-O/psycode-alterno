@@ -35,7 +35,8 @@ administrador debe verificarlo antes de usar datos reales. Consulta
    **Vincular e iniciar**. El servidor asigna el box y la clave individual,
    que el asistente guarda con DPAPI antes de confirmar su activación. Una vez
    vinculado, el asistente muestra el box y el servidor configurado. Puedes
-   cerrar la ventana cuando termine el inicio en segundo plano.
+   cerrar la ventana cuando termine el inicio en segundo plano o pulsar
+   **Abrir Soporte** para administrar el equipo.
    [Contrato de vinculación](../contracts/pc-installation-v2.schema.json).
 3. Abre **Soporte → Cambiar micrófono**, selecciona el micrófono de la cámara
    del box y confirma. Usa **Predeterminado de Windows** si quieres seguir
@@ -50,13 +51,19 @@ una credencial guardada. Comprueba la conexión efectiva en **Gestión de PCs**.
 El diagnóstico evita una segunda conexión de control para conservar la sesión
 vigente.
 
-Para renovar la vinculación desde el asistente, pulsa **Desvincular**. El agente
+Para renovar la vinculación desde el asistente, abre **Soporte → Desvincular**. El agente
 se detiene de forma coordinada, se desactiva el inicio automático y se retira
 la credencial de este PC. Los datos pendientes se conservan. Usa un código
 nuevo para el mismo box y servidor. El administrador gestiona la revocación
 de credenciales en **Gestión de PCs**. Si el equipo debe cambiar de box o
 servidor, coordina con soporte la migración de la identidad y sus pendientes.
 Si cambia la IP del VPS, conserva el nombre HTTPS mediante DNS.
+
+En **Soporte → Ejecutar diagnóstico**, el informe se organiza en tarjetas de
+equipo e inicio automático, micrófono, protección y almacenamiento, Smile,
+y conexión y actividad. Las acciones de administración aparecen al completar
+la vinculación. Antes de vincular, puedes ejecutar el diagnóstico o importar
+una instalación anterior si todavía no hay un perfil local.
 
 ## Ajustar audio o Smile desde Soporte
 
@@ -112,7 +119,7 @@ del perfil protegido para consultar a Psycode. El administrador puede revocar
 esa credencial desde Gestión de PCs.
 
 Al abrir el asistente se busca una versión posterior en segundo plano. Si
-aparece **Nueva actualización**, elige **Sí** para descargar y verificar el
+aparece **Nueva actualización**, elige **Actualizar** para descargar y verificar el
 tamaño y SHA-256 antes de ejecutar el instalador. El instalador vuelve a abrir
 el asistente y conserva el perfil, los journals, los ACK y los WAV pendientes.
 Si hay una captura en curso o se está atendiendo una orden, aplaza el reemplazo.
@@ -197,18 +204,17 @@ incorporada y revoca ese token en GitHub si sigue vigente.
 
 ### Compilación local
 
-Se requiere Windows x64, CPython 3.12 o 3.13 x64 con Tcl/Tk, uv e Inno Setup
+Se requiere Windows x64, CPython 3.12 o 3.13 x64, uv e Inno Setup
 6.5 o posterior. Ejecuta desde la raíz del repositorio.
 
 ```powershell
 .\scripts\build-windows.ps1 -Python 'C:\Ruta\Python312\python.exe' -Iscc 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
 ```
 
-El script reinstala el paquete con el lock, prueba el agente, reúne los avisos,
-empaqueta el ejecutable y verifica Tcl, husos horarios, Smile, la detección de micrófonos y la decodificación de los clips.
-Escribe el instalador y su SHA-256 en `dist`. Si Python carece de los avisos
-Tcl/Tk, indica con `-TclTkNotices` la carpeta con `tcl-license.terms` y
-`tk-license.terms` de las versiones incluidas.
+El script instala el extra `desktop` con PySide6 Essentials, prueba el agente,
+reúne los avisos y empaqueta el ejecutable. Verifica que Qt abra el asistente,
+además de comprobar los husos horarios, Smile, la detección de micrófonos y
+la decodificación de los clips. Escribe el instalador y su SHA-256 en `dist`.
 
 ## Validación de aceptación en Windows
 

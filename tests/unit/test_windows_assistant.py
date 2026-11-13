@@ -1,44 +1,55 @@
+from queue import Empty, Queue
 from time import monotonic, sleep
 from unittest.mock import Mock
 
 import pytest
 
-from psycode_agent import windows_assistant
+
+@pytest.fixture
+def app(monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6.QtWidgets")
+    from psycode_agent.windows_ui import application
+
+    return application()
 
 
 @pytest.fixture
-def window(monkeypatch):
-    tk = pytest.importorskip("tkinter")
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"Tk requiere una sesión gráfica: {exc}")
-    monkeypatch.setattr(tk, "Tk", lambda: root)
-    try:
-        yield root
-    finally:
-        root.destroy()
+def window(app, tmp_path):
+    from psycode_agent.windows_assistant import create_window
+
+    windows = []
+
+    def create(**kwargs):
+        view = create_window(tmp_path / "agent.dpapi", **kwargs)
+        windows.append(view)
+        view.show()
+        app.processEvents()
+        return view
+
+    yield create
+    for view in windows:
+        view.close()
 
 
-def wait_for(window, condition):
+def wait_for(app, condition):
     deadline = monotonic() + 3
     while monotonic() < deadline:
-        window.update()
+        app.processEvents()
         if condition():
             return
         sleep(0.01)
     pytest.fail("El asistente no mostró el estado esperado.")
 
 
-def widgets_in(window):
-    widgets = [window]
-    for widget in widgets:
-        widgets.extend(widget.winfo_children())
-    return widgets
+def visible_buttons(view):
+    from PySide6.QtWidgets import QPushButton
+
+    return {button.text(): button for button in view.findChildren(QPushButton) if button.isVisible()}
 
 
-def test_assistant_only_shows_pairing_fields_after_unlinking(tmp_path, monkeypatch, window):
-    from tkinter import messagebox, ttk
+def test_assistant_returns_to_pairing_after_unlinking(tmp_path, monkeypatch, app, window):
+    from psycode_agent import windows_assistant
 
     env_file = tmp_path / "agent.dpapi"
     server = "https://psycode.example.test"
@@ -56,41 +67,96 @@ def test_assistant_only_shows_pairing_fields_after_unlinking(tmp_path, monkeypat
             settings["PSYCODE_AGENT_TOKEN"] = "new-token"
         return "Agente iniciado."
 
-    monkeypatch.setattr(messagebox, "askokcancel", lambda *_, **__: True)
+    monkeypatch.setattr(windows_assistant.AssistantWindow, "_confirm", lambda *_, **__: True)
     monkeypatch.setattr(windows_assistant, "read_settings", lambda _: settings.copy())
     monkeypatch.setattr(windows_assistant, "unlink", disconnect)
     start = Mock(side_effect=apply)
     monkeypatch.setattr(windows_assistant, "apply", start)
+    view = window()
 
-    def visible(kind):
-        return [widget for widget in widgets_in(window) if isinstance(widget, kind) and widget.winfo_viewable()]
-
-    def buttons():
-        return {widget.cget("text"): widget for widget in visible(ttk.Button)}
-
-    windows_assistant.create_window(env_file)
-    window.update()
-    assert not visible(ttk.Entry)
-    assert set(buttons()) == {"Guardar e iniciar", "Desvincular"}
-    buttons()["Guardar e iniciar"].invoke()
-    wait_for(window, lambda: buttons()["Desvincular"].instate(["!disabled"]))
+    assert view.pairing_nav.isChecked()
+    assert not view.code.isVisible()
+    assert "Desvincular" not in visible_buttons(view)
+    visible_buttons(view)["Abrir Soporte"].click()
+    assert set(visible_buttons(view)) >= {
+        "Guardar e iniciar", "Pausar agente", "Cambiar micrófono", "Probar conexión con audio",
+        "Importar perfil Smile", "Ejecutar diagnóstico", "Desvincular",
+    }
+    assert "Importar instalación anterior" not in visible_buttons(view)
+    visible_buttons(view)["Guardar e iniciar"].click()
+    wait_for(app, lambda: not view.busy)
     start.assert_called_once_with(env_file)
 
-    buttons()["Desvincular"].invoke()
-    wait_for(window, lambda: "Vincular e iniciar" in buttons())
-    assert set(buttons()) == {"Vincular e iniciar"}
-    server_entry, code_entry = visible(ttk.Entry)
-    assert server_entry.get() == server and server_entry.instate(["readonly"])
-    assert code_entry.get() == ""
-    code_entry.insert(0, "ABCDE")
-    buttons()["Vincular e iniciar"].invoke()
-    wait_for(window, lambda: "Desvincular" in buttons())
+    visible_buttons(view)["Desvincular"].click()
+    wait_for(app, lambda: view.code.isVisible() and not view.busy)
+    assert view.pairing_nav.isChecked()
+    assert view.server.text() == server and view.server.isReadOnly()
+    assert view.code.text() == ""
+    view.support_nav.click()
+    assert set(visible_buttons(view)) == {"Vinculación", "Soporte", "Ejecutar diagnóstico"}
+    view.pairing_nav.click()
+    view.code.setText("ABCDE")
+    visible_buttons(view)["Vincular e iniciar"].click()
+    wait_for(app, lambda: "Abrir Soporte" in visible_buttons(view))
     start.assert_called_with(env_file, server, "ABCDE")
-    assert not visible(ttk.Entry)
+    assert not view.code.isVisible()
 
 
-def test_assistant_selects_and_saves_windows_endpoint(tmp_path, monkeypatch, window):
-    from tkinter import simpledialog, ttk
+def test_recovery_hides_actions_that_require_a_link(tmp_path, monkeypatch, app, window):
+    from psycode_agent import windows_assistant
+
+    settings = {"BOX_ID": "box-3", "PSYCODE_AGENT_TOKEN": "synthetic"}
+    recovery = tmp_path / ".agent.dpapi.installation.json"
+    recovery.touch()
+    monkeypatch.setattr(windows_assistant, "read_settings", lambda _: settings)
+
+    def recover(_, *, recover):
+        assert recover
+        recovery.unlink()
+        return "Agente iniciado."
+
+    monkeypatch.setattr(windows_assistant, "apply", recover)
+    check = Mock(return_value=None)
+    monkeypatch.setattr(windows_assistant, "check_for_update", check)
+    view = window(on_update=Mock())
+    assert "Recuperar vinculación" in visible_buttons(view)
+    assert not view.code.isVisible()
+    view.support_nav.click()
+    assert set(visible_buttons(view)) == {"Vinculación", "Soporte", "Ejecutar diagnóstico"}
+    check.assert_not_called()
+    view.pairing_nav.click()
+    visible_buttons(view)["Recuperar vinculación"].click()
+    wait_for(app, lambda: "Abrir Soporte" in visible_buttons(view))
+    view.support_nav.click()
+    assert visible_buttons(view)["Buscar actualización"].isEnabled()
+
+
+def test_fresh_install_shows_legacy_import_and_diagnostic_cards(monkeypatch, app, window):
+    from PySide6.QtWidgets import QFrame, QLabel
+
+    from psycode_agent import windows_assistant
+
+    monkeypatch.setattr(windows_assistant, "read_settings", lambda _: {})
+    report = [("Micrófono", ["Micrófono detectado: Cámara USB."]), ("Smile", ["Sin perfil local."])]
+    monkeypatch.setattr(windows_assistant, "diagnostic_sections", Mock(return_value=report))
+    view = window()
+    assert view.code.isVisible() and not view.server.isReadOnly()
+    view.support_nav.click()
+    assert set(visible_buttons(view)) == {
+        "Vinculación", "Soporte", "Ejecutar diagnóstico", "Importar instalación anterior",
+    }
+    visible_buttons(view)["Ejecutar diagnóstico"].click()
+    wait_for(app, lambda: view.diagnostic_grid.count() == 2)
+    cards = view.findChildren(QFrame, "detailCard")
+    assert [[item.text() for item in card.findChildren(QLabel)] for card in cards] == [
+        ["Micrófono", "Micrófono detectado: Cámara USB."], ["Smile", "Sin perfil local."],
+    ]
+
+
+def test_assistant_selects_and_saves_windows_endpoint(tmp_path, monkeypatch, app, window):
+    from PySide6.QtWidgets import QComboBox, QDialog
+
+    from psycode_agent import windows_assistant
 
     env_file = tmp_path / "agent.dpapi"
     settings = {"BOX_ID": "box-3", "PSYCODE_AGENT_TOKEN": "synthetic", "AUDIO_INPUT": "Cámara USB"}
@@ -104,24 +170,231 @@ def test_assistant_selects_and_saves_windows_endpoint(tmp_path, monkeypatch, win
     apply = Mock(return_value="Micrófono guardado.")
     monkeypatch.setattr(windows_assistant, "apply", apply)
 
-    class TestDialog:
-        def __init__(self, parent, *, title):
-            frame = ttk.Frame(parent)
-            combo = self.body(frame)
-            assert combo.cget("values") == ("Predeterminado de Windows", "Cámara USB (entrada 2)",
-                                             "Cámara USB (entrada 5)")
-            assert combo.current() == -1
-            combo.current(2)
-            assert self.validate()
-            self.apply()
-            frame.destroy()
+    def choose(dialog):
+        combo = dialog.findChild(QComboBox)
+        assert [combo.itemText(i) for i in range(combo.count())] == [
+            "Predeterminado de Windows", "Cámara USB (entrada 2)", "Cámara USB (entrada 5)",
+        ]
+        assert combo.currentIndex() == -1
+        combo.setCurrentIndex(2)
+        return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr(simpledialog, "Dialog", TestDialog)
-    windows_assistant.create_window(env_file)
-    notebook, = (widget for widget in widgets_in(window) if isinstance(widget, ttk.Notebook))
-    notebook.select(1)
-    button, = (widget for widget in widgets_in(window) if isinstance(widget, ttk.Button)
-               and widget.cget("text") == "Cambiar micrófono")
-    button.invoke()
-    wait_for(window, lambda: apply.called and button.instate(["!disabled"]))
+    monkeypatch.setattr(QDialog, "exec", choose)
+    view = window()
+    view.support_nav.click()
+    visible_buttons(view)["Cambiar micrófono"].click()
+    wait_for(app, lambda: apply.called and not view.busy)
     apply.assert_called_once_with(env_file, audio_input="Cámara USB", audio_input_id="room-camera")
+
+
+def test_audio_menu_starts_each_demo_without_a_file_dialog(tmp_path, monkeypatch, window):
+    from PySide6.QtWidgets import QFileDialog
+
+    from psycode_agent import audio_test, windows_assistant
+
+    monkeypatch.setattr(windows_assistant, "read_settings",
+                        lambda _: {"BOX_ID": "box-3", "PSYCODE_AGENT_TOKEN": "synthetic"})
+    player = Mock()
+    monkeypatch.setattr(windows_assistant, "show_audio_player", player)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: pytest.fail("Se abrió un selector de archivos"))
+    view = window()
+    view.support_nav.click()
+    button = visible_buttons(view)["Probar conexión con audio"]
+    for action, scenario in zip(button.menu().actions(), audio_test.SCENARIOS, strict=True):
+        action.trigger()
+        player.assert_called_with(view, tmp_path / "agent.dpapi", scenario)
+        assert button.isEnabled()
+
+
+def test_player_jumps_to_marker_and_stops(tmp_path, monkeypatch, app):
+    from psycode_agent import windows_demo_player
+
+    started, stopped = Queue(), Queue()
+
+    def run(env_file, scenario, position, stop, report, on_playback):
+        started.put(position)
+        if stop.wait(4):
+            stopped.put(position)
+        return "Prueba detenida"
+
+    def receive(queue):
+        wait_for(app, lambda: not queue.empty())
+        try:
+            return queue.get_nowait()
+        except Empty:
+            pytest.fail("No se recibió el evento de audio.")
+
+    monkeypatch.setattr(windows_demo_player, "run_audio_test", run)
+    player = windows_demo_player.AudioPlayer(None, tmp_path / "agent.dpapi", "alerta")
+    player.resize(480, 450)
+    player.show()
+    try:
+        assert receive(started) == 0
+        buttons = visible_buttons(player)
+        marker = buttons["07:00 · Expresión de malestar e ideación"]
+        assert marker.y() > buttons["00:51 · Inicio de la consulta"].y()
+        marker.click()
+        assert receive(stopped) == 0
+        assert receive(started) == 420
+        visible_buttons(player)["Parar"].click()
+        assert receive(stopped) == 420
+        wait_for(app, lambda: "Reproducir" in visible_buttons(player))
+        assert player.report.toPlainText() == "Prueba detenida"
+        visible_buttons(player)["Reproducir"].click()
+        assert receive(started) == 420
+        visible_buttons(player)["Cerrar"].click()
+        assert receive(stopped) == 420
+        wait_for(app, lambda: not player.isVisible())
+    finally:
+        player.reject()
+
+
+def test_pairing_explains_empty_fields_without_starting_an_operation(monkeypatch, window):
+    from psycode_agent import windows_assistant
+
+    monkeypatch.setattr(windows_assistant, "read_settings", lambda _: {})
+    apply = Mock()
+    monkeypatch.setattr(windows_assistant, "apply", apply)
+    view = window()
+    link = visible_buttons(view)["Vincular e iniciar"]
+
+    link.click()
+    assert "dirección HTTPS" in view.feedback.text()
+    view.server.setText("https://psycode.example.test")
+    link.click()
+    assert "código temporal" in view.feedback.text()
+    apply.assert_not_called()
+
+
+def test_support_keeps_diagnostic_and_maintenance_controls_inside_narrow_window(monkeypatch, app, window):
+    from PySide6.QtCore import QRect
+    from PySide6.QtWidgets import QFrame
+
+    from psycode_agent import windows_assistant
+
+    monkeypatch.setattr(windows_assistant, "read_settings",
+                        lambda _: {"BOX_ID": "box-3", "PSYCODE_AGENT_TOKEN": "synthetic"})
+    monkeypatch.setattr(windows_assistant, "diagnostic_sections", lambda _: [
+        ("Equipo e inicio automático", ["Inicio automático: En ejecución"]),
+        ("Protección y almacenamiento", ["Configuración y datos: directorios privados accesibles."]),
+        ("Micrófono", ["MICROPHONE_WITH_A_LONG_IDENTIFIER_" * 10]),
+    ])
+    view = window()
+    view.support_nav.click()
+    visible_buttons(view)["Ejecutar diagnóstico"].click()
+    wait_for(app, lambda: not view.busy)
+    cards = view.findChildren(QFrame, "detailCard")
+    for width, columns in ((960, 2), (510, 1), (820, 2), (639, 1)):
+        view.resize(width, 400)
+        app.processEvents()
+        app.processEvents()
+        assert len({card.x() for card in cards}) == columns
+        assert len({card.x() for card in view.tool_cards}) == columns
+        assert view.support_page.horizontalScrollBar().maximum() == 0
+        viewport = view.support_page.viewport()
+        for button in visible_buttons(view).values():
+            if view.support_page.isAncestorOf(button):
+                view.support_page.ensureWidgetVisible(button)
+                assert viewport.rect().contains(QRect(button.mapTo(viewport, button.rect().topLeft()), button.size()))
+
+
+def test_long_microphone_names_fit_and_unchanged_selection_gets_feedback(monkeypatch, app, window):
+    from PySide6.QtCore import QTimer, Qt
+    from PySide6.QtWidgets import QApplication, QComboBox, QPushButton
+
+    from psycode_agent import windows_assistant
+
+    name = "Entrada de audio USB " * 30
+    monkeypatch.setattr(windows_assistant, "read_settings",
+                        lambda _: {"BOX_ID": "box-3", "PSYCODE_AGENT_TOKEN": "synthetic"})
+    monkeypatch.setattr(windows_assistant, "microphone_preference", lambda *_: (name, "synthetic-endpoint"))
+    monkeypatch.setattr(windows_assistant, "microphone_status", lambda *_args, **_kwargs: {
+        "state": "ready", "selected": name,
+        "devices": [{"name": name, "endpoint_id": "synthetic-endpoint"}],
+    })
+    apply = Mock()
+    monkeypatch.setattr(windows_assistant, "apply", apply)
+    view = window()
+    view.support_nav.click()
+    result = {}
+
+    def accept_dialog():
+        dialog = QApplication.activeModalWidget()
+        if dialog is None:
+            if view.busy:
+                QTimer.singleShot(10, accept_dialog)
+            return
+        combo = dialog.findChild(QComboBox)
+        result["width"] = dialog.minimumSizeHint().width()
+        result["tooltip"] = combo.currentData(Qt.ItemDataRole.ToolTipRole)
+        next(button for button in dialog.findChildren(QPushButton) if button.text() == "Guardar micrófono").click()
+
+    visible_buttons(view)["Cambiar micrófono"].click()
+    QTimer.singleShot(0, accept_dialog)
+    wait_for(app, lambda: "ya está configurada" in view.feedback.text())
+    assert result["width"] < 450 and result["tooltip"] == name
+    apply.assert_not_called()
+
+
+def test_support_pause_smile_and_update_actions(monkeypatch, tmp_path, app, window):
+    from PySide6.QtWidgets import QFileDialog, QInputDialog
+
+    from psycode_agent import windows_assistant
+
+    monkeypatch.setattr(windows_assistant, "read_settings",
+                        lambda _: {"BOX_ID": "box-3", "PSYCODE_AGENT_TOKEN": "synthetic"})
+    monkeypatch.setattr(windows_assistant.AssistantWindow, "_confirm", lambda *_, **__: True)
+    maintenance = Mock()
+    configure_smile = Mock(return_value="Perfil Smile importado.")
+    check = Mock(return_value=None)
+    monkeypatch.setattr(windows_assistant, "maintenance", maintenance)
+    monkeypatch.setattr(windows_assistant, "configure_smile", configure_smile)
+    monkeypatch.setattr(windows_assistant, "check_for_update", check)
+    config = tmp_path / "agent.dpapi"
+    profile = tmp_path / "smile.env"
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(profile), ""))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_, **__: (" ", True))
+    view = window(on_update=Mock())
+    view.support_nav.click()
+    wait_for(app, lambda: check.call_count == 1 and not view.checking)
+
+    visible_buttons(view)["Pausar agente"].click()
+    wait_for(app, lambda: "Inicio automático en pausa" in view.feedback.text())
+    maintenance.assert_called_once_with(config, "pause")
+
+    visible_buttons(view)["Importar perfil Smile"].click()
+    assert "Indica la fuente asignada" in view.feedback.text()
+    configure_smile.assert_not_called()
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_, **__: (" colector-demo ", True))
+    visible_buttons(view)["Importar perfil Smile"].click()
+    wait_for(app, lambda: view.feedback.text() == "Perfil Smile importado.")
+    configure_smile.assert_called_once_with(config, profile, "colector-demo")
+
+    visible_buttons(view)["Buscar actualización"].click()
+    wait_for(app, lambda: view.feedback.text() == "Psycode Agent ya está actualizado.")
+    assert check.call_count == 2
+
+
+def test_legacy_import_returns_to_the_linked_equipment(monkeypatch, tmp_path, app, window):
+    from PySide6.QtWidgets import QFileDialog
+
+    from psycode_agent import windows_assistant
+
+    settings = {}
+    monkeypatch.setattr(windows_assistant, "read_settings", lambda _: settings.copy())
+    monkeypatch.setattr(windows_assistant.AssistantWindow, "_confirm", lambda *_, **__: True)
+    previous = tmp_path / "previous.env"
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(previous), ""))
+
+    def import_profile(config, source):
+        assert config == tmp_path / "agent.dpapi" and source == previous
+        settings.update(BOX_ID="box-3", PSYCODE_AGENT_TOKEN="synthetic")
+        return "Identidad y ruta de datos importadas."
+
+    monkeypatch.setattr(windows_assistant, "import_legacy", import_profile)
+    view = window()
+    view.support_nav.click()
+    visible_buttons(view)["Importar instalación anterior"].click()
+    wait_for(app, lambda: "Abrir Soporte" in visible_buttons(view))
+    assert view.pairing_nav.isChecked()
+    assert "ruta de datos importadas" in view.feedback.text()

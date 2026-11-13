@@ -5,21 +5,28 @@ from importlib.metadata import version
 from pathlib import Path
 from queue import Empty, Queue
 import sys
-import threading
+from threading import Thread
 
 import httpx
+from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (
+    QApplication, QBoxLayout, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
+    QLineEdit, QMenu, QMessageBox, QProgressBar, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
+)
 
 from .audio_test import SCENARIOS
 from .microphone import microphone_status
 from .microphone_preferences import microphone_preference
-from .windows_demo_player import show_audio_player
 from .pairing import PairingError
 from .settings_file import read_settings
 from .windows_install import (
-    _pending, _retained_box, apply, configure_smile, diagnose, import_legacy, maintenance, unlink,
+    _pending, _retained_box, apply, configure_smile, diagnostic_sections, import_legacy, maintenance, unlink,
 )
+from .windows_demo_player import show_audio_player
+from .windows_ui import application, button, card, label, restyle
 from .windows_updates import (
-    Update, UpdateError, UpdateUnavailable, check_for_update, download_update, installed_for_updates, start_update,
+    Update, UpdateError, check_for_update, download_update, installed_for_updates, start_update,
 )
 
 
@@ -52,465 +59,619 @@ def launch(env_file):
         installer = path
 
     with assistant_lock() as first:
-        if first:
-            callback = install if installed_for_updates(sys.executable) else None
-            create_window(env_file, on_update=callback).mainloop()
+        if not first:
+            return
+        app = application()
+        callback = install if installed_for_updates(sys.executable) else None
+        window = create_window(env_file, on_update=callback)
+        window.show()
+        app.exec()
     if installer is not None:
         try:
             start_update(installer, sys.executable)
         except OSError:
-            from tkinter import messagebox
-            messagebox.showerror("Actualización de Psycode Agent",
+            QMessageBox.critical(None, "Actualización de Psycode Agent",
                                  "Windows no pudo abrir el instalador. Reabre Psycode Agent y vuelve a intentarlo.")
 
 
-def _theme(ttk, window):
-    style = ttk.Style(window)
-    style.theme_use("clam")
-    style.configure(".", font=("Segoe UI", 10), foreground="#182640")
-    style.configure("TFrame", background="#FFFFFF")
-    style.configure("Canvas.TFrame", background="#EEF2F8")
-    style.configure("TLabel", background="#FFFFFF")
-    style.configure("Hero.TFrame", background="#142443")
-    style.configure("Brand.TLabel", background="#142443", foreground="#B6D2FF", font=("Segoe UI", 10, "bold"))
-    style.configure("Hero.TLabel", background="#142443", foreground="#FFFFFF", font=("Segoe UI", 25, "bold"))
-    style.configure("Version.TLabel", background="#233958", foreground="#E1EBFC", padding=(9, 4))
-    style.configure("Title.TLabel", font=("Segoe UI", 17, "bold"))
-    style.configure("Muted.TLabel", foreground="#475873")
-    style.configure("Badge.TLabel", background="#E6EEFF", foreground="#20478A", padding=(10, 5),
-                    font=("Segoe UI", 10, "bold"))
-    style.configure("TEntry", padding=8, fieldbackground="#F8FAFE", bordercolor="#A9B8D0")
-    style.map("TEntry", bordercolor=[("focus", "#2B5AC2")])
-    style.configure("TNotebook", background="#EEF2F8", borderwidth=0, tabmargins=(0, 0, 0, 8))
-    style.configure("TNotebook.Tab", padding=(17, 9), background="#E0E7F3", borderwidth=0)
-    style.map("TNotebook.Tab", background=[("selected", "#FFFFFF"), ("active", "#E8EEFA")])
-    style.configure("TButton", padding=(13, 8), background="#E6EEFF", foreground="#183E81", borderwidth=0)
-    style.map("TButton", background=[("active", "#D2E1FF")], foreground=[("disabled", "#66758A")])
-    style.configure("Primary.TButton", background="#2854B8", foreground="#FFFFFF", font=("Segoe UI", 10, "bold"))
-    style.map("Primary.TButton", background=[("disabled", "#E0E7F3"), ("active", "#1F469F")],
-              foreground=[("disabled", "#546681")])
-    style.configure("Horizontal.TProgressbar", background="#2854B8", troughcolor="#E0E7F3", borderwidth=0)
-
-
 def create_window(env_file, *, on_update=None):
-    import tkinter as tk
-    from tkinter import filedialog, messagebox, simpledialog, ttk
+    return AssistantWindow(env_file, on_update=on_update)
 
-    window = tk.Tk()
-    release = version("psycode-agent")
-    window.title(f"Psycode Agent · {release}")
-    window.geometry("780x650")
-    window.minsize(710, 615)
-    try:
-        window.iconbitmap(str(Path(__file__).with_name("psycode.ico")))
-    except tk.TclError:
-        pass
-    _theme(ttk, window)
 
-    hero = ttk.Frame(window, style="Hero.TFrame", padding=(28, 20))
-    hero.pack(fill="x")
-    ttk.Label(hero, text="PSYCODE AGENT  /  WINDOWS", style="Brand.TLabel").pack(anchor="w")
-    ttk.Label(hero, text=f"v{release}", style="Version.TLabel").pack(side="right", anchor="ne")
-    ttk.Label(hero, text="Configuración del equipo", style="Hero.TLabel").pack(anchor="w", pady=(2, 0))
+class AssistantWindow(QWidget):
+    def __init__(self, env_file, *, on_update=None):
+        super().__init__()
+        self.env_file = env_file
+        self.on_update = on_update
+        self.release = version("psycode-agent")
+        self.busy = False
+        self.checking = False
+        self.can_manage = False
+        self.smile_source = ""
+        self.profile = None
+        self.results = Queue()
+        self.update_results = Queue()
 
-    body = ttk.Frame(window, style="Canvas.TFrame", padding=(24, 16, 24, 14))
-    body.pack(fill="both", expand=True)
-    tabs = ttk.Notebook(body)
-    tabs.pack(fill="both", expand=True)
-    tabs.enable_traversal()
-    setup = ttk.Frame(tabs, padding=(22, 16))
-    support = ttk.Frame(tabs, padding=(22, 16))
-    tabs.add(setup, text="Vinculación", underline=0)
-    tabs.add(support, text="Soporte", underline=0)
+        self.setObjectName("window")
+        self.setWindowTitle(f"Psycode Agent · {self.release}")
+        self.setWindowIcon(QIcon(str(Path(__file__).with_name("psycode.ico"))))
+        self.setMinimumSize(510, 400)
+        available = self.screen().availableGeometry().size() - QSize(24, 56)
+        self.resize(QSize(960, 720).boundedTo(available))
+        window = QHBoxLayout(self)
+        window.setContentsMargins(0, 0, 0, 0)
+        window.setSpacing(0)
+        self.sidebar = self._sidebar()
+        window.addWidget(self.sidebar)
 
-    status = tk.StringVar()
-    feedback = tk.StringVar()
-    server = tk.StringVar()
-    code = tk.StringVar()
-    pairing_help = tk.StringVar()
-    linked = False
-    recoverable = False
-    unreadable = False
-    smile_source = ""
-    controls = []
+        body = QVBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        window.addLayout(body, 1)
+        self.pages = QStackedWidget()
+        body.addWidget(self.pages, 1)
+        self.pairing_page = self._page(self._build_pairing())
+        self.support_page = self._page(self._build_support())
+        self.pages.addWidget(self.pairing_page)
+        self.pages.addWidget(self.support_page)
 
-    def load_status(*, refresh_server=False):
-        nonlocal linked, recoverable, unreadable, smile_source
+        footer = QVBoxLayout()
+        footer.setContentsMargins(30, 0, 30, 16)
+        footer.setSpacing(6)
+        body.addLayout(footer)
+        self.progress = QProgressBar()
+        self.progress.setAccessibleName("Operación en curso")
+        self.progress.setRange(0, 0)
+        self.progress.setTextVisible(False)
+        self.progress.hide()
+        footer.addWidget(self.progress)
+        self.feedback = label("", "feedback", wrap=True, selectable=True)
+        self.feedback.hide()
+        footer.addWidget(self.feedback)
+
+        self._load_status(refresh_server=True)
+        self._navigate(self.pairing_page)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._poll)
+        self.timer.start(80)
+        if self.can_manage and self.on_update is not None:
+            QTimer.singleShot(0, self._check_updates)
+
+    def _sidebar(self):
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(190)
+        layout = QVBoxLayout(sidebar)
+        layout.setContentsMargins(19, 29, 19, 22)
+        layout.setSpacing(8)
+        brand = QHBoxLayout()
+        brand.setSpacing(10)
+        mark = label("P", "brandMark")
+        mark.setFixedSize(34, 34)
+        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        brand.addWidget(mark)
+        brand.addWidget(label("Psycode", "brand"), 1)
+        layout.addLayout(brand)
+        layout.addWidget(label("Agente local", "sidebarMeta"))
+        layout.addSpacing(17)
+        rule = QFrame()
+        rule.setObjectName("sidebarRule")
+        rule.setFixedHeight(1)
+        layout.addWidget(rule)
+        layout.addSpacing(12)
+        self.pairing_nav = button("Vinculación", lambda: self._navigate(self.pairing_page), style="nav")
+        self.support_nav = button("Soporte", lambda: self._navigate(self.support_page), style="nav")
+        for item in (self.pairing_nav, self.support_nav):
+            item.setCheckable(True)
+            layout.addWidget(item)
+        layout.addStretch(1)
+        layout.addWidget(label(f"Versión {self.release}", "sidebarMeta"))
+        return sidebar
+
+    def _navigate(self, page):
+        self.pages.setCurrentWidget(page)
+        self.pairing_nav.setChecked(page is self.pairing_page)
+        self.support_nav.setChecked(page is self.support_page)
+
+    def _page(self, content):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(content)
+        return scroll
+
+    def _heading(self, title):
+        page = QWidget()
+        page.setObjectName("page")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(30, 29, 30, 23)
+        layout.setSpacing(15)
+        layout.addWidget(label(title, "pageTitle"))
+        return page, layout
+
+    def _build_pairing(self):
+        page, layout = self._heading("Vinculación")
+        self.pairing_status = label("", "badge")
+        layout.addWidget(self.pairing_status, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.form, form = card("Vincula este PC a Psycode", margin=22)
+        self.pairing_help = label("", "muted", wrap=True)
+        form.addWidget(self.pairing_help)
+        form.addSpacing(8)
+        self.server = QLineEdit()
+        self.server.setPlaceholderText("https://psycode.ejemplo.cl")
+        self.code = QLineEdit()
+        self.code.setPlaceholderText("5 caracteres")
+        self.code.setEchoMode(QLineEdit.EchoMode.Password)
+        self.code.returnPressed.connect(self._link)
+        for caption, field in (("Servidor HTTPS", self.server), ("Código temporal", self.code)):
+            field_label = label(caption, "fieldLabel")
+            field_label.setBuddy(field)
+            field.setAccessibleName(caption)
+            form.addWidget(field_label)
+            form.addWidget(field)
+            form.addSpacing(4)
+        form.addWidget(button("Vincular e iniciar", self._link, style="primary"),
+                       alignment=Qt.AlignmentFlag.AlignLeft)
+        form.addWidget(label("El agente se iniciará en segundo plano al vincular el equipo.", "muted", wrap=True))
+        layout.addWidget(self.form)
+
+        self.linked_panel, linked = card(style="identity", margin=23)
+        linked.addWidget(label("Box asignado", "identityLabel"))
+        self.box = label("", "identityTitle", wrap=True)
+        linked.addWidget(self.box)
+        linked.addSpacing(4)
+        linked.addWidget(label("Servidor de Psycode", "identityLabel"))
+        self.server_label = label("", "identityText", wrap=True, selectable=True)
+        linked.addWidget(self.server_label)
+        layout.addWidget(self.linked_panel)
+
+        self.recovery, recovery = card("Continúa la vinculación")
+        recovery.addWidget(label("Recupera la vinculación anterior con el código ya guardado.", "muted", wrap=True))
+        recovery.addWidget(button("Recuperar vinculación", self._recover, style="primary"),
+                           alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.recovery)
+
+        self.protected_panel, protected = card("Configuración protegida")
+        protected.addWidget(label("Abre el asistente con la cuenta de Windows que configuró el agente.",
+                                  "muted", wrap=True))
+        layout.addWidget(self.protected_panel)
+
+        self.linked_actions, actions = card("Administrar el equipo")
+        actions.addWidget(label("Comprueba la conexión del box en Gestión de PCs. "
+                                "Puedes cerrar el asistente mientras el agente trabaja en segundo plano.",
+                                "muted", wrap=True))
+        row = QHBoxLayout()
+        row.addWidget(button("Abrir Soporte", lambda: self._navigate(self.support_page), style="primary"))
+        row.addWidget(button("Guardar e iniciar", self._save))
+        row.addStretch(1)
+        actions.addLayout(row)
+        layout.addWidget(self.linked_actions)
+        layout.addStretch(1)
+        return page
+
+    def _build_support(self):
+        page, layout = self._heading("Soporte")
+        self.support_status = label("", "badge")
+        layout.addWidget(self.support_status, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        self.diagnostics, diagnostic = card(margin=18)
+        self.diagnostic_header = QHBoxLayout()
+        self.diagnostic_header.addWidget(label("Diagnóstico del equipo", "sectionTitle"), 1)
+        self.diagnostic_header.addWidget(button("Ejecutar diagnóstico", self._diagnose, style="primary"),
+                                         alignment=Qt.AlignmentFlag.AlignRight)
+        diagnostic.addLayout(self.diagnostic_header)
+        self.diagnostic_hint = label("Comprueba el micrófono, el inicio automático, la conexión y la protección de los datos.",
+                                     "muted", wrap=True)
+        diagnostic.addWidget(self.diagnostic_hint)
+        self.diagnostic_grid = QGridLayout()
+        self.diagnostic_grid.setSpacing(10)
+        diagnostic.addLayout(self.diagnostic_grid)
+        layout.addWidget(self.diagnostics)
+
+        self.tools_title = label("Mantenimiento", "sectionTitle")
+        layout.addWidget(self.tools_title)
+        self.tools = QGridLayout()
+        self.tools.setSpacing(12)
+
+        self.service, service = card("Agente en segundo plano")
+        service.addWidget(label("Gestiona el inicio automático de este equipo.", "muted", wrap=True))
+        service.addStretch(1)
+        for text, callback in (("Guardar e iniciar", self._save), ("Pausar agente", self._pause)):
+            service.addWidget(button(text, callback))
+
+        self.audio, audio = card("Audio")
+        audio.addWidget(label("Selecciona la entrada o prueba un escenario con el servidor.", "muted", wrap=True))
+        audio.addStretch(1)
+        audio.addWidget(button("Cambiar micrófono", self._change_audio))
+        audio_menu = button("Probar conexión con audio", style="audioMenu")
+        menu = QMenu(audio_menu)
+        for scenario, title in SCENARIOS.items():
+            action = menu.addAction(title)
+            action.triggered.connect(lambda checked=False, selected=scenario: self._test_audio(selected))
+        audio_menu.setMenu(menu)
+        audio.addWidget(audio_menu)
+
+        self.configuration, configuration = card("Configuración")
+        configuration.addWidget(label("Importa el perfil de Smile en el equipo designado como colector.", "muted", wrap=True))
+        configuration.addStretch(1)
+        configuration.addWidget(button("Importar perfil Smile", self._import_smile))
+        self.update_button = button("Buscar actualización", lambda: self._check_updates(manual=True))
+        configuration.addWidget(self.update_button)
+
+        self.identity, identity = card("Vinculación del equipo")
+        identity.addWidget(label("Conserva los datos pendientes para volver a vincular este box.", "muted", wrap=True))
+        identity.addStretch(1)
+        identity.addWidget(button("Desvincular", self._disconnect, style="danger"))
+        self.tool_cards = (self.service, self.audio, self.configuration, self.identity)
+        self._arrange_tools(2)
+        layout.addLayout(self.tools)
+
+        self.legacy, legacy = card("Instalación anterior")
+        legacy.addWidget(label("Importa la identidad y la carpeta de datos de una instalación por CLI.", "muted", wrap=True))
+        legacy.addWidget(button("Importar instalación anterior", self._migrate),
+                         alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.legacy)
+        layout.addStretch(1)
+        return page
+
+    def _load_status(self, *, refresh_server=False):
         try:
-            current = read_settings(env_file)
+            values = read_settings(self.env_file)
             unreadable = False
         except (OSError, ValueError):
-            current = {}
+            values = {}
             unreadable = True
-        linked = bool(current.get("PSYCODE_AGENT_TOKEN"))
-        smile_source = current.get("SMILE_SOURCE") or ""
-        recoverable = _pending(env_file)
-        retained = _retained_box(current)
+        linked = bool(values.get("PSYCODE_AGENT_TOKEN"))
+        pending = _pending(self.env_file)
+        retained = _retained_box(values)
+        address = values.get("PSYCODE_INTERNAL_BASE_URL") or ""
+        box = values.get("BOX_ID") or ""
+        self.smile_source = values.get("SMILE_SOURCE") or ""
+        self.can_manage = linked and not pending and not unreadable
+        profile = (self.can_manage, box, address, pending, unreadable)
+        if profile != self.profile:
+            self.profile = profile
+            self._clear_diagnostics()
         if refresh_server or linked or retained:
-            server.set(current.get("PSYCODE_INTERNAL_BASE_URL") or "")
-        if retained:
-            pairing_help.set(f"Genera un código temporal para {retained} en Gestión de PCs.")
-        else:
-            pairing_help.set("Genera un código temporal para esta sala en Gestión de PCs. "
-                             "Introduce la dirección HTTPS de Psycode y el código de 5 caracteres.")
-        server_entry.state(["readonly" if retained else "!readonly"])
+            self.server.setText(address)
+        self.server.setReadOnly(bool(retained))
+        self.pairing_help.setText(
+            f"Genera un código temporal para {retained} en Gestión de PCs." if retained else
+            "Genera un código temporal para esta sala en Gestión de PCs."
+        )
+        self.box.setText(box or "Box pendiente")
+        self.server_label.setText(address or "Pendiente")
         if unreadable:
-            status.set("Configuración protegida")
-            feedback.set("Abre el asistente con la cuenta de Windows que configuró el agente.")
-            view = None
-        elif recoverable:
-            status.set("Vinculación pendiente de recuperar")
-            view = recovery_view
+            panel, status, tone = self.protected_panel, "Acceso restringido", "attention"
+        elif pending:
+            panel, status, tone = self.recovery, "Vinculación pendiente de recuperar", "attention"
         elif linked:
-            status.set(f"Vinculado localmente   ·   {current.get('BOX_ID') or 'box pendiente'}")
-            view = linked_view
+            panel, status, tone = self.linked_panel, "Vinculado localmente", "linked"
         else:
-            status.set("Equipo sin vincular")
-            view = pairing_view
-        for panel in (pairing_view, linked_view, recovery_view):
-            if panel is view:
-                panel.pack(fill="x")
-            else:
-                panel.pack_forget()
-        update_controls()
+            panel, status, tone = self.form, "Equipo sin vincular", ""
+        for widget in (self.form, self.linked_panel, self.recovery, self.protected_panel):
+            widget.setVisible(widget is panel)
+        self.pairing_status.setText(status)
+        self.support_status.setText(f"{status}  ·  {box}" if self.can_manage and box else status)
+        for badge in (self.pairing_status, self.support_status):
+            restyle(badge, "tone", tone)
+        for widget in (self.linked_actions, self.tools_title, *self.tool_cards):
+            widget.setVisible(self.can_manage)
+        self.update_button.setVisible(self.can_manage and self.on_update is not None)
+        self.legacy.setVisible(not (linked or pending or unreadable or retained or self.env_file.exists()))
 
-    def button(parent, title, callback, *, primary=False):
-        widget = ttk.Button(parent, text=title, command=callback, style="Primary.TButton" if primary else "TButton")
-        widget.pack(side="left", padx=(0, 8))
-        controls.append(widget)
-        return widget
+    def _feedback(self, message, *, error=False):
+        self.feedback.setText(message)
+        restyle(self.feedback, "error", error)
+        self.feedback.setVisible(bool(message))
 
-    ttk.Label(setup, textvariable=status, style="Badge.TLabel").pack(anchor="w")
-    setup_content = ttk.Frame(setup)
-    setup_content.pack(fill="x", pady=(12, 8))
+    def _set_busy(self, busy):
+        self.busy = busy
+        self.progress.setVisible(busy)
+        for widget in (self.pages, self.pairing_nav, self.support_nav):
+            widget.setEnabled(not busy)
+        self.update_button.setEnabled(not self.checking)
 
-    pairing_view = ttk.Frame(setup_content)
-    ttk.Label(pairing_view, text="Vincula este PC a Psycode", style="Title.TLabel").pack(anchor="w", pady=(0, 2))
-    ttk.Label(pairing_view, textvariable=pairing_help, style="Muted.TLabel", wraplength=600).pack(anchor="w", pady=(0, 10))
-    ttk.Label(pairing_view, text="Servidor HTTPS").pack(anchor="w")
-    server_entry = ttk.Entry(pairing_view, textvariable=server)
-    server_entry.pack(fill="x", pady=(3, 9))
-    ttk.Label(pairing_view, text="Código temporal").pack(anchor="w")
-    code_entry = ttk.Entry(pairing_view, textvariable=code, show="•")
-    code_entry.pack(fill="x", pady=(3, 9))
-    controls.extend((server_entry, code_entry))
-    pairing_actions = ttk.Frame(pairing_view)
-    pairing_actions.pack(fill="x", pady=(3, 6))
-    ttk.Label(pairing_view, text="Al vincular, el agente comenzará a funcionar en segundo plano.",
-              style="Muted.TLabel", wraplength=600).pack(anchor="w")
-
-    linked_view = ttk.Frame(setup_content)
-    ttk.Label(linked_view, text="Servidor de Psycode").pack(anchor="w")
-    ttk.Label(linked_view, textvariable=server, style="Muted.TLabel", wraplength=600).pack(anchor="w", pady=(2, 14))
-    ttk.Label(linked_view, text="Inicio del agente", style="Title.TLabel").pack(anchor="w", pady=(0, 2))
-    ttk.Label(linked_view,
-              text="Guardar e iniciar aplica la configuración y deja el agente en segundo plano. "
-                   "Puedes cerrar el asistente. El agente volverá a iniciarse al entrar en esta cuenta de Windows.",
-              style="Muted.TLabel", wraplength=600).pack(anchor="w", pady=(0, 10))
-    linked_actions = ttk.Frame(linked_view)
-    linked_actions.pack(fill="x", pady=(0, 8))
-    ttk.Label(linked_view, text="Comprueba en Gestión de PCs que el box aparezca conectado.",
-              style="Muted.TLabel", wraplength=600).pack(anchor="w")
-
-    recovery_view = ttk.Frame(setup_content)
-    ttk.Label(recovery_view, text="Continúa la vinculación anterior con el código ya guardado.",
-              style="Muted.TLabel", wraplength=600).pack(anchor="w", pady=(0, 8))
-    recovery_actions = ttk.Frame(recovery_view)
-    recovery_actions.pack(fill="x")
-
-    ttk.Label(setup, textvariable=feedback, style="Muted.TLabel", wraplength=580).pack(anchor="w")
-
-    ttk.Label(support, text="Diagnóstico y mantenimiento", style="Title.TLabel").pack(anchor="w")
-    ttk.Label(support, text="Comprueba el estado del equipo o pausa su inicio automático.",
-              style="Muted.TLabel").pack(anchor="w", pady=(2, 12))
-    report_frame = ttk.Frame(support)
-    report_frame.pack(fill="both", expand=True, pady=(0, 12))
-    scrollbar = ttk.Scrollbar(report_frame)
-    scrollbar.pack(side="right", fill="y")
-    report = tk.Text(report_frame, height=8, wrap="word", font=("Segoe UI", 10), padx=13, pady=10,
-                     background="#F1F5FC", foreground="#253956", relief="flat", highlightthickness=0,
-                     spacing3=5, yscrollcommand=scrollbar.set)
-    report.pack(side="left", fill="both", expand=True)
-    scrollbar.config(command=report.yview)
-
-    def show_report(message):
-        report.config(state="normal")
-        report.delete("1.0", "end")
-        report.insert("1.0", message)
-        report.config(state="disabled")
-
-    show_report("Ejecuta el diagnóstico para comprobar el inicio automático, el micrófono y la protección de los datos.")
-    support_actions = ttk.Frame(support)
-    support_actions.pack(fill="x")
-    audio_test_actions = ttk.Frame(support)
-    audio_test_actions.pack(fill="x", pady=(8, 0))
-    setup_tools = ttk.Frame(support)
-    setup_tools.pack(fill="x", pady=(8, 0))
-    progress = ttk.Progressbar(body, mode="indeterminate")
-    progress.pack(fill="x", pady=(12, 4))
-
-    results = Queue()
-    busy = False
-    update_results = Queue()
-    checking = False
-    report_update_check = False
-    update_button = None
-
-    def update_controls():
-        for widget in controls:
-            widget.state(["disabled" if busy else "!disabled"])
-        if update_button is not None:
-            update_button.state(["disabled" if busy or checking else "!disabled"])
-        if not busy:
-            import_button.state(["disabled" if linked or recoverable or unreadable or env_file.exists() else "!disabled"])
-            for widget in (audio_button, smile_button, audio_test_button):
-                widget.state(["!disabled" if linked and not recoverable and not unreadable else "disabled"])
-
-    def work(callback, target, message, *, refresh_server=False, progress_target=None):
-        nonlocal busy
-        if busy:
+    def _work(self, callback, message, *, target=None, refresh_server=False, changes_state=False):
+        if self.busy:
             return
-        busy = True
-        (progress_target or target)(message)
-        update_controls()
-        progress.start(13)
+        self._feedback(message)
+        self._set_busy(True)
 
         def execute():
             try:
-                result = callback()
+                result, error = callback(), False
             except (PairingError, UpdateError) as exc:
-                result = str(exc)
+                result, error = str(exc), True
             except Exception:
-                result = "No se completó la operación. Vuelve a intentarlo o ejecuta el diagnóstico desde Soporte."
-            results.put((target, result, refresh_server))
+                result, error = "No se completó la operación. Vuelve a intentarlo o ejecuta el diagnóstico.", True
+            self.results.put((target, result, error, refresh_server, changes_state))
 
-        threading.Thread(target=execute, daemon=True).start()
+        Thread(target=execute, daemon=True).start()
 
-    def save():
-        if not messagebox.askokcancel(
-                "Aplicar configuración", "El agente se detendrá de forma coordinada para aplicar los cambios.",
-                parent=window):
+    def _poll(self):
+        try:
+            target, result, error, refresh, changes_state = self.results.get_nowait()
+        except Empty:
+            pass
+        else:
+            self._set_busy(False)
+            self._load_status(refresh_server=refresh)
+            self.code.clear()
+            if changes_state:
+                self._clear_diagnostics()
+            if target is not None and not error:
+                self._feedback("")
+                target(result)
+            else:
+                self._feedback(result, error=error)
+
+        if self.checking and not self.busy and QApplication.activeModalWidget() is None:
+            try:
+                profile, manual, update = self.update_results.get_nowait()
+            except Empty:
+                return
+            self.checking = False
+            self.update_button.setEnabled(True)
+            if not self.can_manage or self.profile != profile:
+                return
+            if isinstance(update, Update):
+                self._offer_update(update, manual=manual)
+            elif manual:
+                self._feedback(update or "Psycode Agent ya está actualizado.", error=bool(update))
+
+    def _confirm(self, title, message, accept, *, danger=False):
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle(title)
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(message)
+        approve = dialog.addButton(accept, QMessageBox.ButtonRole.AcceptRole)
+        approve.setObjectName("danger" if danger else "primary")
+        cancel = dialog.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
+        dialog.setDefaultButton(cancel)
+        dialog.setEscapeButton(cancel)
+        dialog.exec()
+        accepted = dialog.clickedButton() is approve
+        dialog.deleteLater()
+        return accepted
+
+    def _save(self):
+        if self._confirm("Aplicar configuración", "El agente se detendrá de forma coordinada para aplicar los cambios.",
+                         "Guardar e iniciar"):
+            self._work(lambda: apply(self.env_file), "Preparando el inicio en segundo plano…", changes_state=True)
+
+    def _link(self):
+        address, code = self.server.text().strip(), self.code.text().strip()
+        if not address:
+            self._feedback("Introduce la dirección HTTPS del servidor de Psycode.", error=True)
+            self.server.setFocus()
             return
-        work(lambda: apply(env_file), feedback.set, "Preparando el inicio en segundo plano…")
+        if not code:
+            self._feedback("Introduce el código temporal generado en Gestión de PCs.", error=True)
+            self.code.setFocus()
+            return
+        self._work(lambda: apply(self.env_file, address, code), "Vinculando el equipo…")
 
-    def link():
-        address, temporary = server.get().strip(), code.get().strip()
-        work(lambda: apply(env_file, address, temporary), feedback.set, "Vinculando el equipo…")
+    def _disconnect(self):
+        if self._confirm("Desvincular este PC",
+                         "El agente se detendrá y se desactivará su inicio automático en este PC. "
+                         "Los datos pendientes se conservarán. Para volver a vincular este box, "
+                         "genera un código temporal en Gestión de PCs.", "Desvincular", danger=True):
+            def finished(message):
+                self._navigate(self.pairing_page)
+                self._feedback(message)
 
-    def disconnect():
-        if messagebox.askokcancel(
-                "Desvincular este PC",
-                "El agente se detendrá y se desactivará su inicio automático en este PC. "
-                "Los datos pendientes se conservarán. Para volver a vincular este box, "
-                "genera un código temporal en Gestión de PCs.",
-                parent=window):
-            work(lambda: unlink(env_file), feedback.set, "Deteniendo y desvinculando el equipo…", refresh_server=True)
+            self._work(lambda: unlink(self.env_file), "Deteniendo y desvinculando el equipo…",
+                       target=finished, refresh_server=True)
 
-    def recover():
-        work(lambda: apply(env_file, recover=True), feedback.set, "Recuperando la vinculación…",
-             refresh_server=True)
+    def _recover(self):
+        self._work(lambda: apply(self.env_file, recover=True), "Recuperando la vinculación…",
+                   refresh_server=True)
 
-    def pause():
-        if messagebox.askokcancel("Pausar agente", "El inicio automático quedará en pausa hasta Guardar e iniciar.",
-                                  parent=window):
+    def _pause(self):
+        if self._confirm("Pausar agente", "El inicio automático quedará en pausa hasta Guardar e iniciar.",
+                         "Pausar agente"):
             def stop():
-                maintenance(env_file, "pause")
+                maintenance(self.env_file, "pause")
                 return "Agente detenido. Inicio automático en pausa."
-            work(stop, show_report, "Solicitando la detención coordinada…")
 
-    def migrate():
-        path = filedialog.askopenfilename(parent=window, title="Configuración privada de la instalación anterior")
-        if path and messagebox.askokcancel("Importar instalación", "El agente anterior se detendrá de forma coordinada. "
-                                            "Sus datos se conservarán en la carpeta actual.", parent=window):
-            work(lambda: import_legacy(env_file, Path(path)), show_report, "Importando la instalación…",
-                 refresh_server=True)
+            self._work(stop, "Solicitando la detención coordinada…", changes_state=True)
 
-    def change_audio():
+    def _migrate(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Configuración privada de la instalación anterior")
+        if path and self._confirm("Importar instalación", "El agente anterior se detendrá de forma coordinada. "
+                                  "Sus datos se conservarán en la carpeta actual.", "Importar"):
+            def finished(message):
+                self._navigate(self.pairing_page)
+                self._feedback(message)
+
+            self._work(lambda: import_legacy(self.env_file, Path(path)), "Importando la instalación…",
+                       target=finished, refresh_server=True)
+
+    def _change_audio(self):
         def inspect():
-            name, endpoint_id = microphone_preference(env_file, read_settings(env_file))
+            name, endpoint_id = microphone_preference(self.env_file, read_settings(self.env_file))
             return name, endpoint_id, microphone_status(name, endpoint_id=endpoint_id)
 
-        def choose(inventory):
-            if isinstance(inventory, str):
-                show_report(inventory)
-                return
-            name, endpoint_id, result = inventory
-            if result["state"] == "MICROPHONE_UNAVAILABLE":
-                show_report("No se pudo enumerar los micrófonos. Ejecuta el diagnóstico.")
-                return
-            devices = [device for device in result["devices"] if device.get("endpoint_id")]
-            names = [device["name"] for device in devices]
-            choices = ["Predeterminado de Windows"]
-            inputs = [("", "")]
-            current = 0 if not (name or endpoint_id) else -1
-            for device in devices:
-                label = device["name"]
-                if names.count(label) > 1:
-                    label += f" (entrada {device['index']})"
-                choices.append(label)
-                inputs.append((device["name"], device["endpoint_id"]))
-                if (device["endpoint_id"] == endpoint_id if endpoint_id
-                        else device["name"] == name and names.count(name) == 1):
-                    current = len(inputs) - 1
-            selected = None
+        self._work(inspect, "Buscando micrófonos…", target=self._choose_audio)
 
-            class InputDialog(simpledialog.Dialog):
-                def body(self, parent):
-                    ttk.Label(parent, text="La selección se guardará en este PC y el agente se reiniciará.").pack()
-                    if name:
-                        ttk.Label(parent, text=f"Micrófono configurado: {result.get('selected') or name}",
-                                  wraplength=490).pack(anchor="w")
-                    if not devices:
-                        ttk.Label(parent, text="Windows no identificó entradas para fijar. Comprueba la conexión del micrófono.",
-                                  wraplength=490).pack(anchor="w")
-                    self.combo = ttk.Combobox(parent, values=choices, state="readonly", width=65)
-                    self.combo.pack(fill="x", pady=8)
-                    if current >= 0:
-                        self.combo.current(current)
-                    return self.combo
-
-                def validate(self):
-                    return self.combo.current() >= 0
-
-                def apply(self):
-                    nonlocal selected
-                    selected = inputs[self.combo.current()]
-
-            InputDialog(window, title="Micrófono de la sala")
-            if selected is not None and selected != (name, endpoint_id):
-                selected_name, selected_id = selected
-                work(lambda: apply(env_file, audio_input=selected_name, audio_input_id=selected_id),
-                     show_report, "Guardando el micrófono de la sala…")
-
-        work(inspect, choose, "Buscando micrófonos…", progress_target=show_report)
-
-    def test_audio(scenario):
-        nonlocal busy
-        if busy:
+    def _choose_audio(self, inventory):
+        name, endpoint_id, result = inventory
+        if result["state"] == "MICROPHONE_UNAVAILABLE":
+            self._feedback("No se pudo enumerar los micrófonos. Ejecuta el diagnóstico.", error=True)
             return
-        busy = True
-        update_controls()
-        try:
-            show_audio_player(window, env_file, scenario)
-        finally:
-            busy = False
-            update_controls()
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Micrófono de la sala")
+        dialog.setMinimumWidth(450)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(22, 22, 22, 22)
+        layout.setSpacing(12)
+        layout.addWidget(label("Micrófono de la sala", "sectionTitle"))
+        layout.addWidget(label("La selección se guardará en este PC y el agente se reiniciará.", "muted", wrap=True))
+        if name:
+            layout.addWidget(label(f"Micrófono configurado: {result.get('selected') or name}", "muted", wrap=True))
+        devices = [device for device in result["devices"] if device.get("endpoint_id")]
+        if not devices:
+            layout.addWidget(label("Windows no identificó entradas para fijar. Comprueba la conexión del micrófono.",
+                                   "muted", wrap=True))
+        combo = QComboBox()
+        combo.setAccessibleName("Entrada de audio")
+        combo.setMinimumHeight(38)
+        combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        combo.setPlaceholderText("Selecciona un micrófono")
+        combo.view().setTextElideMode(Qt.TextElideMode.ElideRight)
+        combo.addItem("Predeterminado de Windows", ("", ""))
+        current = -1 if name or endpoint_id else 0
+        names = [device["name"] for device in devices]
+        for device in devices:
+            device_name, device_id = device["name"], device["endpoint_id"]
+            unique = names.count(device_name) == 1
+            title = device_name if unique else f"{device_name} (entrada {device['index']})"
+            combo.addItem(title, (device_name, device_id))
+            combo.setItemData(combo.count() - 1, title, Qt.ItemDataRole.ToolTipRole)
+            if (device_id == endpoint_id if endpoint_id else unique and device_name == name):
+                current = combo.count() - 1
+        combo.setCurrentIndex(current)
+        combo.setToolTip(combo.currentText())
+        combo.currentTextChanged.connect(combo.setToolTip)
+        layout.addWidget(combo)
+        actions = QHBoxLayout()
+        actions.addStretch(1)
+        actions.addWidget(button("Cancelar", dialog.reject))
+        save = button("Guardar micrófono", dialog.accept, style="primary")
+        save.setEnabled(current >= 0)
+        combo.currentIndexChanged.connect(lambda index: save.setEnabled(index >= 0))
+        actions.addWidget(save)
+        layout.addLayout(actions)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        selected = combo.currentData()
+        dialog.deleteLater()
+        if accepted and selected is not None:
+            selected_name, selected_id = selected
+            if (selected_name, selected_id) == (name, endpoint_id):
+                self._feedback("La entrada de audio seleccionada ya está configurada.")
+            else:
+                self._work(lambda: apply(self.env_file, audio_input=selected_name, audio_input_id=selected_id),
+                           "Guardando el micrófono de la sala…", changes_state=True)
 
-    def import_smile():
-        path = filedialog.askopenfilename(parent=window, title="Archivo privado de la cuenta Smile")
+    def _test_audio(self, scenario):
+        if self.busy:
+            return
+        self.busy = True
+        try:
+            show_audio_player(self, self.env_file, scenario)
+        finally:
+            self.busy = False
+
+    def _import_smile(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Archivo privado de la cuenta Smile")
         if not path:
             return
-        source = simpledialog.askstring(
-            "Colector Smile", "Indica la fuente asignada a este colector. Al importar, el agente se reiniciará.",
-            initialvalue=smile_source, parent=window,
+        source, accepted = QInputDialog.getText(
+            self, "Colector Smile", "Indica la fuente asignada a este colector. Al importar, el agente se reiniciará.",
+            text=self.smile_source,
         )
-        if source and source.strip():
-            work(lambda: configure_smile(env_file, Path(path), source.strip()), show_report, "Importando el perfil Smile…")
-
-    def check_updates(*, manual=False):
-        nonlocal checking, report_update_check
-        if checking:
+        if not accepted:
             return
-        checking = True
-        report_update_check = manual
+        source = source.strip()
+        if not source:
+            self._feedback("Indica la fuente asignada al colector para importar el perfil Smile.", error=True)
+            return
+        self._work(lambda: configure_smile(self.env_file, Path(path), source),
+                   "Importando el perfil Smile…", changes_state=True)
+
+    def _clear_diagnostics(self):
+        while self.diagnostic_grid.count():
+            self.diagnostic_grid.takeAt(0).widget().deleteLater()
+        self.diagnostic_hint.show()
+
+    def _diagnose(self):
+        self._work(lambda: diagnostic_sections(self.env_file), "Comprobando el equipo…",
+                   target=self._show_diagnostics)
+
+    def _show_diagnostics(self, sections):
+        self._clear_diagnostics()
+        self.diagnostic_hint.hide()
+        for title, lines in sections:
+            panel, layout = card(title, style="detailCard", margin=12)
+            for line in lines:
+                layout.addWidget(label(line, "muted", wrap=True, selectable=True))
+            layout.addStretch(1)
+            self.diagnostic_grid.addWidget(panel, self.diagnostic_grid.count(), 0)
+        self._arrange_diagnostics()
+        self.support_page.verticalScrollBar().setValue(0)
+        self._feedback("Diagnóstico completado.")
+
+    def _check_updates(self, *, manual=False):
+        if self.checking or not self.can_manage or self.busy:
+            return
+        self.checking = True
+        self.update_button.setEnabled(False)
+        profile = self.profile
         if manual:
-            show_report("Buscando una nueva versión en Psycode…")
-        update_controls()
+            self._feedback("Buscando una nueva versión en Psycode…")
 
         def execute():
             try:
                 with httpx.Client(timeout=8) as client:
-                    result = check_for_update(env_file, release, client)
+                    result = check_for_update(self.env_file, self.release, client)
             except UpdateError as exc:
                 result = str(exc)
             except Exception:
                 result = "No se pudo comprobar si hay una actualización. Vuelve a intentarlo."
-            update_results.put(result)
+            self.update_results.put((profile, manual, result))
 
-        threading.Thread(target=execute, daemon=True).start()
+        Thread(target=execute, daemon=True).start()
 
-    def offer_update(update):
-        if not messagebox.askyesno(
-            "Nueva actualización",
-            f"Psycode Agent {update.version} está disponible. ¿Quieres actualizar?\n\n"
-            "El asistente se cerrará para instalarla. Si hay una captura en curso, la instalación se aplazará.",
-            parent=window,
-        ):
-            if report_update_check:
-                show_report(f"La versión {update.version} sigue disponible en Psycode.")
+    def _offer_update(self, update, *, manual):
+        if not self._confirm("Nueva actualización", f"Psycode Agent {update.version} está disponible. "
+                             "El asistente se cerrará para instalarla. Si hay una captura en curso, "
+                             "la instalación se aplazará.", "Actualizar"):
+            if manual:
+                self._feedback(f"La versión {update.version} sigue disponible en Psycode.")
             return
 
         def download():
-            try:
-                with httpx.Client(timeout=15) as client:
-                    return download_update(env_file, update, client)
-            except UpdateUnavailable as exc:
-                return exc
+            with httpx.Client(timeout=15) as client:
+                return download_update(self.env_file, update, client)
 
-        def finish(result):
-            if isinstance(result, Path):
-                on_update(result)
-                window.after_idle(window.destroy)
-            elif isinstance(result, UpdateUnavailable):
-                show_report(str(result))
-            else:
-                show_report(result)
-                messagebox.showerror("Actualización de Psycode Agent", result, parent=window)
+        def finish(path):
+            self.on_update(path)
+            self.close()
 
-        tabs.select(support)
-        work(download, finish, "Descargando y verificando el instalador de Psycode…", progress_target=show_report)
+        self._navigate(self.support_page)
+        self._work(download, "Descargando y verificando el instalador de Psycode…", target=finish)
 
-    button(pairing_actions, "Vincular e iniciar", link, primary=True)
-    button(linked_actions, "Guardar e iniciar", save, primary=True)
-    button(linked_actions, "Desvincular", disconnect)
-    button(recovery_actions, "Recuperar vinculación", recover, primary=True)
-    button(support_actions, "Ejecutar diagnóstico",
-           lambda: work(lambda: diagnose(env_file), show_report, "Comprobando el equipo…"), primary=True)
-    button(support_actions, "Pausar agente", pause)
-    import_button = button(support_actions, "Importar instalación anterior", migrate)
-    audio_test_button = ttk.Menubutton(audio_test_actions, text="Probar conexión con audio")
-    menu = tk.Menu(audio_test_button, tearoff=False)
-    for scenario, label in SCENARIOS.items():
-        menu.add_command(label=label, command=lambda selected=scenario: test_audio(selected))
-    audio_test_button.configure(menu=menu)
-    audio_test_button.pack(side="left")
-    controls.append(audio_test_button)
-    ttk.Label(audio_test_actions, text="Envía el audio incluido al servidor.",
-              style="Muted.TLabel").pack(side="left", padx=10)
-    audio_button = button(setup_tools, "Cambiar micrófono", change_audio)
-    smile_button = button(setup_tools, "Importar perfil Smile", import_smile)
-    if on_update is not None:
-        update_button = button(setup_tools, "Buscar actualización", lambda: check_updates(manual=True))
-        window.after_idle(check_updates)
+    def _arrange_tools(self, columns):
+        self.tool_columns = columns
+        self.tools.setColumnStretch(0, 1)
+        self.tools.setColumnStretch(1, columns - 1)
+        for index, widget in enumerate(self.tool_cards):
+            self.tools.addWidget(widget, index // columns, index % columns)
 
-    def poll():
-        nonlocal busy, checking
-        try:
-            target, result, refresh = results.get_nowait()
-        except Empty:
-            pass
+    def _arrange_diagnostics(self):
+        grid = self.diagnostic_grid
+        cards = [grid.itemAt(index).widget() for index in range(grid.count())]
+        columns = self.tool_columns
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, columns - 1)
+        for index, widget in enumerate(cards):
+            span = columns - index % columns if index == len(cards) - 1 else 1
+            grid.addWidget(widget, index // columns, index % columns, 1, span)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        width = event.size().width()
+        self.sidebar.setFixedWidth(145 if width < 640 else 190)
+        columns = 1 if width < 805 else 2
+        if columns != self.tool_columns:
+            self._arrange_tools(columns)
+            self._arrange_diagnostics()
+        direction = QBoxLayout.Direction.TopToBottom if width < 700 else QBoxLayout.Direction.LeftToRight
+        self.diagnostic_header.setDirection(direction)
+
+    def closeEvent(self, event):
+        if self.busy:
+            event.ignore()
         else:
-            busy = False
-            progress.stop()
-            progress.configure(value=0)
-            code.set("")
-            target(result)
-            load_status(refresh_server=refresh)
-        if checking and not busy:
-            try:
-                update = update_results.get_nowait()
-            except Empty:
-                pass
-            else:
-                checking = False
-                update_controls()
-                if isinstance(update, Update) and linked:
-                    offer_update(update)
-                elif report_update_check and not isinstance(update, Update):
-                    show_report(update or "Psycode Agent ya está actualizado.")
-        window.after(100, poll)
-
-    window.protocol("WM_DELETE_WINDOW", lambda: None if busy else window.destroy())
-    load_status(refresh_server=True)
-    poll()
-    return window
+            self.timer.stop()
+            super().closeEvent(event)
