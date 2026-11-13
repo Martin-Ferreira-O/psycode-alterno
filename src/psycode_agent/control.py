@@ -4,12 +4,15 @@ import json
 import asyncio
 from concurrent.futures import CancelledError as concurrent_cancelled
 import math
+import os
 import ssl
 import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from urllib.parse import urlsplit
+import certifi
 from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 from .control_transport import ControlTransport
 from .domain import Command
@@ -149,6 +152,12 @@ class WebSocketControl:
                         delay = 0
                 raise ControlUnavailable("CONTROL_RATE_LIMITED", max(0, delay)) from None
             raise ControlUnavailable("CONTROL_HTTP_" + str(status)) from None
+        except ssl.SSLCertVerificationError as exc:
+            self.close()
+            raise ControlUnavailable("CONTROL_TLS_CERTIFICATE_INVALID") from exc
+        except ssl.SSLError as exc:
+            self.close()
+            raise ControlUnavailable("CONTROL_TLS_ERROR") from exc
         except (ConnectionClosed, EOFError) as exc:
             self.close()
             raise self._closed_error(exc) from None
@@ -176,10 +185,22 @@ class WebSocketControl:
             raise ConnectionError("CONTROL_DISCONNECTED") from None
         return ctx.transport.result(future, self.config.http_timeout, self.stop_event)
 
+    def _tls_context(self):
+        try:
+            ca_file = getattr(self.config, "control_ca_file", "")
+            ca_path = None
+            if not ca_file:
+                ca_file = os.environ.get("SSL_CERT_FILE") or certifi.where()
+                ca_path = os.environ.get("SSL_CERT_DIR") or None
+            # Un cafile explícito evita importar intermediarios vencidos de CA/ROOT
+            # de Windows. CONTROL_CA_FILE conserva su bundle privado exclusivo.
+            return ssl.create_default_context(cafile=ca_file, capath=ca_path)
+        except (OSError, ValueError) as exc:
+            raise ControlUnavailable("CONTROL_CA_INVALID") from exc
+
     async def _negotiate(self, ctx):
         proxy = getattr(self.config, "control_proxy", "direct")
-        ca_file = getattr(self.config, "control_ca_file", "")
-        tls = {"ssl": ssl.create_default_context(cafile=ca_file or None)} if ca_file else {}
+        tls = {"ssl": self._tls_context()} if urlsplit(self.config.websocket_url).scheme == "wss" else {}
         ctx.socket = await ctx.transport.open(self.config.websocket_url,
             additional_headers={"Authorization": "Agent " + self.config.agent_token},
             open_timeout=self.config.http_timeout, close_timeout=2,

@@ -251,7 +251,17 @@ los intentos hasta que se actualice la configuración de esa instalación.
 
 El control WSS sigue usando conexión directa de forma predeterminada. En una
 red con proxy, configura `CONTROL_PROXY=system` para usar el proxy de la cuenta
-operadora. Si la red requiere una CA adicional, configura `CONTROL_CA_FILE`
-con un archivo PEM legible por esa cuenta. Se verifica la cadena del certificado
-y el nombre del servidor. Confirma el estado «ready» en esa misma cuenta: una
-vinculación HTTPS por sí sola no comprueba el acceso WSS.
+operadora. Para TLS del servidor WSS se usa un bundle explícito: `CONTROL_CA_FILE`
+tiene prioridad; si está vacío, se respeta `SSL_CERT_FILE` y, en su ausencia, se
+usa certifi. Sin `CONTROL_CA_FILE`, `SSL_CERT_DIR` puede aportar CA adicionales
+en el formato indexado de OpenSSL. No se importan implícitamente los almacenes
+CA/ROOT de Windows.
+
+Si la red requiere una CA institucional, configura `CONTROL_CA_FILE` con un
+bundle PEM legible por esa cuenta. Ese bundle sustituye las otras fuentes;
+incluye las CA públicas necesarias si se requieren ambas. Se verifican cadena
+y nombre del servidor, y una CA ausente o malformada falla sin fallback.
+Confirma el estado «ready» en esa misma cuenta: una vinculación HTTPS por sí
+sola no comprueba el acceso WSS. Los códigos `CONTROL_TLS_CERTIFICATE_INVALID`,
+`CONTROL_TLS_ERROR` y `CONTROL_CA_INVALID` distinguen esos fallos del protocolo.
+Consulta [causa raíz, evidencias y pruebas](WSS-TLS-CA.md).
