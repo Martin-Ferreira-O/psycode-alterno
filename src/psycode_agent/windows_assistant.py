@@ -9,7 +9,7 @@ from threading import Thread
 
 import httpx
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
     QLineEdit, QMenu, QMessageBox, QProgressBar, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
@@ -165,6 +165,14 @@ class AssistantWindow(QWidget):
             item.setCheckable(True)
             layout.addWidget(item)
         layout.addStretch(1)
+        university_logo = label(style="universityLogo")
+        university_logo.setAccessibleName("Universidad Autónoma de Chile")
+        logo_path = Path(__file__).with_name("LOGO-UA-lineal-blanco.png")
+        scale = self.devicePixelRatioF()
+        pixmap = QPixmap(str(logo_path)).scaledToWidth(round(150 * scale), Qt.TransformationMode.SmoothTransformation)
+        pixmap.setDevicePixelRatio(scale)
+        university_logo.setPixmap(pixmap)
+        layout.addWidget(university_logo, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(label(f"Versión {self.release}", "sidebarMeta"))
         return sidebar
 

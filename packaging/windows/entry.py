@@ -78,7 +78,7 @@ def main():
 
 def check_ui():
     from tempfile import TemporaryDirectory
-    from PySide6.QtWidgets import QPushButton
+    from PySide6.QtWidgets import QLabel, QPushButton
 
     from psycode_agent.windows_assistant import create_window
     from psycode_agent.windows_ui import application
@@ -93,8 +93,10 @@ def check_ui():
             app.processEvents()
             assert window.isVisible() and window.windowTitle().endswith(version("psycode-agent"))
             assert window.pairing_nav.isChecked() and app.platformName() == "windows"
+            logo = window.findChild(QLabel, "universityLogo")
+            assert logo.isVisible() and not logo.pixmap().isNull()
             window.support_nav.click()
-            assert window.support_nav.isChecked()
+            assert window.support_nav.isChecked() and logo.isVisible()
             audio = window.findChild(QPushButton, "audioMenu")
             assert audio.isVisible() and audio.isEnabled()
             assert [action.text() for action in audio.menu().actions()] == [
