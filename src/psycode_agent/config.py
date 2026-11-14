@@ -38,11 +38,6 @@ class AgentConfig:
     min_free_bytes: int = 100 * 1024 * 1024
     audio_v2: bool = False
     autonomous: bool = True
-    smile_source: str = ""
-    smile_format: str = "smile.json.v1"
-    smile_command: str = ""
-    smile_interval: float = 300.0
-    smile_timeout: float = 300.0
     autonomy_hours: float = 24.0
     wav_budget_bytes: int = 5 * 1024**3
     reserve_bytes: int = 256 * 1024**2
@@ -181,11 +176,6 @@ class AgentConfig:
             reconnect_max=float(get("RECONNECT_MAX", "30")),
             max_clock_skew=float(get("MAX_CLOCK_SKEW", "30")),
             min_free_bytes=int(get("MIN_FREE_BYTES", str(100 * 1024 * 1024))),
-            smile_source=get("SMILE_SOURCE", ""),
-            smile_format=get("SMILE_FORMAT", "smile.json.v1"),
-            smile_command=get("SMILE_COMMAND", ""),
-            smile_interval=float(get("SMILE_INTERVAL", "300")),
-            smile_timeout=float(get("SMILE_TIMEOUT", "300")),
             box_id=box_id,
             audio_input=get("AUDIO_INPUT", "").strip(),
             chunk_duration=duration,

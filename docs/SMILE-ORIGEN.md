@@ -47,10 +47,8 @@ catálogo y citas se rechaza el envío. Una falla no publica un catálogo vacío
 La consulta directa admite `--boxes N ...` sin límite 3–7; sin ese argumento
 consulta todas las salas físicas descubiertas. La operación automática siempre
 pasa el ámbito autorizado por el servidor. `--catalogo` solo lee salas y requiere
-formato JSON; no descarga citas. `SMILE_COMMAND` externo conserva su interfaz y
-no participa en el descubrimiento automático: para ese flujo usar el extractor
-incluido. Un servidor anterior sin la capacidad anunciada conserva su protocolo
-previo. Los pendientes ya descargados se reenvían antes de descubrir otro catálogo.
+formato JSON y solo consulta salas. Los reportes pendientes se reintentan con
+sus bytes originales mientras el servidor acepte su revisión.
 
 ## Compatibilidad con el servidor
 
@@ -78,12 +76,9 @@ Admite `--fecha AAAA-MM-DD` y `--hasta AAAA-MM-DD`. El comando necesita acceso
 institucional y realiza login y consulta reales; `--help` solo muestra ayuda.
 No se pasan contraseñas por argumentos.
 
-`SMILE_FORMAT=smile.excel.v1` con `SMILE_COMMAND` vacío usa esta misma descarga,
-si la recolección central contiene exactamente un box. Rechaza múltiples boxes
-antes de invocar el descargador: el contrato actual transporta un archivo por
-recolección. No se combinan XLSX ni se envía un ZIP bajo otro formato. Para el
-alcance de varias salas se mantiene `smile.json.v1`. Un comando externo
-configurado mediante `SMILE_COMMAND` conserva su interfaz y formato explícito.
+El formato `smile.excel.v1` se elige en la web para un alcance de un solo box.
+Cada recolección transporta un XLSX por reporte. Usa `smile.json.v1` para
+sincronizar varias salas.
 
 Antes de publicar un XLSX se comprueban ZIP, CRC, XML de libro y hojas y límites
 de descompresión, y la sala de la cabecera A2 debe coincidir con la solicitada. El nombre del archivo no determina la sala. No se guardan páginas HTML como Excel aunque respondan HTTP
@@ -102,12 +97,11 @@ uv sync --locked --no-editable --extra smile --reinstall-package psycode-agent
 uv run --no-sync python -m psycode_agent.smile_scraper --help
 ```
 
-No se instala Chromium ni se necesita Chrome. El extra `smile` conserva `tzdata`
-para la zona horaria en Windows. Configurar en el archivo privado seleccionado
-por `PSYCODE_ENV_FILE`: `SMILE_SOURCE`, `SMILE_USER`, `SMILE_PASSWORD`, `SMILE_URL`,
-`SMILE_FORMAT`, `SMILE_TIMEZONE` y `SMILE_TIMEOUT_SECONDS` (1–300 s por operación de
-red). `SMILE_TIMEOUT` limita el proceso completo, incluidos los reintentos; debe
-ser suficiente para los boxes asignados. El proceso de Smile sigue separado de
+El extra `smile` conserva `tzdata` para la zona horaria en Windows. Configura
+`SMILE_USER`, `SMILE_PASSWORD` y `SMILE_CA_FILE` (si corresponde) en el archivo
+privado de `PSYCODE_ENV_FILE`. El perfil que entrega la web incluye la URL,
+el intervalo, el formato, la zona horaria y los plazos del descargador.
+El proceso de Smile sigue separado de
 la captura y su detención.
 
 Se mantiene `interpolate=False` al leer el archivo privado. El entorno exportado
@@ -117,8 +111,8 @@ bloqueo de revisión existente: corregir la causa antes de `psycode-agent retry-
 
 En **Gestión de PCs**, **Probar colector** verifica desde el equipo designado
 que el perfil integrado permite iniciar sesión y leer el selector de salas.
-La prueba no ejecuta `SMILE_COMMAND`, no consulta citas ni publica el catálogo
-y no retira un bloqueo de revisión. El servidor recibe solo un código de
+La prueba usa el extractor integrado para consultar el selector de salas y
+conserva los bloqueos de revisión existentes. El servidor recibe solo un código de
 resultado. La función se anuncia como `agenda.smile-check.v1` y requiere una
 versión compatible del servidor y del agente; las versiones anteriores
 mantienen su sincronización normal.

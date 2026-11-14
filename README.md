@@ -264,8 +264,6 @@ Los nombres y valores completos están en [.env.example](.env.example); su lectu
 | `CONTROL_PROXY` | `direct` por defecto; `system` usa el proxy de la cuenta. |
 | `CONTROL_CA_FILE` | Bundle CA PEM exclusivo opcional para WSS. Sin este ajuste: `SSL_CERT_FILE` o certifi; se admite `SSL_CERT_DIR` adicional. |
 | `MIN_FREE_BYTES` | Reserva de disco: `104857600` bytes. |
-| `SMILE_SOURCE` | Fuente asignada al colector; vacío desactiva la recolección. |
-| `SMILE_INTERVAL`, `SMILE_TIMEOUT` | Intervalo de recolección y timeout global del descargador: `300` s cada uno. |
 
 La política CA y los códigos TLS del canal WSS se describen en [WSS y certificados CA](docs/WSS-TLS-CA.md). Se mantienen la verificación de certificados y de hostname.
 
@@ -334,9 +332,16 @@ El script conserva el origen y exige un destino de fragmentos vacío. No migra n
 
 ## Smile
 
-Configurar `SMILE_SOURCE` y credenciales solo en el colector designado por el servidor. La recolección funciona independientemente de la captura y conserva la operación y los bytes si debe repetir un envío.
+Desde **Configuración operativa** de la web se eligen el PC colector, la fuente,
+la URL, el alcance, el intervalo, los tiempos máximos, el formato y la zona
+horaria. El agente negocia `agenda.smile-config.v1` por WebSocket y consulta
+el perfil por HTTPS cada cinco segundos mientras está disponible. El servidor
+comprueba la designación y revisión al publicar cada recolección.
 
-La configuración incluye `SMILE_USER`, `SMILE_PASSWORD`, `SMILE_URL`, `SMILE_CA_FILE`, `SMILE_TIMEOUT_SECONDS` y `SMILE_TIMEZONE`. `SMILE_COMMAND` permite envolver otra instalación del extractor existente; recibe la ruta de salida como último argumento y requiere `SMILE_FORMAT` coherente. El timeout global `SMILE_TIMEOUT` limita el subproceso; `SMILE_TIMEOUT_SECONDS` limita cada operación de red.
+Provisiona únicamente `SMILE_USER`, `SMILE_PASSWORD` y, si corresponde,
+`SMILE_CA_FILE` en el archivo privado del PC que puede actuar como colector.
+En Windows, **Importar credenciales de Smile** guarda esos tres campos con DPAPI.
+El colector usa el extractor HTTP incluido.
 
 El extractor HTTP tiene procedencia y checksums documentados. Usa el login y formularios del material entregado por el laboratorio; conserva el JSON nativo para sincronizar todos los boxes asignados. La exportación XLSX original por HTTP está disponible con `--formato xlsx --boxes 3 --salida /ruta/privada/agenda.xlsx`. El XLSX integrado exige una recolección central de un solo box; no combina archivos ni amplía el contrato. Se conserva `interpolate=False` al leer el `.env` y la verificación TLS. Si se usa una CA institucional, indicar su PEM en `SMILE_CA_FILE`; la URL debe coincidir con el certificado. `SMILE_IGNORE_HTTPS_ERRORS=true` se rechaza y requiere corregir esa configuración antes de migrar. Un error de salida deja un bloqueo de revisión; corregir su causa antes de ejecutar `retry-smile`.
 

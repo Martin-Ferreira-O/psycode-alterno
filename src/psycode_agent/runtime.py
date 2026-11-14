@@ -21,6 +21,7 @@ from .fragment_store import FragmentStore
 from .process_supervision import update_gate
 from .protocol import CONFIG_CAPABILITY
 from .smile import SmileCollector
+from .smile_profile import CAPABILITY as SMILE_CONFIG_CAPABILITY
 from .smile_check import CAPABILITY as SMILE_CHECK_CAPABILITY, SmileCheckWorker
 from .session_coordinator import StopCaptureError
 from .storage_guard import StorageGuard
@@ -53,8 +54,7 @@ def validate_config(config):
         raise ValueError("INVALID_CONTROL_POLICY")
     if not config.agent_token:
         raise ValueError("AGENT_CONFIGURATION_INCOMPLETE")
-    if min(config.reconnect_max, config.max_clock_skew, config.min_free_bytes,
-           config.smile_interval, config.smile_timeout) <= 0:
+    if min(config.reconnect_max, config.max_clock_skew, config.min_free_bytes) <= 0:
         raise ValueError("INVALID_LIMIT")
 
 
@@ -70,9 +70,7 @@ def run(config, stop):
         storage_status = storage.check()
         if storage_status["must_stop"]:
             storage.release_for_close()
-        collector = SmileCollector(config) if config.smile_source else None
-        if collector:
-            threading.Thread(target=collector.run, name="smile-collector", daemon=True).start()
+        collector = None
         control = WebSocketControl(config)
         control.stop_event = stop
         loop = None
@@ -209,7 +207,10 @@ def run(config, stop):
                             gate_held = False
                         control.close()
                         ready = control.open()
-                        if SMILE_CHECK_CAPABILITY in ready["capabilities"] and smile_check_stop is None:
+                        if SMILE_CONFIG_CAPABILITY in ready["capabilities"] and collector is None:
+                            collector = SmileCollector(config)
+                            threading.Thread(target=collector.run, name="smile-collector", daemon=True).start()
+                        if collector and SMILE_CHECK_CAPABILITY in ready["capabilities"] and smile_check_stop is None:
                             smile_check_stop = threading.Event()
                             worker = SmileCheckWorker(config, smile_check_stop, collector)
                             threading.Thread(target=worker.run, name="smile-check", daemon=True).start()

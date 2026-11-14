@@ -9,7 +9,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from urllib.parse import urlsplit
 
 from .boxes import is_box
 from .capture_observations import FAULT_LABELS, capture_indicator, read_last_fault, read_observation
@@ -229,26 +228,22 @@ else {{ 'Unprotected' }}
     return f"{'Protegido' if state == 'Protected' else 'Protección completa sin confirmar'} ({drive})"
 
 
-PROFILE_KEYS = ("SMILE_USER", "SMILE_PASSWORD", "SMILE_URL", "SMILE_CA_FILE")
+PROFILE_KEYS = ("SMILE_USER", "SMILE_PASSWORD", "SMILE_CA_FILE")
 
 
-def _validate_smile(values):
-    if not values.get("SMILE_SOURCE") or values.get("SMILE_COMMAND"):
-        return
-    try:
-        url = urlsplit(values.get("SMILE_URL") or "")
-        ca_file = values.get("SMILE_CA_FILE")
-        if (url.scheme == "https" and url.hostname and not (url.username or url.password or url.query or url.fragment)
-                and url.path.rstrip("/").endswith("/index.php")
-                and values.get("SMILE_USER") and values.get("SMILE_PASSWORD")
-                and (not ca_file or (Path(ca_file).is_absolute() and Path(ca_file).is_file()))):
-            return
-    except ValueError:
-        pass
-    raise PairingError("El perfil del colector Smile está incompleto. Pide a soporte que lo prepare nuevamente.")
+def _smile_credentials(source):
+    if not source.is_file():
+        raise PairingError("Indica el archivo .env privado de la cuenta Smile.")
+    values = read_settings(source)
+    local = {key: values.get(key) or "" for key in PROFILE_KEYS}
+    ca_file = local["SMILE_CA_FILE"]
+    if (not local["SMILE_USER"] or not local["SMILE_PASSWORD"]
+            or (ca_file and not (Path(ca_file).is_absolute() and Path(ca_file).is_file()))):
+        raise PairingError("El archivo Smile debe contener usuario y contraseña y, si corresponde, una CA PEM local.")
+    return local
 
 
-def stage_profile(env_file, *, box, audio_input=None, source=None, smile_source=None):
+def stage_profile(env_file, *, box, audio_input=None, source=None):
     """Preparar una sala sin tocar los ajustes del agente que está en ejecución."""
     with operation(env_file):
         if not is_box(box):
@@ -267,14 +262,9 @@ def stage_profile(env_file, *, box, audio_input=None, source=None, smile_source=
         if previous.get("BOX_ID") and previous["BOX_ID"] != box:
             # Una vinculación nueva tras un código rechazado puede corregir el
             # perfil. El colector anterior no se traslada a la sala corregida.
-            profile.update({key: "" for key in (*PROFILE_KEYS, "SMILE_SOURCE", "SMILE_COMMAND")})
-        if smile_source:
-            if source is None or not source.is_file():
-                raise PairingError("Indica el archivo .env privado de la cuenta Smile.")
-            supplied = read_settings(source)
-            profile.update({key: supplied.get(key) or "" for key in PROFILE_KEYS})
-            profile.update(SMILE_SOURCE=smile_source, SMILE_COMMAND="")
-            _validate_smile(profile)
+            profile.update({key: "" for key in PROFILE_KEYS})
+        if source is not None:
+            profile.update(_smile_credentials(source))
         write_private_text(target, with_settings("", profile), protected=True)
 
 
@@ -350,7 +340,6 @@ def apply(env_file, server="", code="", *, recover=False, audio_input=None, audi
             raise PairingError("Este equipo ya tiene una configuración para otro box.")
         merged.update(PSYCODE_INTERNAL_BASE_URL=server)
         merged.setdefault("AGENT_STATE_ROOT", str(env_file.parents[1] / "state"))
-        _validate_smile(merged)
 
         if _powershell(TASK + "[bool]($legacy -and ($legacy.Settings.Enabled -or $legacy.State -eq 'Running'))") == "True":
             raise PairingError("Detecté el inicio anterior. Usa Importar instalación anterior para conservar identidad y pendientes.")
@@ -395,10 +384,17 @@ def apply(env_file, server="", code="", *, recover=False, audio_input=None, audi
         return report + _audio_status(*microphone_preference(env_file, installed))
 
 
-def configure_smile(env_file, source, smile_source):
-    current = read_settings(env_file)
-    stage_profile(env_file, box=current.get("BOX_ID"), source=source, smile_source=smile_source)
-    return apply(env_file, current["PSYCODE_INTERNAL_BASE_URL"])
+def configure_smile(env_file, source):
+    credentials = _smile_credentials(source)
+    with operation(env_file):
+        if _pending(env_file):
+            raise PairingError("Completa la recuperación antes de importar las credenciales de Smile.")
+        installed = read_private_text(env_file, protected=True)
+        if not installed:
+            raise PairingError("Vincula este equipo antes de importar las credenciales de Smile.")
+        write_private_text(env_file, with_settings(installed, credentials), protected=True)
+    return "Credenciales Smile guardadas. La asignación del colector se administra desde la web."
+
 
 def import_legacy(env_file, source):
     with operation(env_file):
@@ -490,8 +486,8 @@ def _diagnostic_report(env_file):
             "Configuración y datos: directorios privados accesibles, prueba DPAPI correcta.",
             f"BitLocker en el volumen de datos: {volume}.",
         ]
-        smile = ("Perfil de colector configurado" if values.get("SMILE_SOURCE")
-                 else "Sin perfil local; solo se requiere en el colector designado")
+        smile = ("Credenciales locales configuradas" if values.get("SMILE_USER") and values.get("SMILE_PASSWORD")
+                 else "Sin credenciales locales; se requieren en el colector designado")
         microphone = _audio_status(*microphone_preference(env_file, values))
         lines = [*equipment, *storage, f"Smile: {smile}.", microphone]
         connection = []

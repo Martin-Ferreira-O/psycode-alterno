@@ -3,11 +3,12 @@
 import os
 import re
 import subprocess
-import sys
-from pathlib import Path
 from uuid import UUID
 
 import httpx
+
+from .smile import scraper_command, scraper_environment
+from .smile_profile import fetch_profile
 
 CAPABILITY = "agenda.smile-check.v1"
 ENDPOINT = "/api/v1/internal/smile-collector-check"
@@ -36,17 +37,15 @@ class SmileCheckWorker:
         return result
 
     def _check(self, source):
-        if not self.config.smile_source:
+        profile = fetch_profile(self.config)
+        if profile is None:
             return "missing_profile"
-        if self.config.smile_source != source:
+        if profile.source != source:
             return "source_mismatch"
-        if self.config.smile_command:
-            return "external_command"
         try:
             subprocess.run(
-                [sys.executable, "-m", "psycode_agent.smile_scraper", "--env-file",
-                 str(Path(os.getenv("PSYCODE_ENV_FILE", ".env")).resolve()), "--catalogo"],
-                timeout=min(60, self.config.smile_timeout), check=True,
+                scraper_command(profile, "--catalogo"), env=scraper_environment(profile),
+                timeout=min(60, profile.timeout), check=True,
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )

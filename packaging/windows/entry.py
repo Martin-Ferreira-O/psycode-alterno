@@ -53,11 +53,10 @@ def main():
         parser = argparse.ArgumentParser(prog="PsycodeAgent.exe provision")
         parser.add_argument("--box", required=True)
         parser.add_argument("--audio-input")
-        parser.add_argument("--smile-source")
         parser.add_argument("--env-file", type=Path)
         args = parser.parse_args(arguments[1:])
         stage_profile(installed_config(), box=args.box, audio_input=args.audio_input,
-                      source=args.env_file, smile_source=args.smile_source)
+                      source=args.env_file)
     elif arguments == ["maintenance-stop-idle"]:
         return 0 if stop_for_update(installed_config()) else 2
     elif arguments[0] in {"maintenance-stop", "maintenance-resume", "maintenance-remove"}:
@@ -68,7 +67,9 @@ def main():
             # Solo el extractor recibe variables Smile. El .env que espera su
             # CLI histórica apunta al dispositivo nulo en Windows.
             values = read_settings(sys.argv[2])
-            os.environ.update({key: val for key, val in values.items() if key.startswith("SMILE_") and val is not None})
+            for key in ("SMILE_USER", "SMILE_PASSWORD", "SMILE_CA_FILE"):
+                if values.get(key) is not None:
+                    os.environ[key] = values[key]
             sys.argv[2] = os.devnull
         return smile_main()
     else:

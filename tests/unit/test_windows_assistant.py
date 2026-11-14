@@ -86,7 +86,7 @@ def test_assistant_returns_to_pairing_after_unlinking(tmp_path, monkeypatch, app
     visible_buttons(view)["Abrir Soporte"].click()
     assert set(visible_buttons(view)) >= {
         "Guardar e iniciar", "Pausar agente", "Cambiar micrófono", "Probar conexión con audio",
-        "Importar perfil Smile", "Ejecutar diagnóstico", "Desvincular",
+        "Importar credenciales de Smile", "Ejecutar diagnóstico", "Desvincular",
     }
     assert "Importar instalación anterior" not in visible_buttons(view)
     visible_buttons(view)["Guardar e iniciar"].click()
@@ -343,7 +343,7 @@ def test_long_microphone_names_fit_and_unchanged_selection_gets_feedback(monkeyp
 
 
 def test_support_pause_smile_and_update_actions(monkeypatch, tmp_path, app, window):
-    from PySide6.QtWidgets import QFileDialog, QInputDialog
+    from PySide6.QtWidgets import QFileDialog
 
     from psycode_agent import windows_assistant
 
@@ -359,7 +359,6 @@ def test_support_pause_smile_and_update_actions(monkeypatch, tmp_path, app, wind
     config = tmp_path / "agent.dpapi"
     profile = tmp_path / "smile.env"
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(profile), ""))
-    monkeypatch.setattr(QInputDialog, "getText", lambda *_, **__: (" ", True))
     view = window(on_update=Mock())
     view.support_nav.click()
     wait_for(app, lambda: check.call_count == 1 and not view.checking)
@@ -368,13 +367,9 @@ def test_support_pause_smile_and_update_actions(monkeypatch, tmp_path, app, wind
     wait_for(app, lambda: "Inicio automático en pausa" in view.feedback.text())
     maintenance.assert_called_once_with(config, "pause")
 
-    visible_buttons(view)["Importar perfil Smile"].click()
-    assert "Indica la fuente asignada" in view.feedback.text()
-    configure_smile.assert_not_called()
-    monkeypatch.setattr(QInputDialog, "getText", lambda *_, **__: (" colector-demo ", True))
-    visible_buttons(view)["Importar perfil Smile"].click()
+    visible_buttons(view)["Importar credenciales de Smile"].click()
     wait_for(app, lambda: view.feedback.text() == "Perfil Smile importado.")
-    configure_smile.assert_called_once_with(config, profile, "colector-demo")
+    configure_smile.assert_called_once_with(config, profile)
 
     visible_buttons(view)["Buscar actualización"].click()
     wait_for(app, lambda: view.feedback.text() == "Psycode Agent ya está actualizado.")

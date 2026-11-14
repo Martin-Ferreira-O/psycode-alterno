@@ -229,7 +229,7 @@ def test_dpapi_windows_round_trip(tmp_path):
     assert settings_file.read_private_text(target, protected=True) == "synthetic private value"
 
 
-def test_profile_only_imports_smile_credentials_on_designated_collector(protected_file, tmp_path):
+def test_profile_only_imports_local_smile_credentials(protected_file, tmp_path):
     source = tmp_path / "private.env"
     source.write_text(
         "SMILE_USER=synthetic\nSMILE_PASSWORD=fixture-only\n"
@@ -237,14 +237,15 @@ def test_profile_only_imports_smile_credentials_on_designated_collector(protecte
         "OBSW_PASSWORD=other-app\n", encoding="utf-8",
     )
     target = protected_file.with_name("profile.dpapi")
-    parameters = dict(box="box-3", audio_input="Micrófono sala 3", source=source)
+    parameters = dict(box="box-3", audio_input="Micrófono sala 3")
     windows_install.stage_profile(protected_file, **parameters)
     assert settings_file.read_settings(target) == {"BOX_ID": "box-3", "AUDIO_INPUT": parameters["audio_input"]}
-    windows_install.stage_profile(protected_file, **parameters, smile_source="test-collector")
+    windows_install.stage_profile(protected_file, **parameters, source=source)
     saved = settings_file.read_settings(target)
     assert saved["SMILE_USER"] == "synthetic"
     assert saved["SMILE_PASSWORD"] == "fixture-only"
-    assert saved["SMILE_SOURCE"] == "test-collector"
+    assert "SMILE_SOURCE" not in saved
+    assert "SMILE_URL" not in saved
     assert "PSYCODE_AGENT_TOKEN" not in saved
     assert "OBSW_PASSWORD" not in saved
     assert b"fixture-only" not in target.read_bytes()

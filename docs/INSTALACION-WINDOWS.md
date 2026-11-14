@@ -81,12 +81,12 @@ una instalación anterior si todavía no hay un perfil local.
   y guarda el identificador de la entrada por box en SQLite local. La selección
   se conserva tras reiniciar Windows y al actualizar el agente. Si Windows
   vuelve a registrar la cámara con otro identificador, selecciónala de nuevo.
-- Solo en el colector designado, abre **Importar perfil Smile**, selecciona
-  el archivo privado e indica la fuente asignada por el servidor. El archivo
-  aporta `SMILE_USER`, `SMILE_PASSWORD`, `SMILE_URL` y, si corresponde,
+- Solo en el colector designado, abre **Importar credenciales de Smile**, selecciona
+  el archivo privado. El administrador elige el PC y la fuente desde la web. El archivo
+  aporta `SMILE_USER`, `SMILE_PASSWORD` y, si corresponde,
   `SMILE_CA_FILE`. El agente guarda estos datos con DPAPI. Smile usa HTTPS
   y cookies en memoria. [Integración de Smile](SMILE-ORIGEN.md).
-  Los demás equipos pueden mostrar «Sin perfil local»: es el estado esperado.
+  Los demás equipos pueden mostrar «Sin credenciales locales»: es el estado esperado.
   En **Gestión de PCs**, un administrador puede pulsar **Probar colector** en
   la tarjeta del equipo designado cuando el servidor y el agente admiten la
   prueba. El PC comprueba el acceso a Smile y el selector de salas; la web

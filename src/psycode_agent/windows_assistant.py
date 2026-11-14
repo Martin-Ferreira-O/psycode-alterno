@@ -13,7 +13,7 @@ from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
-    QApplication, QBoxLayout, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
+    QApplication, QBoxLayout, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
     QLineEdit, QMenu, QMessageBox, QProgressBar, QScrollArea, QSizePolicy, QStackedWidget, QSystemTrayIcon,
     QVBoxLayout, QWidget,
 )
@@ -114,7 +114,6 @@ class AssistantWindow(QWidget):
         self.can_manage = False
         self.capture_root = None
         self.tray = None
-        self.smile_source = ""
         self.profile = None
         self.results = Queue()
         self.update_results = Queue()
@@ -334,7 +333,7 @@ class AssistantWindow(QWidget):
         self.configuration, configuration = card("Configuración")
         configuration.addWidget(label("Importa el perfil de Smile en el equipo designado como colector.", "muted", wrap=True))
         configuration.addStretch(1)
-        configuration.addWidget(button("Importar perfil Smile", self._import_smile))
+        configuration.addWidget(button("Importar credenciales de Smile", self._import_smile))
         self.update_button = button("Buscar actualización", lambda: self._check_updates(manual=True))
         configuration.addWidget(self.update_button)
 
@@ -366,7 +365,6 @@ class AssistantWindow(QWidget):
         retained = _retained_box(values)
         address = values.get("PSYCODE_INTERNAL_BASE_URL") or ""
         box = values.get("BOX_ID") or ""
-        self.smile_source = values.get("SMILE_SOURCE") or ""
         self.can_manage = linked and not pending and not unreadable
         self.capture_root = Path(values["AGENT_STATE_ROOT"]) if values.get("AGENT_STATE_ROOT") else None
         if self.capture_root is None or not self.capture_root.is_absolute():
@@ -674,18 +672,8 @@ class AssistantWindow(QWidget):
         path, _ = QFileDialog.getOpenFileName(self, "Archivo privado de la cuenta Smile")
         if not path:
             return
-        source, accepted = QInputDialog.getText(
-            self, "Colector Smile", "Indica la fuente asignada a este colector. Al importar, el agente se reiniciará.",
-            text=self.smile_source,
-        )
-        if not accepted:
-            return
-        source = source.strip()
-        if not source:
-            self._feedback("Indica la fuente asignada al colector para importar el perfil Smile.", error=True)
-            return
-        self._work(lambda: configure_smile(self.env_file, Path(path), source),
-                   "Importando el perfil Smile…", changes_state=True)
+        self._work(lambda: configure_smile(self.env_file, Path(path)),
+                   "Importando las credenciales de Smile…", changes_state=True)
 
     def _clear_diagnostics(self):
         while self.diagnostic_grid.count():

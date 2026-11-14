@@ -7,10 +7,13 @@ import httpx
 import pytest
 
 from psycode_agent.smile_check import SmileCheckWorker
+from psycode_agent.smile_profile import SmileProfile
 
 
 def test_lost_probe_receipt_does_not_repeat_login(monkeypatch):
-    config = SimpleNamespace(smile_source="smile", smile_command="", smile_timeout=300)
+    config = SimpleNamespace()
+    profile = SmileProfile(1, "smile", "https://smile.example.test/index.php/", 300, 300, 30, "smile.json.v1", "America/Santiago")
+    monkeypatch.setattr("psycode_agent.smile_check.fetch_profile", lambda _: profile)
     worker = SmileCheckWorker(config, Event())
     task = {"request_id": str(uuid4()), "source": "smile"}
     requests, downloads = [], []
@@ -41,13 +44,13 @@ def test_lost_probe_receipt_does_not_repeat_login(monkeypatch):
     }
 
 
-@pytest.mark.parametrize(("source", "command", "result"), [
-    ("", "", "missing_profile"),
-    ("another-source", "", "source_mismatch"),
-    ("smile", "external", "external_command"),
+@pytest.mark.parametrize(("source", "result"), [
+    ("", "missing_profile"),
+    ("another-source", "source_mismatch"),
 ])
-def test_check_does_not_contact_smile_without_matching_builtin_profile(monkeypatch, source, command, result):
-    config = SimpleNamespace(smile_source=source, smile_command=command)
+def test_check_does_not_contact_smile_without_matching_builtin_profile(monkeypatch, source, result):
+    config = SimpleNamespace()
+    monkeypatch.setattr("psycode_agent.smile_check.fetch_profile", lambda _: SimpleNamespace(source=source) if source else None)
     collector = SimpleNamespace(check_lock=Lock())
     worker = SmileCheckWorker(config, Event(), collector)
     requests = []

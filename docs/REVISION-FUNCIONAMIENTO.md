@@ -170,10 +170,8 @@ Las siguientes casillas están **pendientes**, no son resultados aprobados.
 10. [ ] **Smile real, solo colector designado.** Con el extractor HTTP incluido, verificar
     login, zona horaria, campos y boxes asignados, reporte vacío válido frente a
     descarga fallida, antigüedad de revisiones y reintento de los mismos bytes.
-    Probar red institucional, TLS y acceso al perfil bajo la cuenta operadora. Si se usa `SMILE_COMMAND`,
-    revisar expresamente rutas Windows con espacios/comillas: su tokenización
-    usa `shlex` y no fue validada con CreateProcess. El camino incluido usa una
-    lista de argumentos separada y también requiere validación institucional.
+    Probar red institucional, TLS y acceso al perfil bajo la cuenta operadora.
+    Verificar el cambio de colector y la actualización de la revisión desde la web.
 11. [ ] **Capacidad y recuperación con cinco boxes.** Sesiones simultáneas,
     backlog/reintentos, disco, CPU, red, recolección independiente, parada ordenada
     y actualización conservando estado. No se ejecutó carga de cinco equipos.

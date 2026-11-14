@@ -13,6 +13,7 @@ import pytest
 
 from psycode_agent import smile_http, smile_scraper
 from psycode_agent.smile import SmileCollector
+from psycode_agent.smile_profile import SmileProfile
 
 BASE = 'https://smile.example.test/providencia/usmile/index.php/'
 DAY = date(2030, 4, 5)
@@ -250,8 +251,7 @@ def test_custom_ca_preserves_certificate_and_hostname_verification(monkeypatch, 
 
 
 def test_bundled_excel_collection_uses_format_and_central_scope(monkeypatch, tmp_path):
-    config = SimpleNamespace(agent_state_root=str(tmp_path), box_id='box-3', smile_source='smile',
-                             smile_command='', smile_format='smile.excel.v1', smile_timeout=1)
+    config = SimpleNamespace(agent_state_root=str(tmp_path), box_id='box-3')
     collector = SmileCollector(config)
     raw = (ROOT / 'contracts/smile-synthetic.xlsx').read_bytes()
     operation = {'collection_id': 'synthetic', 'boxes': ['box-3'], 'formats': ['smile.excel.v1']}
@@ -266,11 +266,11 @@ def test_bundled_excel_collection_uses_format_and_central_scope(monkeypatch, tmp
         assert argv[argv.index('--formato') + 1] == 'xlsx'
         Path(argv[-1]).write_bytes(raw)
     monkeypatch.setattr('psycode_agent.smile.subprocess.run', download)
-    collector.collect_once()
+    collector.collect_once(SmileProfile(1, "smile", BASE, 300, 60, 30, "smile.excel.v1", "America/Santiago"))
     assert collector.last_sync
     operation['boxes'].append('box-4')
     with pytest.raises(RuntimeError, match='SINGLE_BOX'):
-        collector.collect_once()
+        collector.collect_once(SmileProfile(1, "smile", BASE, 300, 60, 30, "smile.excel.v1", "America/Santiago"))
 
 
 def test_catalogue_discovers_physical_rooms_and_real_external_ids(monkeypatch):

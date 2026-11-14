@@ -22,6 +22,7 @@ from .config import state_root
 from .config import (configuration_journal, stage_configuration, apply_configuration, configured)
 from .protocol import CONFIG_CAPABILITY
 from .smile_check import CAPABILITY as SMILE_CHECK_CAPABILITY
+from .smile_profile import CAPABILITY as SMILE_CONFIG_CAPABILITY
 
 class ControlRejected(RuntimeError):
     def __init__(self, code, *, recoverable=False, correlated=False):
@@ -215,7 +216,7 @@ class WebSocketControl:
                 raise ConnectionError("CONTROL_DISCONNECTED")
             self.phase = "handshake"
         capabilities = ["audio.v1", "audio.v2", "audio.chunk-config.v1", "audio.chunk-config.v2",
-                        "agenda.excel.v1", "agenda.smile-json.v1", SMILE_CHECK_CAPABILITY, CONFIG_CAPABILITY]
+                        "agenda.excel.v1", "agenda.smile-json.v1", SMILE_CHECK_CAPABILITY, SMILE_CONFIG_CAPABILITY, CONFIG_CAPABILITY]
         if self.yield_replaced_lease:
             capabilities.append("control.yield-replaced.v1")
         hello = envelope("hello", {"agent_version": version("psycode-agent"), "capabilities": capabilities})

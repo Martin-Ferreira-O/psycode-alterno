@@ -6,6 +6,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import pytest
 from psycode_agent.smile import SmileCollector
+from psycode_agent.smile_profile import SmileProfile
+
+JSON = SmileProfile(1, "smile", "https://smile.example.test/index.php/", 300, 60, 30, "smile.json.v1", "America/Santiago")
+EXCEL = SmileProfile(**{**JSON.__dict__, "format": "smile.excel.v1"})
 
 
 def test_collection_and_report_remain_stable_after_lost_receipt():
@@ -14,8 +18,7 @@ def test_collection_and_report_remain_stable_after_lost_receipt():
     reports=[]
     downloads=[]
     with tempfile.TemporaryDirectory() as root:
-        cfg=SimpleNamespace(agent_state_root=root,box_id='box-3',smile_source='smile',
-            smile_command='synthetic-downloader',smile_timeout=1)
+        cfg=SimpleNamespace(agent_state_root=root,box_id='box-3')
         collector=SmileCollector(cfg)
         def download(argv,**kwargs):
             downloads.append(argv);Path(argv[-1]).write_bytes(raw)
@@ -28,9 +31,9 @@ def test_collection_and_report_remain_stable_after_lost_receipt():
             return {**operation,'outcome':'valid'}
         collector._http=http
         with patch('psycode_agent.smile.subprocess.run',side_effect=download):
-            with pytest.raises(ConnectionError):collector.collect_once()
+            with pytest.raises(ConnectionError):collector.collect_once(EXCEL)
             assert (collector.root/'report.xlsx').exists()
-            collector.collect_once()
+            collector.collect_once(EXCEL)
         assert len(downloads)==1
         assert reports[0]==reports[1]
         assert not (collector.root/'report.xlsx').exists()
@@ -39,14 +42,13 @@ def test_collection_and_report_remain_stable_after_lost_receipt():
 
 def test_download_failure_cannot_publish_empty_agenda():
     with tempfile.TemporaryDirectory() as root:
-        cfg=SimpleNamespace(agent_state_root=root,box_id='box-3',smile_source='smile',
-            smile_command='synthetic-downloader',smile_timeout=1)
+        cfg=SimpleNamespace(agent_state_root=root,box_id='box-3')
         collector=SmileCollector(cfg);calls=[]
         def http(endpoint,**kwargs):
             calls.append(endpoint);return {'collection_id':'synthetic','generation':1,'boxes':['box-3']}
         collector._http=http
         with patch('psycode_agent.smile.subprocess.run',side_effect=TimeoutError):
-            with pytest.raises(TimeoutError):collector.collect_once()
+            with pytest.raises(TimeoutError):collector.collect_once(JSON)
         assert calls==['agenda-collections']
         assert not (collector.root/'pending.json').exists()
 
@@ -54,8 +56,7 @@ def test_download_failure_cannot_publish_empty_agenda():
 def test_restart_after_update_replays_pending_excel_with_same_identity(tmp_path):
     raw=(Path(__file__).parents[2]/'contracts/smile-synthetic.xlsx').read_bytes()
     operation={'collection_id':'11111111-1111-4111-8111-111111111111','boxes':['box-3']}
-    cfg=SimpleNamespace(agent_state_root=str(tmp_path),box_id='box-3',smile_source='smile',
-                        smile_command='synthetic-downloader',smile_timeout=1,smile_format='smile.excel.v1')
+    cfg=SimpleNamespace(agent_state_root=str(tmp_path),box_id='box-3')
     collector=SmileCollector(cfg)
     reports=[]
     def http(endpoint,**kwargs):
@@ -66,10 +67,8 @@ def test_restart_after_update_replays_pending_excel_with_same_identity(tmp_path)
     collector._http=http
     def download(argv,**kwargs):Path(argv[-1]).write_bytes(raw)
     with patch('psycode_agent.smile.subprocess.run',side_effect=download):
-        with pytest.raises(TimeoutError):collector.collect_once()
+        with pytest.raises(TimeoutError):collector.collect_once(EXCEL)
     # La actualización cambia al HTTP/JSON predeterminado, pero no el pendiente.
-    cfg.smile_command=''
-    cfg.smile_format='smile.json.v1'
     restarted=SmileCollector(cfg)
     def receipt(endpoint,**kwargs):
         assert endpoint=='agenda-reports'
@@ -79,7 +78,7 @@ def test_restart_after_update_replays_pending_excel_with_same_identity(tmp_path)
         return {**operation,'outcome':'valid'}
     restarted._http=receipt
     with patch('psycode_agent.smile.subprocess.run') as downloader:
-        restarted.collect_once()
+        restarted.collect_once(JSON)
         downloader.assert_not_called()
     assert not (restarted.root/'pending.json').exists()
     assert not (restarted.root/'report.xlsx').exists()
@@ -90,8 +89,7 @@ def test_bundled_scraper_cli_keeps_native_contract_and_central_scope():
     operation={'collection_id':'11111111-1111-4111-8111-111111111111','generation':8,'boxes':['box-3'],
                'formats':['smile.json.v1']}
     with tempfile.TemporaryDirectory() as root:
-        cfg=SimpleNamespace(agent_state_root=root,box_id='box-3',smile_source='smile',
-                            smile_command='',smile_timeout=1,smile_format='smile.json.v1')
+        cfg=SimpleNamespace(agent_state_root=root,box_id='box-3')
         collector=SmileCollector(cfg);seen=[]
         def download(argv,**kwargs):
             seen.append(argv)
@@ -103,7 +101,7 @@ def test_bundled_scraper_cli_keeps_native_contract_and_central_scope():
             assert kwargs['files']['archivo'][1].read()==native
             return {**operation,'outcome':'valid'}
         collector._http=http
-        with patch('psycode_agent.smile.subprocess.run',side_effect=download):collector.collect_once()
+        with patch('psycode_agent.smile.subprocess.run',side_effect=download):collector.collect_once(JSON)
         assert seen[0][1:3]==['-m','psycode_agent.smile_scraper']
         assert seen[0][seen[0].index('--boxes')+1]=='3'
         assert '--headless' not in seen[0]
@@ -130,8 +128,7 @@ def test_http_sources_match_documented_provenance():
 
 
 def test_bundled_collector_publishes_catalogue_and_pins_authorized_real_ids(monkeypatch,tmp_path):
-    cfg=SimpleNamespace(agent_state_root=str(tmp_path),box_id='box-3',smile_source='smile',
-        smile_command='',smile_timeout=1,smile_format='smile.json.v1')
+    cfg=SimpleNamespace(agent_state_root=str(tmp_path),box_id='box-3')
     collector=SmileCollector(cfg);calls=[];commands=[]
     rooms=[{'box':'box-18','name':'BOX DE ATENCIÓN 18','smile_box_id':'91'}]
     operation={'collection_id':'11111111-1111-4111-8111-111111111111','boxes':['box-18'],
@@ -154,23 +151,22 @@ def test_bundled_collector_publishes_catalogue_and_pins_authorized_real_ids(monk
             Path(argv[argv.index('--salida')+1]).write_text('[]')
     collector._http=http
     monkeypatch.setattr('psycode_agent.smile.subprocess.run',download)
-    collector.collect_once()
+    collector.collect_once(JSON)
     assert calls==['agenda-collections','smile-room-catalogues','agenda-reports']
     assert len(commands)==2
     operation['boxes']=[];operation['room_mapping']={};calls.clear();commands.clear()
-    collector.collect_once()
+    collector.collect_once(JSON)
     assert calls==['agenda-collections','smile-room-catalogues'] and len(commands)==1
 
 
 def test_failed_catalogue_does_not_publish_empty_snapshot(monkeypatch,tmp_path):
-    cfg=SimpleNamespace(agent_state_root=str(tmp_path),box_id='box-3',smile_source='smile',
-        smile_command='',smile_timeout=1,smile_format='smile.json.v1')
+    cfg=SimpleNamespace(agent_state_root=str(tmp_path),box_id='box-3')
     collector=SmileCollector(cfg);calls=[]
     def http(endpoint,**kwargs):
         calls.append(endpoint);return {'collection_id':'synthetic','boxes':['box-3'],'catalogue_supported':True}
     collector._http=http
     monkeypatch.setattr('psycode_agent.smile.subprocess.run',lambda *a,**k: (_ for _ in ()).throw(TimeoutError()))
-    with pytest.raises(TimeoutError):collector.collect_once()
+    with pytest.raises(TimeoutError):collector.collect_once(JSON)
     assert calls==['agenda-collections']
     assert not (collector.root/'pending.json').exists()
 
@@ -182,3 +178,36 @@ def test_catalogue_schema_preserves_explicit_real_id_correspondence():
     payload={'version':'1.0','source':'smile','collection_id':'11111111-1111-4111-8111-111111111111',
         'rooms':[{'box':'box-18','name':'BOX DE ATENCIÓN 18','smile_box_id':'91'}]}
     Draft202012Validator(schema,format_checker=FormatChecker()).validate(payload)
+
+
+def test_polling_enables_updates_and_disables_collection_without_restart(monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    changed = replace(JSON, revision=2, interval=600, url="https://other.example.test/index.php/")
+    replies = iter([None, JSON, JSON, changed, None, None])
+    collector = SmileCollector(SimpleNamespace(box_id="box-3", agent_state_root=str(tmp_path)))
+    calls = []
+    polls = []
+
+    def profile(_):
+        polls.append(1)
+        value = next(replies)
+        if len(polls) == 6:
+            collector.stop.set()
+        return value
+
+    monkeypatch.setattr("psycode_agent.smile.fetch_profile", profile)
+    monkeypatch.setattr(collector.stop, "wait", lambda _: None)
+    monkeypatch.setattr(collector, "collect_once", calls.append)
+    collector.run()
+    assert calls == [JSON, changed]
+
+
+def test_agent_ignores_local_smile_operational_variables():
+    from psycode_agent.config import AgentConfig
+
+    config = AgentConfig.from_values({
+        "BOX_ID": "box-3", "SMILE_SOURCE": "legacy", "SMILE_COMMAND": "example",
+        "SMILE_INTERVAL": "invalid", "SMILE_TIMEOUT": "invalid",
+    })
+    assert not any(hasattr(config, key) for key in ("smile_source", "smile_command", "smile_interval", "smile_timeout"))
