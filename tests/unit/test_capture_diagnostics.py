@@ -9,6 +9,7 @@ def make_runner():
     runner.audio_ready = threading.Event()
     runner.capture_finished = threading.Event()
     runner.stop_event = threading.Event()
+    runner.authorization_confirmed = threading.Event()
     return runner
 
 
@@ -23,9 +24,12 @@ def test_diagnostico_captura_activa():
     result = runner.diagnostics()
 
     assert result["capture_state"] == "active"
+    assert not result["authorization_confirmed"]
     assert result["pcm_progress"]["state"] == "DIGITAL_SILENCE"
     assert result["pcm_progress"]["samples_received"] == 16000
     assert result["pcm_progress"]["last_fragment_sequence"] == 0
+    runner.authorization_confirmed.set()
+    assert runner.diagnostics()["authorization_confirmed"]
 
 
 def test_diagnostico_detecta_estancamiento_y_parada():

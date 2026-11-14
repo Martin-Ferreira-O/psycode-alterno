@@ -75,7 +75,7 @@ def test_detiene_microfono_vivo_sin_progreso_pcm(tmp_path, monkeypatch):
     )
     stop = threading.Event()
 
-    with pytest.raises(RuntimeError, match="AGENT_PCM_STALLED"):
+    with pytest.raises(audio_chunker.MicrophoneCaptureError, match="AGENT_PCM_STALLED"):
         audio_chunker.capture_audio(
             config=config,
             seconds=None,
@@ -87,6 +87,5 @@ def test_detiene_microfono_vivo_sin_progreso_pcm(tmp_path, monkeypatch):
 
     assert runner.pcm_progress.snapshot()["samples_received"] == 1600
     assert runner.pcm_watchdog_fault == "AGENT_PCM_STALLED"
-    assert runner.local_end_reason == "AGENT_INTERRUPTED"
     assert process.ended.is_set()
     assert stop.is_set()

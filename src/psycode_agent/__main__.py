@@ -6,7 +6,7 @@ import signal
 import sys
 import threading
 from dataclasses import replace
-from datetime import datetime, timezone
+from .capture_observations import read_last_fault, read_observation
 from .config import AgentConfig, state_root
 from .settings_file import read_settings
 from .command_journal import CommandJournal
@@ -83,20 +83,12 @@ def main():
                   "recovery": journal.unresolved_sessions(), "storage": StorageGuard(config).check(),
                   "accepted_cleanup": store.cleanup}
         # Diagnósticos locales sin modificar el contrato de status WebSocket.
-        observations_path = state_root(config) / config.box_id / "observations" / "current.json"
-        try:
-            observations = json.loads(observations_path.read_text(encoding="utf-8"))
-            observed = datetime.fromisoformat(observations["observed_at"])
-            if (not isinstance(observations, dict)
-                    or observations.get("box") != config.box_id
-                    or observed.tzinfo is None):
-                raise ValueError("AGENT_OBSERVATIONS_INVALID")
-            age = max(0.0, (datetime.now(timezone.utc) - observed).total_seconds())
-            observations["observation_age_seconds"] = round(age, 3)
-            observations["stale"] = age > 15
+        observations = read_observation(state_root(config), config.box_id)
+        if observations is not None:
             result["capture_observations"] = observations
-        except (OSError, ValueError, TypeError, KeyError, AttributeError):
-            pass
+        fault = read_last_fault(state_root(config), config.box_id)
+        if fault is not None:
+            result["last_capture_fault"] = fault
         if args.action == "diagnose":
             result["microphone"] = microphone_status(config.audio_input, endpoint_id=config.audio_input_id)
         print(json.dumps(result))

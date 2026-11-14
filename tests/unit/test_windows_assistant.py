@@ -404,3 +404,50 @@ def test_legacy_import_returns_to_the_linked_equipment(monkeypatch, tmp_path, ap
     wait_for(app, lambda: "Abrir Soporte" in visible_buttons(view))
     assert view.pairing_nav.isChecked()
     assert "ruta de datos importadas" in view.feedback.text()
+
+
+def test_close_keeps_recording_status_in_tray_and_can_reopen(monkeypatch, tmp_path, app, window):
+    from datetime import datetime, timedelta, timezone
+    from PySide6.QtWidgets import QSystemTrayIcon
+    from psycode_agent import windows_assistant
+    from psycode_agent.filesystem import atomic_write_json
+
+    monkeypatch.setattr(windows_assistant, "read_settings", lambda _: {
+        "BOX_ID": "box-3", "PSYCODE_AGENT_TOKEN": "synthetic", "AGENT_STATE_ROOT": str(tmp_path),
+    })
+    monkeypatch.setattr(QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(lambda: True))
+    path = tmp_path / "box-3" / "observations" / "current.json"
+    observed = datetime.now(timezone.utc)
+    capture = {"capture_state": "active", "authorization_confirmed": False}
+    payload = {"box": "box-3", "observed_at": observed.isoformat(), "capture": capture}
+    atomic_write_json(path, payload)
+    view = window()
+    quit_application = Mock()
+    view.enable_tray(quit_application)
+    assert view.tray.property("tone") == "waiting"
+    assert not view.close()
+    assert not view.isVisible() and view.tray.isVisible()
+    quit_application.assert_not_called()
+
+    capture["authorization_confirmed"] = True
+    atomic_write_json(path, payload)
+    view._refresh_capture()
+    assert view.tray.property("tone") == "recording"
+    assert "Grabando" in view.tray.toolTip()
+
+    payload.update(capture=None, capture_fault="MICROPHONE_DISCONTINUITY")
+    atomic_write_json(path, payload)
+    view._refresh_capture()
+    assert view.tray.property("tone") == "error"
+    assert "salto" in view.tray.toolTip()
+
+    payload["observed_at"] = (observed - timedelta(minutes=1)).isoformat()
+    atomic_write_json(path, payload)
+    view._refresh_capture()
+    assert "Sin estado reciente" in view.tray.toolTip()
+
+    view.tray.contextMenu().actions()[0].trigger()
+    assert view.isVisible() and not view.tray.isVisible()
+    view.tray.contextMenu().actions()[1].trigger()
+    quit_application.assert_called_once()
+    monkeypatch.setattr(QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(lambda: False))

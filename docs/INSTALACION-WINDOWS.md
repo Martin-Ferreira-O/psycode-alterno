@@ -6,6 +6,15 @@ sesión, sigue activo si se cierra el asistente y recupera su proceso mediante
 el supervisor existente. El Programador de tareas y el lock de la raíz de
 estado limitan la ejecución a una instancia.
 
+Pulsa **X** para ocultar el asistente en el área de notificación de Windows.
+El icono está verde cuando se reciben muestras y el servidor confirmó el
+inicio. El ámbar indica inicio o cierre en curso, el gris indica espera de
+sesión y el rojo muestra un fallo de captura, de almacenamiento o un estado
+del agente que dejó de actualizarse. Pasa el puntero sobre el icono para ver
+el motivo. Puedes volver a abrir la ventana desde el icono o desde Inicio.
+Para cerrar el asistente por completo usa **Salir del asistente** en el menú
+del icono. Windows puede mostrarlo bajo la flecha de iconos ocultos.
+
 La tarea de inicio se registra con **Ejecutar con los privilegios más altos**
 para la cuenta operadora, que debe poder autorizar el registro como
 administradora. Windows puede solicitar esa autorización al vincular, al
@@ -122,6 +131,8 @@ Al abrir el asistente se busca una versión posterior en segundo plano. Si
 aparece **Nueva actualización**, elige **Actualizar** para descargar y verificar el
 tamaño y SHA-256 antes de ejecutar el instalador. El instalador vuelve a abrir
 el asistente y conserva el perfil, los journals, los ACK y los WAV pendientes.
+Para instalar manualmente o desinstalar, cierra también el asistente desde la
+bandeja con **Salir del asistente**.
 Si hay una captura en curso o se está atendiendo una orden, aplaza el reemplazo.
 Vuelve a abrir el asistente o usa **Buscar actualización** para reintentar.
 La actualización automática reanuda el inicio automático si estaba habilitado.

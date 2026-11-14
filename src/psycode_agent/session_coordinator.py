@@ -10,6 +10,8 @@ from .control import AckRejected
 
 from psycode_agent.domain import Command
 
+from .audio_chunker import MicrophoneCaptureError
+from .capture_observations import record_fault
 from .capture_runner import CaptureRunner
 from .session_state import SessionState
 from .fragment_store import FragmentStore, FragmentStoreError
@@ -50,6 +52,7 @@ class SessionCoordinator:
         self.runner = None
         self.thread = None
         self.capture_error = None
+        self.capture_fault = None
         self._interruption_reported = False
 
         self._start_command_id = None
@@ -78,6 +81,23 @@ class SessionCoordinator:
     def capture_in_progress(self):
         with self._capture_state_lock:
             return self._starting_session is not None or self.session_id is not None
+
+    def capture_observation(self):
+        with self._capture_state_lock:
+            runner = self.runner or self._starting_runner
+            return {
+                "capturing": runner is not None,
+                "capture": runner.diagnostics() if runner is not None else None,
+                "capture_fault": self.capture_fault,
+            }
+
+    def _record_capture_fault(self, session_id, code):
+        with self._capture_state_lock:
+            self.capture_fault = code
+        try:
+            record_fault(self.state_root, self.config.box_id, session_id, code)
+        except OSError:
+            pass
 
     def _local_end(self, session_id, runner=None, *, reason_code="RECOVERY_STOPPED"):
         existing = self.local_state.get(session_id) if self.local_state is not None else None
@@ -108,7 +128,8 @@ class SessionCoordinator:
         else:
             ended_at = self._now()
         if self.local_state is not None:
-            return self.local_state.record(session_id, ended_at, final_sequence, reason_code)
+            return self.local_state.record(session_id, ended_at, final_sequence, reason_code,
+                                           fault_code=self.capture_fault if runner is not None else None)
         return {"capture_ended_at": ended_at.isoformat(), "final_sequence": final_sequence}
 
     def _release_capture(self, session_id):
@@ -387,6 +408,7 @@ class SessionCoordinator:
             with self._capture_state_lock:
                 stopped = command.session_id in self._stopped_sessions or not self.start_allowed()
                 if not stopped:
+                    self.capture_fault = None
                     self._starting_runner, self._starting_session = runner, command.session_id
             if stopped:
                 raise StaleCommand("AGENT_SESSION_STOPPED")
@@ -410,15 +432,31 @@ class SessionCoordinator:
                                 return
                         runner.run(command.session_id, runner.capture_started_at)
                     except Exception as exc:
-                        self.capture_error = exc
+                        with self._capture_state_lock:
+                            self.capture_error = exc
+                            if isinstance(exc, MicrophoneCaptureError):
+                                code = str(exc)
+                                # El servidor puede emitir una orden nueva después de confirmar
+                                # el cierre. El WAV de esta sesión conserva su línea de tiempo.
+                                if not getattr(runner, "local_end_reason", None):
+                                    runner.local_end_reason = "RECOVERY_STOPPED"
+                            else:
+                                code = "DISK_LOW" if str(exc) == "DISK_LOW" else "LOCAL_CAPTURE_FAILED"
+                                if not getattr(runner, "local_end_reason", None):
+                                    runner.local_end_reason = "DISK_LOW" if code == "DISK_LOW" else "AGENT_INTERRUPTED"
+                        self._record_capture_fault(command.session_id, code)
                     finally:
                         try:
                             if runner.audio_ready.is_set():
+                                if self.capture_error is not None:
+                                    wait_until_idle(self.state_root)
                                 self._finalize_local_capture(command.session_id, runner)
                             else:
                                 self._release_capture(command.session_id)
                         except Exception as exc:
                             self.capture_error = exc
+                            if self.capture_fault is None:
+                                self._record_capture_fault(command.session_id, "LOCAL_CAPTURE_FAILED")
 
                 self._early_thread = threading.Thread(target=early_capture, name="capture-audio", daemon=True)
                 self._early_thread.start()
@@ -429,7 +467,11 @@ class SessionCoordinator:
                         break
                     runner.audio_ready.wait(min(0.05, remaining))
                 if not runner.audio_ready.is_set():
+                    timed_out = (not runner.stop_event.is_set() and not runner.capture_finished.is_set()
+                                 and ready_limit < runner.capture_deadline and time.monotonic() >= ready_limit)
                     runner.stop()
+                    if timed_out:
+                        self._record_capture_fault(command.session_id, "MICROPHONE_NO_AUDIO")
                     return self.reject_start(command)
                 started_at = runner.first_audio_at
             else:
@@ -459,6 +501,8 @@ class SessionCoordinator:
             if not exc.recoverable:
                 runner.local_end_reason = "AGENT_INTERRUPTED"
                 runner.stop()
+                if getattr(self.config, "autonomous", False) and self.capture_fault is None:
+                    self._record_capture_fault(command.session_id, "START_ACK_REJECTED")
                 self._pending_start = None
                 self._pending_confirmation = None
                 self._completed_commands[command.command_id] = None
@@ -475,9 +519,6 @@ class SessionCoordinator:
                 if (runner.stop_event.is_set() or runner.capture_finished.is_set()
                         or self.capture_error is not None or time.monotonic() >= self._deadline):
                     # Confirmar tarde habilita recuperar pendientes, nunca reinicia audio.
-                    if self.capture_error is not None:
-                        runner.local_end_reason = "AGENT_INTERRUPTED"
-                        runner.stop()
                     self._pending_start = None
                     self._pending_confirmation = None
                     self._completed_commands[command.command_id] = command.session_id
@@ -736,10 +777,12 @@ class SessionCoordinator:
         if session_id is None:
             return None
         if error is not None:
+            if getattr(self.config, "autonomous", False):
+                # El cierre durable informa el motivo después de liberar el
+                # micrófono. La interrupción WSS forzaría un fallo antes del cierre.
+                return None
             if not self._interruption_reported:
                 self.control.interrupted(self.config.box_id, session_id, error_code="AGENT_INTERRUPTED")
                 self._interruption_reported = True
-            if not getattr(self.config, "autonomous", False):
-                raise RuntimeError("La captura termino con un fallo tecnico") from error
-            return None
+            raise RuntimeError("La captura termino con un fallo tecnico") from error
         return self.control.heartbeat(self.config.box_id, session_id)

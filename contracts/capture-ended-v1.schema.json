@@ -20,6 +20,17 @@
       "minimum": -1,
       "maximum": 9223372036854775806
     },
+    "fault_code": {
+      "enum": [
+        "AGENT_PCM_STALLED",
+        "MICROPHONE_NO_AUDIO",
+        "MICROPHONE_DISCONTINUITY",
+        "MICROPHONE_CAPTURE_FAILED",
+        "LOCAL_CAPTURE_FAILED",
+        "DISK_LOW",
+        "START_ACK_REJECTED"
+      ]
+    },
     "reason_code": {
       "enum": [
         "AUTHORIZATION_ENDED",

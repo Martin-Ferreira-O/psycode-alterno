@@ -70,7 +70,19 @@ Desde 2.0.3, el agente ancla UTC al reloj monotónico mediante el intercambio
 y vuelve a validar la orden de inicio con `sync` antes de abrir el micrófono.
 La referencia y el plazo quedan fijos durante la captura. Si hay una
 discontinuidad de adquisición, se conserva el parcial previo al salto y se
-cierra la sesión sin comprimir la pausa.
+cierra la sesión sin comprimir la pausa. Si ya llegaron muestras y se interrumpe
+el micrófono, el agente guarda el audio válido y reporta el cierre físico como
+`RECOVERY_STOPPED`. Con la autorización todavía vigente y el cierre recibido,
+el coordinador central puede emitir una orden para una nueva sesión. El
+intervalo de la interrupción queda sin audio.
+
+**Soporte → Ejecutar diagnóstico** y `psycode-agent status` muestran la última
+causa observada. `AGENT_PCM_STALLED` indica que dejaron de llegar muestras.
+`MICROPHONE_DISCONTINUITY` indica un salto de adquisición o pérdida de bloques
+reportada por el controlador o la cola local. `MICROPHONE_CAPTURE_FAILED`
+identifica el fallo del proceso de micrófono o de su canal PCM. El diagnóstico
+se guarda localmente y un servidor compatible recibe la causa por sesión en
+`fault_code`, dentro de la confirmación de cierre.
 
 Un inicio ejecutado con primera muestra durable se reconcilia desde el journal
 si el outbox todavía no existe. Los ACK rechazados de forma definitiva quedan

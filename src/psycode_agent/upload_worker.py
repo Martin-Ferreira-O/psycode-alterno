@@ -55,8 +55,9 @@ class UploadWorker:
                 continue
             try:
                 self._end_attempted = True
+                detail = {"fault_code": local["fault_code"]} if "fault_code" in local else {}
                 receipt = sender(local["session_id"], local["capture_ended_at"],
-                    local["final_sequence"], local["reason_code"])
+                    local["final_sequence"], local["reason_code"], **detail)
                 if isinstance(receipt, dict):
                     states.mark_received(local["session_id"], receipt, expected=local)
             except (httpx.RequestError, FragmentUploadError):

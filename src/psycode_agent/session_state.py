@@ -4,6 +4,7 @@ import threading
 from datetime import datetime
 from uuid import UUID
 
+from .capture_observations import FAULT_LABELS
 from .config import state_root
 from .filesystem import atomic_write_json, private_directory, durable_replace, durable_unlink
 
@@ -27,7 +28,8 @@ class SessionState:
                 or data.get("session_id") != str(session_id)
                 or (data.get("final_sequence") is not None and (
                     type(data["final_sequence"]) is not int or data["final_sequence"] < -1))
-                or data.get("reason_code") not in _reasons):
+                or data.get("reason_code") not in _reasons
+                or ("fault_code" in data and data["fault_code"] not in FAULT_LABELS)):
             raise ValueError("LOCAL_SESSION_STATE_INVALID")
         if datetime.fromisoformat(data["capture_ended_at"]).tzinfo is None:
             raise ValueError("LOCAL_SESSION_STATE_INVALID")
@@ -56,8 +58,8 @@ class SessionState:
                             self._quarantine(destination)
                             previous = None
                         if previous is not None:
-                            immutable = ("version", "box", "session_id", "capture_ended_at", "reason_code")
-                            if any(candidate[key] != previous[key] for key in immutable):
+                            immutable = ("version", "box", "session_id", "capture_ended_at", "reason_code", "fault_code")
+                            if any(candidate.get(key) != previous.get(key) for key in immutable):
                                 raise ValueError("LOCAL_SESSION_STATE_CONFLICT")
                             if previous["final_sequence"] is not None and candidate["final_sequence"] != previous["final_sequence"]:
                                 raise ValueError("LOCAL_FINAL_SEQUENCE_CONFLICT")
@@ -80,11 +82,11 @@ class SessionState:
             self._quarantine(path)
             return None
 
-    def record(self, session_id, ended_at, final_sequence, reason_code):
+    def record(self, session_id, ended_at, final_sequence, reason_code, *, fault_code=None):
         with _state_lock:
-            return self._record(session_id, ended_at, final_sequence, reason_code)
+            return self._record(session_id, ended_at, final_sequence, reason_code, fault_code)
 
-    def _record(self, session_id, ended_at, final_sequence, reason_code):
+    def _record(self, session_id, ended_at, final_sequence, reason_code, fault_code):
         session_id = str(UUID(str(session_id)))
         existing = self.get(session_id)
         if existing is not None:
@@ -95,12 +97,15 @@ class SessionState:
             elif existing["final_sequence"] != final_sequence and final_sequence is not None:
                 raise RuntimeError("LOCAL_FINAL_SEQUENCE_CONFLICT")
             return existing
-        if reason_code not in _reasons or ended_at.tzinfo is None or (final_sequence is not None and (
-                type(final_sequence) is not int or final_sequence < -1)):
+        if (reason_code not in _reasons or (fault_code is not None and fault_code not in FAULT_LABELS)
+                or ended_at.tzinfo is None or (final_sequence is not None and (
+                type(final_sequence) is not int or final_sequence < -1))):
             raise ValueError("LOCAL_SESSION_STATE_INVALID")
         data = dict(version=1, box=self.box, session_id=session_id,
                     capture_ended_at=ended_at.isoformat(), final_sequence=final_sequence,
                     reason_code=reason_code)
+        if fault_code is not None:
+            data["fault_code"] = fault_code
         atomic_write_json(self.root / (session_id + ".json"), data)
         return data
 

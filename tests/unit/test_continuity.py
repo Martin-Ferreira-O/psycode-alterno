@@ -189,6 +189,7 @@ def test_runtime_reconnects_beyond_previous_failure_limit_and_keeps_uploader(tmp
     control.open.side_effect = opened
     coordinator = Mock(session_id=None)
     coordinator.runner = None
+    coordinator.capture_observation.return_value = {"capturing": False, "capture": None, "capture_fault": None}
     loop = SimpleNamespace(config=cfg, coordinator=coordinator, heartbeat_interval=30,
                            check_startup_recovery=Mock())
     ticks = []

@@ -12,6 +12,7 @@ import sys
 from urllib.parse import urlsplit
 
 from .boxes import is_box
+from .capture_observations import FAULT_LABELS, capture_indicator, read_last_fault, read_observation
 from .config import AgentConfig, note_local_configuration
 from .filesystem import durable_unlink, lock_file, open_private, private_directory
 from .microphone import microphone_status
@@ -503,6 +504,14 @@ def _diagnostic_report(env_file):
             disk = f"Disco disponible: {shutil.disk_usage(root).free / 1024**3:.1f} GiB."
             storage.append(disk)
             lines.append(disk)
+            box = values.get("BOX_ID")
+            if is_box(box):
+                _, capture_status = capture_indicator(read_observation(root, box))
+                connection.append(f"Captura local: {capture_status}.")
+                fault = read_last_fault(root, box)
+                if fault is not None:
+                    code = fault["code"]
+                    connection.append(f"Último fallo de captura: {FAULT_LABELS[code]} ({code}).")
             try:
                 sample = json.loads((root / "supervisor-status.json").read_text(encoding="utf-8"))
                 age = (datetime.now(timezone.utc) - datetime.fromisoformat(sample["observed_at"])).total_seconds()

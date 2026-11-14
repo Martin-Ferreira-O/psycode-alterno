@@ -1,6 +1,7 @@
 """Asistente local de configuración y operación para Windows."""
 
 from contextlib import contextmanager
+from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
 from queue import Empty, Queue
@@ -9,16 +10,21 @@ from threading import Thread
 
 import httpx
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
-    QLineEdit, QMenu, QMessageBox, QProgressBar, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
+    QLineEdit, QMenu, QMessageBox, QProgressBar, QScrollArea, QSizePolicy, QStackedWidget, QSystemTrayIcon,
+    QVBoxLayout, QWidget,
 )
 
 from .audio_test import SCENARIOS
+from .boxes import is_box
+from .capture_observations import capture_indicator, read_observation
 from .microphone import microphone_status
 from .microphone_preferences import microphone_preference
 from .pairing import PairingError
+from .process_supervision import runtime_root
 from .settings_file import read_settings
 from .windows_install import (
     _pending, _retained_box, apply, configure_smile, diagnostic_sections, import_legacy, maintenance, unlink,
@@ -58,14 +64,33 @@ def launch(env_file):
         nonlocal installer
         installer = path
 
+    app = application()
+    address = "PsycodeAgent-" + sha256(str(env_file.resolve()).casefold().encode()).hexdigest()[:32]
     with assistant_lock() as first:
         if not first:
+            socket = QLocalSocket()
+            socket.connectToServer(address)
+            socket.waitForConnected(500)
             return
-        app = application()
+        server = QLocalServer()
+        server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+        listening = server.listen(address)
         callback = install if installed_for_updates(sys.executable) else None
         window = create_window(env_file, on_update=callback)
+
+        def reopen():
+            while socket := server.nextPendingConnection():
+                socket.abort()
+                socket.deleteLater()
+            window.open_from_tray()
+
+        server.newConnection.connect(reopen)
+        window.enable_tray(app.quit)
+        if listening and server.hasPendingConnections():
+            reopen()
         window.show()
         app.exec()
+        server.close()
     if installer is not None:
         try:
             start_update(installer, sys.executable)
@@ -87,6 +112,8 @@ class AssistantWindow(QWidget):
         self.busy = False
         self.checking = False
         self.can_manage = False
+        self.capture_root = None
+        self.tray = None
         self.smile_source = ""
         self.profile = None
         self.results = Queue()
@@ -134,6 +161,10 @@ class AssistantWindow(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll)
         self.timer.start(80)
+        self.capture_timer = QTimer(self)
+        self.capture_timer.timeout.connect(self._refresh_capture)
+        self.capture_timer.start(1000)
+        self._refresh_capture()
         if self.can_manage and self.on_update is not None:
             QTimer.singleShot(0, self._check_updates)
 
@@ -165,6 +196,8 @@ class AssistantWindow(QWidget):
             item.setCheckable(True)
             layout.addWidget(item)
         layout.addStretch(1)
+        self.capture_status = label("Equipo sin vincular", "captureStatus", wrap=True)
+        layout.addWidget(self.capture_status)
         university_logo = label(style="universityLogo")
         university_logo.setAccessibleName("Universidad Autónoma de Chile")
         logo_path = Path(__file__).with_name("LOGO-UA-lineal-blanco.png")
@@ -335,6 +368,12 @@ class AssistantWindow(QWidget):
         box = values.get("BOX_ID") or ""
         self.smile_source = values.get("SMILE_SOURCE") or ""
         self.can_manage = linked and not pending and not unreadable
+        self.capture_root = Path(values["AGENT_STATE_ROOT"]) if values.get("AGENT_STATE_ROOT") else None
+        if self.capture_root is None or not self.capture_root.is_absolute():
+            try:
+                self.capture_root = runtime_root(self.env_file) if self.can_manage else None
+            except (OSError, ValueError):
+                self.capture_root = None
         profile = (self.can_manage, box, address, pending, unreadable)
         if profile != self.profile:
             self.profile = profile
@@ -371,6 +410,62 @@ class AssistantWindow(QWidget):
         self.feedback.setText(message)
         restyle(self.feedback, "error", error)
         self.feedback.setVisible(bool(message))
+
+    def enable_tray(self, quit_application):
+        self.tray = QSystemTrayIcon(self)
+        menu = QMenu(self)
+        menu.addAction("Abrir Psycode Agent", self.open_from_tray)
+        menu.addAction("Salir del asistente", lambda: self._exit_assistant(quit_application))
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self._tray_activated)
+        self._refresh_capture()
+
+    def _tray_activated(self, reason):
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            self.open_from_tray()
+
+    def open_from_tray(self):
+        if self.tray is not None:
+            self.tray.hide()
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def _exit_assistant(self, quit_application):
+        if not self.busy:
+            quit_application()
+
+    def _refresh_capture(self):
+        box = self.profile[1]
+        if self.can_manage and self.capture_root is not None and is_box(box):
+            tone, message = capture_indicator(read_observation(self.capture_root, box))
+        elif self.can_manage or self.profile[-1]:
+            tone, message = "error", "Estado del agente no disponible"
+        else:
+            tone, message = "idle", "Equipo sin vincular"
+        if self.capture_status.text() != message or self.capture_status.property("tone") != tone:
+            self.capture_status.setText(message)
+            self.capture_status.setToolTip(message)
+            restyle(self.capture_status, "tone", tone)
+        if self.tray is not None:
+            if self.tray.property("tone") != tone:
+                pixmap = QPixmap(32, 32)
+                pixmap.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(pixmap)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor("#f4f7f5"))
+                painter.drawEllipse(1, 1, 30, 30)
+                colors = {"recording": "#198447", "error": "#c52f45", "waiting": "#a96313", "idle": "#5b6975"}
+                painter.setBrush(QColor(colors[tone]))
+                painter.drawEllipse(4, 4, 24, 24)
+                painter.end()
+                self.tray.setIcon(QIcon(pixmap))
+                self.tray.setProperty("tone", tone)
+            tooltip = f"Psycode Agent · {message}"
+            if self.tray.toolTip() != tooltip:
+                self.tray.setToolTip(tooltip)
 
     def _set_busy(self, busy):
         self.busy = busy
@@ -413,7 +508,7 @@ class AssistantWindow(QWidget):
             else:
                 self._feedback(result, error=error)
 
-        if self.checking and not self.busy and QApplication.activeModalWidget() is None:
+        if self.checking and self.isVisible() and not self.busy and QApplication.activeModalWidget() is None:
             try:
                 profile, manual, update = self.update_results.get_nowait()
             except Empty:
@@ -649,7 +744,10 @@ class AssistantWindow(QWidget):
 
         def finish(path):
             self.on_update(path)
-            self.close()
+            if self.tray is not None:
+                QApplication.quit()
+            else:
+                self.close()
 
         self._navigate(self.support_page)
         self._work(download, "Descargando y verificando el instalador de Psycode…", target=finish)
@@ -687,6 +785,11 @@ class AssistantWindow(QWidget):
     def closeEvent(self, event):
         if self.busy:
             event.ignore()
+        elif self.tray is not None and QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray.show()
+            self.hide()
+            event.ignore()
         else:
             self.timer.stop()
+            self.capture_timer.stop()
             super().closeEvent(event)

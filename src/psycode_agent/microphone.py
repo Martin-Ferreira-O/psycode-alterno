@@ -22,6 +22,7 @@ SAMPLE_WIDTH = 2
 BLOCK_FRAMES = 800
 PCM_HEADER = struct.Struct("<dI")
 CLOSE_TIMEOUT = 2.0
+DISCONTINUITY_EXIT_CODE = 2
 
 
 def _wasapi_endpoint_id(audio, index):
@@ -282,7 +283,9 @@ def _stream_pcm(request, source, output):
                 timestamp, pcm = blocks.get_nowait()
                 output.write(PCM_HEADER.pack(timestamp, len(pcm)) + pcm)
                 output.flush()
-            return 0 if not fault.is_set() and (stop.is_set() or time.monotonic() >= deadline) else 1
+            if fault.is_set():
+                return DISCONTINUITY_EXIT_CODE
+            return 0 if stop.is_set() or time.monotonic() >= deadline else 1
     finally:
         finished.set()
 

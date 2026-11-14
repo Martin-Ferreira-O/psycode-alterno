@@ -125,6 +125,31 @@ def test_capture_end_same_session_with_conflicting_receipt_is_rejected(tmp_path,
         BackendClient(config(tmp_path)).confirm_capture_ended(sid, ended, 1, "AGENT_STOPPED")
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_capture_end_delivers_fault_and_falls_back_for_legacy_server(tmp_path, monkeypatch, legacy):
+    sid = str(uuid4())
+    ended = datetime.now(timezone.utc)
+    sent = []
+    code = "MICROPHONE_DISCONTINUITY"
+
+    def post(_url, *, json, **kwargs):
+        sent.append(json)
+        if legacy and "fault_code" in json:
+            return httpx.Response(400, json={"error": {"code": "VALIDATION_ERROR"}})
+        data = {"session_id": sid, "box": "box-3", "actual_end": ended.isoformat(),
+                "final_sequence": 1, "capture_end_reason": "RECOVERY_STOPPED"}
+        if not legacy:
+            data["capture_fault_code"] = code
+        return httpx.Response(200, json={"success": True, "data": data})
+
+    monkeypatch.setattr("psycode_agent.backend_client.httpx.post", post)
+    receipt = BackendClient(config(tmp_path)).confirm_capture_ended(
+        sid, ended, 1, "RECOVERY_STOPPED", fault_code=code)
+    payload = {"occurred_at": ended.isoformat(), "last_sequence": 1, "reason_code": "RECOVERY_STOPPED"}
+    assert sent == ([{**payload, "fault_code": code}, payload] if legacy else [{**payload, "fault_code": code}])
+    assert receipt.get("capture_fault_code") == (None if legacy else code)
+
+
 def test_local_disk_failure_is_not_logged_as_https_outage(tmp_path):
     from unittest.mock import Mock
     from psycode_agent.upload_worker import UploadWorker

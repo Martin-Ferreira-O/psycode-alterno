@@ -20,8 +20,13 @@ from .pcm_progress import PCMProgressMonitor
 
 
 from .microphone import (
-    BLOCK_FRAMES, CHANNELS, PCM_HEADER, SAMPLE_RATE, SAMPLE_WIDTH, close_worker, open_worker,
+    BLOCK_FRAMES, CHANNELS, DISCONTINUITY_EXIT_CODE, PCM_HEADER, SAMPLE_RATE, SAMPLE_WIDTH,
+    close_worker, open_worker,
 )
+
+
+class MicrophoneCaptureError(RuntimeError):
+    """Una interrupción del micrófono o del transporte PCM local."""
 
 
 def read_pcm(stream):
@@ -29,13 +34,13 @@ def read_pcm(stream):
     if not header:
         return None
     if len(header) != PCM_HEADER.size:
-        raise RuntimeError("MICROPHONE_PIPE_TRUNCATED")
+        raise MicrophoneCaptureError("MICROPHONE_CAPTURE_FAILED")
     tick, size = PCM_HEADER.unpack(header)
     if not math.isfinite(tick) or not 0 < size <= BLOCK_FRAMES * SAMPLE_WIDTH or size % SAMPLE_WIDTH:
-        raise RuntimeError("MICROPHONE_PCM_INVALID")
+        raise MicrophoneCaptureError("MICROPHONE_CAPTURE_FAILED")
     pcm = stream.read(size)
     if len(pcm) != size:
-        raise RuntimeError("MICROPHONE_PIPE_TRUNCATED")
+        raise MicrophoneCaptureError("MICROPHONE_CAPTURE_FAILED")
     return tick, pcm
 
 
@@ -189,14 +194,19 @@ def capture_audio(
     lock_stream = os.fdopen(open_private(output / ".capture.lock", os.O_CREAT | os.O_RDWR), "r+b")
     try:
         lock_file(lock_stream, blocking=False)
-        process = open_worker(config, root, getattr(runner, "capture_command_id", None), session_id, deadline,
-                              clock=getattr(runner, "capture_clock", None))
+        try:
+            process = open_worker(config, root, getattr(runner, "capture_command_id", None), session_id, deadline,
+                                  clock=getattr(runner, "capture_clock", None))
+        except OSError as exc:
+            raise MicrophoneCaptureError("MICROPHONE_CAPTURE_FAILED") from exc
     except BaseException:
         lock_stream.close()
         raise
 
     capture_finished = threading.Event()
     close_lock = threading.Lock()
+    return_code = None
+    watchdog_fault = None
     pcm_monitor = PCMProgressMonitor(
         stall_timeout=float(getattr(config, "pcm_stall_timeout", 5.0)),
         first_audio_timeout=float(getattr(config, "pcm_first_audio_timeout", 15.0)),
@@ -206,18 +216,27 @@ def capture_audio(
         runner.pcm_watchdog_fault = None
 
     def stop_process():
+        nonlocal return_code
         with close_lock:
-            return close_worker(process)
+            if return_code is None:
+                return_code = close_worker(process)
+            return return_code
+
+    def stop_requested():
+        return stop_event is not None and stop_event.is_set()
 
     def watch_capture():
+        nonlocal watchdog_fault
         # Cerrar el micrófono aunque el hilo principal esté escribiendo a disco.
         while not capture_finished.wait(0.05):
-            if stop_event is not None and stop_event.is_set():
+            if stop_requested() or (deadline is not None and time.monotonic() >= deadline):
                 break
-            if pcm_monitor.snapshot()["stalled"]:
+            progress = pcm_monitor.snapshot()
+            if progress["stalled"]:
+                watchdog_fault = ("MICROPHONE_NO_AUDIO" if not progress["samples_received"]
+                                  else "AGENT_PCM_STALLED")
                 if runner is not None:
-                    runner.pcm_watchdog_fault = "AGENT_PCM_STALLED"
-                    runner.local_end_reason = "AGENT_INTERRUPTED"
+                    runner.pcm_watchdog_fault = watchdog_fault
                 if stop_event is not None:
                     stop_event.set()
                 break
@@ -232,7 +251,8 @@ def capture_audio(
     received_bytes = 0
     acquisition_base = captured_at_start
     acquisition_end = None
-    discontinuity = False
+    stream_fault = None
+    reached_eof = False
     checkpoint = None
 
     def open_checkpoint():
@@ -286,17 +306,22 @@ def capture_audio(
 
     try:
         while True:
-            packet = read_pcm(process.stdout)
+            try:
+                packet = read_pcm(process.stdout)
+            except (MicrophoneCaptureError, OSError):
+                if not stop_requested() and (deadline is None or time.monotonic() < deadline):
+                    stream_fault = "MICROPHONE_CAPTURE_FAILED"
+                break
             if packet is None:
+                reached_eof = True
                 break
             tick, block = packet
             first_block = received_bytes == 0
             if acquisition_end is not None and tick > acquisition_end + 0.35:
                 # No comprimir una pausa en una línea de tiempo PCM continua.
                 # Publicar el parcial anterior al salto y cerrar esta sesión.
-                discontinuity = True
-                if runner is not None:
-                    runner.local_end_reason = "AGENT_INTERRUPTED"
+                if not stop_requested() and (deadline is None or time.monotonic() < deadline):
+                    stream_fault = "MICROPHONE_DISCONTINUITY"
                 break
             packet_end = tick + len(block) / (2 * SAMPLE_RATE)
             acquisition_end = max(packet_end, acquisition_end) if acquisition_end is not None else packet_end
@@ -337,6 +362,18 @@ def capture_audio(
             if limit_bytes is not None and received_bytes >= limit_bytes:
                 break
 
+        # Registrar el motivo antes de que el cierre o la escritura del parcial
+        # crucen el plazo autorizado. Un EOF normal solo se espera al detenerse.
+        within_window = deadline is None or time.monotonic() < deadline
+        unexpected_eof = reached_eof and not stop_requested() and within_window
+        capture_finished.set()
+        exit_code = stop_process()
+        if unexpected_eof:
+            if exit_code == DISCONTINUITY_EXIT_CODE:
+                stream_fault = "MICROPHONE_DISCONTINUITY"
+            elif exit_code != 0 or (deadline is not None and seconds is None):
+                stream_fault = "MICROPHONE_CAPTURE_FAILED"
+
         # Guardar el último fragmento cuando contenga audio nuevo.
         if buffer and (sequence == 0 or len(buffer) > overlap_size):
             publish_fragment(bytes(buffer))
@@ -344,18 +381,15 @@ def capture_audio(
                 checkpoint.complete()
                 checkpoint = None
 
-        return_code = stop_process()
-        if discontinuity:
-            raise RuntimeError("MICROPHONE_DISCONTINUITY")
-        if runner is not None and getattr(runner, "pcm_watchdog_fault", None):
-            raise RuntimeError(runner.pcm_watchdog_fault)
+        if stream_fault or watchdog_fault:
+            raise MicrophoneCaptureError(stream_fault or watchdog_fault)
         if (runner is not None and deadline is not None and time.monotonic() >= deadline
                 and not getattr(runner, "local_end_reason", None)):
             runner.local_end_reason = "AUTHORIZATION_ENDED"
-        if return_code != 0 and not (stop_event is not None and stop_event.is_set()):
-            raise RuntimeError("MICROPHONE_CAPTURE_FAILED")
-        if received_bytes == 0 and not (stop_event is not None and stop_event.is_set()):
-            raise RuntimeError("MICROPHONE_NO_AUDIO")
+        if exit_code != 0 and within_window and not stop_requested():
+            raise MicrophoneCaptureError("MICROPHONE_CAPTURE_FAILED")
+        if received_bytes == 0 and within_window and not stop_requested():
+            raise MicrophoneCaptureError("MICROPHONE_NO_AUDIO")
 
     finally:
         capture_finished.set()

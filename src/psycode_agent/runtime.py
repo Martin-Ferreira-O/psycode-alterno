@@ -139,28 +139,29 @@ def run(config, stop):
         def publish_capture_observations():
             nonlocal pending_count
             target = state_root(config) / config.box_id / "observations" / "current.json"
+            next_queue_count = 0
             while not observations_stop.is_set():
-                coordinator = loop.coordinator
-                runner = coordinator.runner or coordinator._starting_runner
-                payload = {
-                    "version": 1,
-                    "box": config.box_id,
-                    "observed_at": datetime.now(timezone.utc).isoformat(),
-                    "capturing": coordinator.capture_in_progress,
-                    "capture": runner.diagnostics() if runner is not None else None,
-                }
                 try:
-                    atomic_write_json(target, payload)
+                    atomic_write_json(target, {
+                        "version": 1,
+                        "box": config.box_id,
+                        "observed_at": datetime.now(timezone.utc).isoformat(),
+                        "storage_blocked": storage_status["must_stop"],
+                        **loop.coordinator.capture_observation(),
+                    })
                 except (OSError, TypeError, ValueError):
                     pass
-                try:
-                    pending_count = len(FragmentStore(state_root(config) / "fragments").pending())
-                except OSError:
-                    pass
-                observations_stop.wait(5)
+                if time.monotonic() >= next_queue_count:
+                    try:
+                        pending_count = len(FragmentStore(state_root(config) / "fragments").pending())
+                    except OSError:
+                        pass
+                    next_queue_count = time.monotonic() + 5
+                observations_stop.wait(2)
 
-        threading.Thread(target=publish_capture_observations,
-                         name="capture-observations", daemon=True).start()
+        observations = threading.Thread(target=publish_capture_observations,
+                                        name="capture-observations", daemon=True)
+        observations.start()
 
         def monitor():
             nonlocal storage_status
@@ -320,6 +321,12 @@ def run(config, stop):
             control.close()
             monitor_stop.set()
             observations_stop.set()
+            observations.join(timeout=1)
+            if not observations.is_alive():
+                try:
+                    (state_root(config) / config.box_id / "observations" / "current.json").unlink(missing_ok=True)
+                except OSError:
+                    pass
             if smile_check_stop is not None:
                 smile_check_stop.set()
             if collector:

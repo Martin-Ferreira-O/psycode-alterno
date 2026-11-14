@@ -14,6 +14,10 @@ QLabel#brandMark {
 }
 QLabel#brand { color: #f7fff9; font-size: 19px; font-weight: 700; }
 QLabel#sidebarMeta { color: #b5cac1; font-size: 12px; }
+QLabel#captureStatus { color: #d8e0e0; font-size: 12px; font-weight: 700; }
+QLabel#captureStatus[tone="recording"] { color: #a8e6b1; }
+QLabel#captureStatus[tone="error"] { color: #ffb4b9; }
+QLabel#captureStatus[tone="waiting"] { color: #f9d495; }
 QFrame#sidebarRule { background: #31514a; }
 QLabel#pageTitle { font-size: 33px; font-weight: 700; }
 QLabel#sectionTitle { font-size: 19px; font-weight: 700; }

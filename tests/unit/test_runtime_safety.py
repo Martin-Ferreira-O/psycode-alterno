@@ -3,6 +3,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -308,24 +309,85 @@ def test_revocation_keeps_only_authorized_partial_with_new_audio(seconds_since_l
         assert runner.audio_ready.is_set()
 
 
-def test_pcm_gap_discards_late_block_instead_of_compressing_acquisition_time(tmp_path, monkeypatch):
+@pytest.mark.parametrize("fault", ["timestamp_gap", "driver_overflow", "worker_exit", "clean_eof", "truncated_pipe"])
+def test_pcm_fault_preserves_samples_before_the_interruption(tmp_path, monkeypatch, fault):
     import io
     import wave
     from psycode_agent import audio_chunker
 
     now = datetime.now(timezone.utc)
     sid = uuid4()
-    process = SimpleNamespace(stdout=io.BytesIO(), stdin=Mock(), wait=lambda timeout=None: 0)
-    packets = iter([(50.0, b"\0\0" * 16000), (76.0, b"\1\0" * 16000), None])
+    exit_code = {"driver_overflow": 2, "worker_exit": 1}.get(fault, 0)
+    process = SimpleNamespace(stdout=io.BytesIO(), stdin=Mock(), wait=lambda timeout=None: exit_code)
+    discontinuity = fault in {"timestamp_gap", "driver_overflow"}
+    late = (76.0, b"\1\0" * 16000) if fault == "timestamp_gap" else None
+    packets = iter([(50.0, b"\0\0" * 16000), late])
+
+    def read(stream):
+        packet = next(packets)
+        if packet is None and fault == "truncated_pipe":
+            raise OSError("synthetic pipe failure")
+        return packet
+
     monkeypatch.setattr(audio_chunker, "open_worker", lambda *args, **kwargs: process)
-    monkeypatch.setattr(audio_chunker, "read_pcm", lambda stream: next(packets))
+    monkeypatch.setattr(audio_chunker, "read_pcm", read)
     runner = SimpleNamespace(capture_started_tick=50, authorized_end=now + timedelta(seconds=10),
-                             cut_at=None, audio_ready=threading.Event())
+                             cut_at=None, audio_ready=threading.Event(), capture_deadline=time.monotonic() + 10)
     cfg = SimpleNamespace(box_id="box-3", chunk_duration=10, chunk_overlap=1,
                           agent_state_root=str(tmp_path), min_free_bytes=0)
-    with pytest.raises(RuntimeError, match="MICROPHONE_DISCONTINUITY"):
+    code = "MICROPHONE_DISCONTINUITY" if discontinuity else "MICROPHONE_CAPTURE_FAILED"
+    with pytest.raises(audio_chunker.MicrophoneCaptureError, match=code):
         audio_chunker.capture_audio(cfg, None, sid, now, runner=runner, stop_event=threading.Event())
     wav, = (tmp_path / "fragments" / str(sid)).glob("*.wav")
     with wave.open(str(wav)) as audio:
         assert audio.getnframes() == 16000
         assert audio.readframes(16000) == b"\0\0" * 16000
+
+
+@pytest.mark.parametrize("code", ["AGENT_PCM_STALLED", "MICROPHONE_DISCONTINUITY", "MICROPHONE_CAPTURE_FAILED"])
+def test_audio_fault_closes_durably_without_failing_central_interruption(tmp_path, code):
+    from psycode_agent.audio_chunker import MicrophoneCaptureError
+    from psycode_agent.capture_observations import read_last_fault
+    from psycode_agent.command_journal import CommandJournal
+    from psycode_agent.upload_worker import UploadWorker
+
+    config = AgentConfig("box-3", 10, 1, agent_state_root=str(tmp_path))
+    now = datetime.now(timezone.utc)
+    command = Command(uuid4(), uuid4(), config.box_id, "inicio",
+                      now - timedelta(seconds=1), now + timedelta(seconds=30))
+    runner = Mock(audio_ready=threading.Event(), stop_event=threading.Event(),
+                  authorization_confirmed=threading.Event(), capture_finished=threading.Event(),
+                  local_end_reason=None)
+    fail_now = threading.Event()
+
+    def capture(_session_id, started_at):
+        runner.first_audio_at = started_at
+        runner.audio_ready.set()
+        assert fail_now.wait(2)
+        runner.capture_finished.set()
+        raise MicrophoneCaptureError(code)
+
+    runner.run.side_effect = capture
+    runner.store.last_sequence.return_value = 0
+    control = Mock()
+    journal = CommandJournal(tmp_path, config.box_id)
+    coordinator = SessionCoordinator(config, control, runner_factory=lambda _: runner, journal=journal)
+
+    assert coordinator.handle_command(command) == command.session_id
+    thread = coordinator.thread
+    fail_now.set()
+    thread.join(3)
+    assert not thread.is_alive()
+    assert not coordinator.capture_in_progress
+    assert coordinator.capture_observation()["capture_fault"] == code
+    assert read_last_fault(tmp_path, config.box_id)["code"] == code
+    state = coordinator.local_state.get(command.session_id)
+    assert state["fault_code"] == code
+    assert state["reason_code"] == "RECOVERY_STOPPED"
+    assert state["final_sequence"] == 0
+    client = Mock(config=config)
+    client.confirm_capture_ended.return_value = {"receipt": "synthetic"}
+    UploadWorker(Mock(client=client))._sync_local_ends()
+    client.confirm_capture_ended.assert_called_once_with(
+        str(command.session_id), state["capture_ended_at"], 0, "RECOVERY_STOPPED", fault_code=code)
+    control.interrupted.assert_not_called()

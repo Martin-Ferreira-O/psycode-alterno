@@ -96,6 +96,7 @@ class CaptureRunner:
 
         return {
             "capture_state": state,
+            "authorization_confirmed": self.authorization_confirmed.is_set(),
             "pcm_progress": progress,
             "watchdog_fault": getattr(self, "pcm_watchdog_fault", None),
         }
