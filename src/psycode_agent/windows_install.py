@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from time import monotonic, sleep
 
 from .boxes import is_box
 from .capture_observations import FAULT_LABELS, capture_indicator, read_last_fault, read_observation
@@ -20,6 +21,7 @@ from .pairing import PairingError, _installation_lock, _validate_server, pair, r
 from .process_supervision import application_command, process_options, request_stop, runtime_root, update_gate
 from .runtime import validate_config
 from .settings_file import protected_config, read_private_text, read_settings, with_settings, write_private_text
+from .windows_updates import update_diagnostic_lines
 
 TASK = r"""
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -29,6 +31,79 @@ $tasks = Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskPath -eq '\
 $task = $tasks | Where-Object TaskName -eq $name
 $legacy = $tasks | Where-Object TaskName -eq 'PsycodeAgent'
 """
+
+
+ASSISTANT_EXIT_EVENT = r"Local\PsycodeAgent.AssistantExit"
+
+
+@contextmanager
+def assistant_exit_event(*, create):
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    if create:
+        open_event = kernel.CreateEventW
+        open_event.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+        open_event.restype = wintypes.HANDLE
+        handle = open_event(None, False, False, ASSISTANT_EXIT_EVENT)
+        if not handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+    else:
+        open_event = kernel.OpenEventW
+        open_event.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+        open_event.restype = wintypes.HANDLE
+        handle = open_event(0x0002, False, ASSISTANT_EXIT_EVENT)  # EVENT_MODIFY_STATE
+    try:
+        yield kernel, handle
+    finally:
+        if handle:
+            kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel.CloseHandle.restype = wintypes.BOOL
+            kernel.CloseHandle(handle)
+
+
+def request_assistant_exit(*, timeout=8):
+    from ctypes import wintypes
+
+    with assistant_lock() as first:
+        if first:
+            return True
+    with assistant_exit_event(create=False) as (kernel, handle):
+        if handle:
+            kernel.SetEvent.argtypes = [wintypes.HANDLE]
+            kernel.SetEvent.restype = wintypes.BOOL
+            if not kernel.SetEvent(handle):
+                return False
+    deadline = monotonic() + timeout
+    while True:
+        with assistant_lock() as first:
+            if first:
+                return True
+        if not handle or monotonic() >= deadline:
+            return False
+        sleep(.1)
+
+
+@contextmanager
+def assistant_lock():
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateMutexW
+    create.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    create.restype = wintypes.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = [wintypes.HANDLE]
+    handle = create(None, False, r"Local\PsycodeAgent.Assistant")
+    error = ctypes.get_last_error()
+    if not handle:
+        raise ctypes.WinError(error)
+    try:
+        yield error != 183  # ERROR_ALREADY_EXISTS
+    finally:
+        close(handle)
 
 
 def installed_config():
@@ -433,7 +508,10 @@ def _audio_status(name, endpoint_id=""):
 
 
 def _background_failure_reports(env_file):
-    for action, label in (("supervise", "supervisor"), ("run", "agente")):
+    for action, label in (("supervise", "supervisor"), ("run", "agente"),
+            ("maintenance-stop-idle", "detención automática para actualizar"),
+            ("maintenance-stop", "detención para actualizar"), ("maintenance-resume", "reanudación tras actualizar"),
+            ("maintenance-remove", "desinstalación")):
         try:
             sample = json.loads(env_file.with_name(f"{action}-failure.json").read_text(encoding="utf-8"))
             when = datetime.fromisoformat(sample["observed_at"]).astimezone()
@@ -490,7 +568,7 @@ def _diagnostic_report(env_file):
                  else "Sin credenciales locales; se requieren en el colector designado")
         microphone = _audio_status(*microphone_preference(env_file, values))
         lines = [*equipment, *storage, f"Smile: {smile}.", microphone]
-        connection = []
+        connection = list(update_diagnostic_lines(env_file))
         if not volume.startswith("Protegido"):
             advice = ("Solicita al administrador que compruebe el volumen de datos con "
                       "Get-BitLockerVolume desde Windows PowerShell como administrador.")
@@ -520,7 +598,7 @@ def _diagnostic_report(env_file):
                 sample = json.loads((root / "control-status.json").read_text(encoding="utf-8"))
                 phase, code = sample["phase"], sample["code"]
                 if phase in {"connecting", "handshake", "sync", "ready", "application",
-                             "storage", "disconnected", "access_disabled"}:
+                             "storage", "disconnected", "access_disabled", "configuration"}:
                     detail = f" ({code})" if isinstance(code, str) and code.isascii() and code.isidentifier() and code.isupper() else ""
                     connection.append(f"Último estado del control WSS: {phase}{detail}.")
             except (OSError, ValueError, KeyError, TypeError):

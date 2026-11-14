@@ -17,18 +17,19 @@ from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidSta
 from .control_transport import ControlTransport
 from .domain import Command
 from .filesystem import private_directory, atomic_write_json, durable_unlink, durable_replace
-from .protocol import MAX_BYTES, decode, envelope, instant, identifier
+from .protocol import MAX_BYTES, configuration, decode, envelope, instant, identifier
 from .config import state_root
-from .config import (configuration_journal, stage_configuration, apply_configuration, configured)
+from .config import (configuration_journal, configuration_values, stage_configuration, apply_configuration, configured)
 from .protocol import CONFIG_CAPABILITY
 from .smile_check import CAPABILITY as SMILE_CHECK_CAPABILITY
 from .smile_profile import CAPABILITY as SMILE_CONFIG_CAPABILITY
 
 class ControlRejected(RuntimeError):
-    def __init__(self, code, *, recoverable=False, correlated=False):
+    def __init__(self, code, *, recoverable=False, correlated=False, configuration=None):
         super().__init__(code)
         self.recoverable = recoverable
         self.correlated = correlated
+        self.configuration = configuration
 
 
 class ControlUnavailable(ConnectionError):
@@ -81,6 +82,8 @@ class WebSocketControl:
         self._last_replay = 0
         self.phase = "connecting"
         self._configuration_reported = None
+        self._configuration_received = None
+        self.configuration_pending = False
         self.yield_replaced_lease = False
         self._outbox = state_root(config) / config.box_id / "ack-outbox"
         private_directory(self._outbox)
@@ -256,7 +259,8 @@ class WebSocketControl:
         if not isinstance(code, str) or not code.isascii() or not code.isidentifier() or not code.isupper() or len(code) > 64:
             code = "CONTROL_REJECTED"
         return ControlRejected(code, recoverable=data.get("recoverable") is True,
-                               correlated="correlation_id" in message)
+                               correlated="correlation_id" in message,
+                               configuration=data.get("configuration") if code == "CONFIG_VERSION_CONFLICT" else None)
 
     def _put_command(self, p, ctx=None, sent_at=None):
         ready = ctx.ready if ctx is not None else self.ready
@@ -403,6 +407,37 @@ class WebSocketControl:
     def sync(self):
         return self._request("sync", {}, "state")
 
+    def _matches_configuration_report(self, ctx, state):
+        report = self._configuration_reported
+        return report is not None and report[0] is ctx and report[1:] == (state["local_revision"], state["effective"])
+
+    def _reconcile_configuration(self, config, snapshot, conflict, install, *, capturing):
+        # Only an authenticated, newer effective version can supersede this
+        # local revision. A divergent revision needs an explicit resolution.
+        if capturing or not isinstance(conflict, dict) or set(conflict) != {
+            "version", "local_revision", "effective_config", "source"
+        }:
+            return None
+        version, revision = conflict["version"], conflict["local_revision"]
+        if (conflict["source"] != "remote"
+                or type(version) is not int or not snapshot["remote_version"] < version <= 9223372036854775806
+                or type(revision) is not int or revision != snapshot["local_revision"]):
+            return None
+        try:
+            values = configuration(conflict["effective_config"], effective=True)
+        except ValueError:
+            return None
+        if set(values) != {"heartbeat_interval"}:
+            return None
+        with configuration_journal(config) as state:
+            if any(state[key] != snapshot[key] for key in ("remote_version", "local_revision", "effective", "ack")):
+                return None
+            updated = configured(config, values)
+            install(updated)
+            state["remote_version"] = version
+            state["effective"] = state["last_valid"] = values
+        return updated
+
     def configure(self, config, install, *, capturing=False):
         """Durable config receipts reuse the bounded request transport.
 
@@ -412,7 +447,12 @@ class WebSocketControl:
         with self._lock:
             ctx = self._active
             if ctx is None or not ctx.usable or CONFIG_CAPABILITY not in ctx.ready["capabilities"]:
+                self.configuration_pending = False
                 return config
+            incoming, ctx.configuration = ctx.configuration, None
+        self.configuration_pending = True
+        if incoming:
+            stage_configuration(config, incoming)
         with configuration_journal(config) as state:
             if state["phase"] == "rollback":
                 if capturing:
@@ -422,32 +462,47 @@ class WebSocketControl:
                 state["effective"], state["phase"] = state["last_valid"], "stable"
             snapshot = dict(state)
         ack = snapshot["ack"]
-        report = (id(ctx), snapshot["local_revision"], tuple(sorted(snapshot["effective"].items())))
-        if self._configuration_reported != report and (not ack or ack["local_revision"] != snapshot["local_revision"]):
-            receipt = self._request("config_local", {"base_version": snapshot["remote_version"],
-                "local_revision": snapshot["local_revision"], "effective_config": snapshot["effective"]}, "config_receipt")
-            if receipt.get("local_revision") != snapshot["local_revision"] or type(receipt.get("version")) is not int:
-                raise ControlRejected("INVALID_RECEIPT")
-            with configuration_journal(config) as state:
-                state["remote_version"] = max(state["remote_version"], receipt["version"])
-            self._configuration_reported = report
-        with self._lock:
-            incoming, ctx.configuration = ctx.configuration, None
-        if incoming:
-            stage_configuration(config, incoming)
+        report = (ctx, snapshot["local_revision"], snapshot["effective"])
+        conflict = None
+        if not self._matches_configuration_report(ctx, snapshot) and (not ack or ack["local_revision"] != snapshot["local_revision"]):
+            try:
+                receipt = self._request("config_local", {"base_version": snapshot["remote_version"],
+                    "local_revision": snapshot["local_revision"], "effective_config": snapshot["effective"]}, "config_receipt")
+            except ControlRejected as exc:
+                if str(exc) != "CONFIG_VERSION_CONFLICT" or not exc.correlated:
+                    raise
+                reconciled = self._reconcile_configuration(config, snapshot, exc.configuration, install,
+                    capturing=capturing or bool(ack))
+                if reconciled is None:
+                    conflict = exc
+                else:
+                    config = reconciled
+                    self._configuration_reported = (ctx, snapshot["local_revision"], configuration_values(config))
+            else:
+                if (type(receipt.get("local_revision")) is not int
+                        or receipt["local_revision"] != snapshot["local_revision"]
+                        or type(receipt.get("version")) is not int
+                        or not 0 <= receipt["version"] <= 9223372036854775806):
+                    raise ControlRejected("INVALID_RECEIPT", correlated=True)
+                with configuration_journal(config) as state:
+                    state["remote_version"] = max(state["remote_version"], receipt["version"])
+                self._configuration_reported = report
         with configuration_journal(config) as state:
             candidate = state["candidate"]
         if candidate and not ack:
-            receipt = self._request("config_received", {"config_id": candidate["config_id"]}, "config_receipt")
-            if receipt.get("config_id") != candidate["config_id"]:
-                raise ControlRejected("INVALID_RECEIPT")
+            received = self._configuration_received
+            if received is None or received[0] is not ctx or received[1] != candidate["config_id"]:
+                receipt = self._request("config_received", {"config_id": candidate["config_id"]}, "config_receipt")
+                if receipt.get("config_id") != candidate["config_id"]:
+                    raise ControlRejected("INVALID_RECEIPT", correlated=True)
+                self._configuration_received = (ctx, candidate["config_id"])
             config = apply_configuration(config, install, capturing=capturing)
         with configuration_journal(config) as state:
             ack = state["ack"]
         if ack:
             receipt = self._request("config_ack", ack, "config_receipt")
             if receipt.get("config_id") != ack["config_id"] or receipt.get("state") not in {"aplicado", "fallido"}:
-                raise ControlRejected("INVALID_RECEIPT")
+                raise ControlRejected("INVALID_RECEIPT", correlated=True)
             with configuration_journal(config) as state:
                 if receipt["state"] == "fallido" and ack["success"] and state["local_revision"] == ack["local_revision"]:
                     state["phase"] = "rollback"
@@ -455,15 +510,26 @@ class WebSocketControl:
                         config = configured(config, state["last_valid"])
                         install(config)
                         state["effective"], state["phase"] = state["last_valid"], "stable"
-                elif ack["success"]:
+                elif receipt["state"] == "aplicado" and ack["success"] and state["local_revision"] == ack["local_revision"]:
                     state["last_valid"] = state["effective"]
+                    self._configuration_reported = (ctx, state["local_revision"], state["effective"])
+                    conflict = None
                 state["ack"] = None
+        with configuration_journal(config) as state:
+            self.configuration_pending = bool(state["candidate"] or state["ack"] or state["phase"] != "stable"
+                or not self._matches_configuration_report(ctx, state))
+        if conflict:
+            raise conflict
         return config
 
     def authorize_start(self, command):
         # Una orden encolada puede pertenecer a un lease reemplazado o haber
         # sido cancelada antes de que el runtime la consumiera.
         snapshot = self.sync()
+        with self._lock:
+            ctx = self._active
+            if ctx is None or self.configuration_pending or ctx.configuration:
+                return False
         return any(item["command_id"] == str(command.command_id)
                    and item["session_id"] == str(command.session_id)
                    and item["kind"] == "inicio" for item in snapshot["commands"])

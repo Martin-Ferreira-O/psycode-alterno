@@ -20,6 +20,33 @@ def test_remote_configuration_messages_are_recognised():
         assert decode(json.dumps(message)) == message
 
 
+def test_newer_effective_web_configuration_reconciles_conflict_after_capture(tmp_path):
+    from types import SimpleNamespace
+    from psycode_agent.config import configuration_journal, restore_configuration
+
+    cfg = AgentConfig("box-3", 60, 1, agent_token="synthetic", agent_state_root=str(tmp_path))
+    control = WebSocketControl(cfg)
+    control._active = SimpleNamespace(usable=True, ready={"capabilities": ["agent.config.v1"]}, configuration=None)
+    calls = []
+
+    def request(kind, payload, expected):
+        assert kind == "config_local"
+        raise ControlRejected("CONFIG_VERSION_CONFLICT", correlated=True, configuration={
+            "version": 2, "local_revision": 0, "effective_config": {"heartbeat_interval": 15}, "source": "remote",
+        })
+
+    control._request = request
+    with pytest.raises(ControlRejected):
+        control.configure(cfg, calls.append, capturing=True)
+    assert control.configuration_pending and not calls
+    configured = control.configure(cfg, calls.append)
+    assert not control.configuration_pending
+    assert configured.heartbeat_interval == 15
+    assert restore_configuration(cfg) == configured
+    with configuration_journal(cfg) as state:
+        assert (state["remote_version"], state["local_revision"]) == (2, 0)
+
+
 def test_failed_configuration_receipt_rolls_back_before_reporting_after_capture(tmp_path):
     from types import SimpleNamespace
     from psycode_agent.config import stage_configuration,apply_configuration,configuration_journal

@@ -64,6 +64,7 @@ begin
     if Exec(ProgramPath, Action, '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
       Result := ExitCode;
   end;
+  Log(Format('Psycode %s: %d', [Action, Result]));
 end;
 
 function AgentMaintenance(Action: String): Boolean;
@@ -144,12 +145,23 @@ begin
     AgentMaintenance('maintenance-resume');
 end;
 
-function InitializeUninstall(): Boolean;
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  Result := AgentMaintenance('maintenance-remove');
-  if not Result then
-    SuppressibleMsgBox('No se pudo detener el agente o retirar su inicio automático. Vuelve a intentarlo.',
+  if CurUninstallStep <> usAppMutexCheck then
+    Exit;
+  if CheckForMutexes('Local\PsycodeAgent.Assistant') then begin
+    AgentMaintenance('maintenance-close-assistant');
+    if CheckForMutexes('Local\PsycodeAgent.Assistant') then begin
+      SuppressibleMsgBox('Cierra Psycode Agent desde el icono junto al reloj con «Salir del asistente» y vuelve a desinstalar.',
+        mbError, MB_OK, IDOK);
+      Abort;
+    end;
+  end;
+  if not AgentMaintenance('maintenance-remove') then begin
+    SuppressibleMsgBox('No se pudo detener el agente o retirar su inicio automático. Abre Soporte → Diagnóstico en Psycode Agent y vuelve a intentarlo.',
       mbError, MB_OK, IDOK);
+    Abort;
+  end;
 end;
 [Run]
 Filename: "{app}\PsycodeAgent.exe"; Description: "Abrir el asistente de Psycode Agent"; Flags: postinstall nowait skipifsilent

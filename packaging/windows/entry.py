@@ -8,6 +8,33 @@ from importlib.metadata import version
 from pathlib import Path
 
 
+MAINTENANCE_ACTIONS = {"maintenance-stop-idle", "maintenance-stop", "maintenance-resume", "maintenance-remove"}
+
+
+def run_maintenance(env_file, action):
+    from psycode_agent.filesystem import durable_unlink
+    from psycode_agent.process_supervision import record_background_failure
+    from psycode_agent.windows_install import maintenance, stop_for_update
+
+    try:
+        if action == "maintenance-stop-idle":
+            result = 0 if stop_for_update(env_file) else 2
+        else:
+            maintenance(env_file, action)
+            result = 0
+    except Exception as exc:
+        try:
+            record_background_failure(env_file, action, exc)
+        except OSError:
+            pass
+        raise
+    try:
+        durable_unlink(env_file.with_name(f"{action}-failure.json"))
+    except OSError:
+        pass
+    return result
+
+
 def main():
     arguments = sys.argv[1:]
     if arguments[:2] == ["-m", "psycode_agent.microphone"]:
@@ -25,7 +52,7 @@ def main():
     from psycode_agent.__main__ import main as cli_main
     from psycode_agent.settings_file import protected_config, read_settings
     from psycode_agent.smile_scraper import main as smile_main
-    from psycode_agent.windows_install import installed_config, maintenance, stage_profile, stop_for_update
+    from psycode_agent.windows_install import installed_config, stage_profile
 
     # Restaurar la búsqueda de DLL de Windows para PowerShell.
     if not ctypes.windll.kernel32.SetDllDirectoryW(None):
@@ -34,6 +61,10 @@ def main():
         from psycode_agent.windows_assistant import launch
 
         launch(installed_config())
+    elif arguments == ["maintenance-close-assistant"]:
+        from psycode_agent.windows_install import request_assistant_exit
+
+        return 0 if request_assistant_exit() else 2
     elif arguments == ["self-check-ui"]:
         check_ui()
     elif arguments == ["self-check"]:
@@ -57,10 +88,8 @@ def main():
         args = parser.parse_args(arguments[1:])
         stage_profile(installed_config(), box=args.box, audio_input=args.audio_input,
                       source=args.env_file)
-    elif arguments == ["maintenance-stop-idle"]:
-        return 0 if stop_for_update(installed_config()) else 2
-    elif arguments[0] in {"maintenance-stop", "maintenance-resume", "maintenance-remove"}:
-        maintenance(installed_config(), arguments[0])
+    elif len(arguments) == 1 and arguments[0] in MAINTENANCE_ACTIONS:
+        return run_maintenance(installed_config(), arguments[0])
     elif arguments[:2] == ["-m", "psycode_agent.smile_scraper"]:
         sys.argv = [arguments[1], *arguments[2:]]
         if sys.argv[1:2] == ["--env-file"] and protected_config(sys.argv[2]):

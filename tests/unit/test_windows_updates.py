@@ -1,4 +1,7 @@
 import hashlib
+import json
+import ssl
+from uuid import UUID
 
 import httpx
 import pytest
@@ -101,3 +104,49 @@ def test_redirect_never_reaches_other_origin(config):
         with pytest.raises(windows_updates.UpdateError, match="descargar"):
             windows_updates.download_update(config, windows_updates.Update("1.3.10", len(DATA), DIGEST), client)
     assert not list((config.parent.parent / "updates").iterdir())
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_diagnostic_records_safe_http_status_and_request_id(config, status):
+    request_ids = []
+
+    def reply(request):
+        request_ids.append(request.headers[windows_updates.REQUEST_HEADER])
+        return httpx.Response(status, text="private-response")
+
+    with client_for(reply) as client, pytest.raises(windows_updates.UpdateUnavailable) as rejected:
+        windows_updates.check_for_update(config, "2.1.2", client)
+    assert rejected.value.code == f"HTTP_{status}"
+    diagnostic = (config.parent / "update-check.json").read_text()
+    assert TOKEN not in diagnostic and "private-response" not in diagnostic
+    record = json.loads(diagnostic)
+    assert record["request_id"] == request_ids[0]
+    assert UUID(record["request_id"]).version == 4
+    assert (record["code"], record["http_status"], record["version"]) == (f"HTTP_{status}", status, "2.1.2")
+    assert record["request_id"] in next(windows_updates.update_diagnostic_lines(config))
+
+
+@pytest.mark.parametrize("cause, code", [(ssl.SSLCertVerificationError("private-error"), "TLS_ERROR"),
+    (OSError("private-error"), "NETWORK_ERROR"), (None, "TIMEOUT")])
+def test_network_errors_have_distinct_codes_without_private_details(config, cause, code):
+    def fail(request):
+        if cause is None:
+            raise httpx.ReadTimeout("private-error")
+        raise httpx.ConnectError("private-error") from cause
+
+    with client_for(fail) as client, pytest.raises(windows_updates.UpdateError) as rejected:
+        windows_updates.check_for_update(config, "2.1.2", client)
+    assert rejected.value.code == code
+    assert "private-error" not in str(rejected.value)
+    assert json.loads((config.parent / "update-check.json").read_text())["code"] == code
+
+
+def test_unreadable_profile_is_distinct_from_invalid_profile(config, monkeypatch):
+    def denied(_):
+        raise PermissionError("private-error")
+
+    monkeypatch.setattr(windows_updates, "read_settings", denied)
+    with client_for(lambda _: pytest.fail("request sent")) as client, pytest.raises(windows_updates.UpdateUnavailable) as rejected:
+        windows_updates.check_for_update(config, "2.1.2", client)
+    assert rejected.value.code == "PROFILE_UNREADABLE"
+    assert "request_id" not in json.loads((config.parent / "update-check.json").read_text())

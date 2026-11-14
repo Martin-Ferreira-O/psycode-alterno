@@ -29,6 +29,9 @@ from .upload_queue import UploadQueue
 from .upload_worker import UploadWorker
 
 
+CONFIG_RETRY_SECONDS = 5
+
+
 @contextmanager
 def process_lock(config):
     root = state_root(config)
@@ -101,6 +104,8 @@ def run(config, stop):
         loop.coordinator.start_allowed = lambda: not stop.is_set() and not stop_request.exists()
         pending_count = 0
         last_phase = None
+        configuration_retry_at = 0
+        configuration_error = ""
 
         def report_control(phase, code=""):
             nonlocal last_phase
@@ -207,6 +212,9 @@ def run(config, stop):
                             gate_held = False
                         control.close()
                         ready = control.open()
+                        configuration_retry_at = 0
+                        configuration_error = ""
+                        control.last_status = -math.inf
                         if SMILE_CONFIG_CAPABILITY in ready["capabilities"] and collector is None:
                             collector = SmileCollector(config)
                             threading.Thread(target=collector.run, name="smile-collector", daemon=True).start()
@@ -235,9 +243,24 @@ def run(config, stop):
                         break
                     loop.capture_allowed = not storage_status["must_stop"]
                     configure = getattr(type(control), "configure", None)
-                    if configure is not None:
-                        configure(control, effective, install_configuration,
-                            capturing=loop.coordinator.capture_in_progress or loop.coordinator.has_control_intervention)
+                    if configure is not None and time.monotonic() >= configuration_retry_at:
+                        try:
+                            configure(control, effective, install_configuration,
+                                capturing=loop.coordinator.capture_in_progress or loop.coordinator.has_control_intervention)
+                        except ControlRejected as exc:
+                            if not exc.correlated or str(exc) in {"CONNECTION_REPLACED", "CONTROL_CREDENTIAL_INVALID"}:
+                                raise
+                            configuration_error = str(exc)
+                            configuration_retry_at = time.monotonic() + CONFIG_RETRY_SECONDS
+                        else:
+                            configuration_error = ""
+                    loop.configuration_ready = not (
+                        configuration_error or getattr(control, "configuration_pending", False) is True
+                    )
+                    if loop.configuration_ready:
+                        report_control("ready")
+                    else:
+                        report_control("configuration", configuration_error or "CONFIGURATION_PENDING")
                     if uses_update_gate and not gate_held:
                         gate_held = command_gate.enter_context(update_gate(state_root(config)))
                         if not gate_held:
@@ -274,7 +297,6 @@ def run(config, stop):
                         )
                         control.last_status = time.monotonic()
                         failures = 0
-                        report_control("ready")
                     replay = getattr(type(control), "replay_acknowledgements", None)
                     if replay is not None:
                         replay(control, periodic=True)

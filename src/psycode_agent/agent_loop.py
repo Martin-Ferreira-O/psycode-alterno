@@ -64,6 +64,7 @@ class AgentLoop:
         self._last_heartbeat_at = None
         self._heartbeat_session_id = None
         self.capture_allowed = True
+        self.configuration_ready = True
 
 
     def check_startup_recovery(self):
@@ -94,6 +95,9 @@ class AgentLoop:
 
         for command in orders:
             try:
+                if not self.configuration_ready and command.kind == "inicio":
+                    # El servidor vuelve a entregar la orden mientras siga vigente.
+                    continue
                 if not self.capture_allowed and command.kind == "inicio":
                     self.coordinator.reject_start(command)
                     continue

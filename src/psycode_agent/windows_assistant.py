@@ -1,6 +1,5 @@
 """Asistente local de configuración y operación para Windows."""
 
-from contextlib import contextmanager
 from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
@@ -27,7 +26,8 @@ from .pairing import PairingError
 from .process_supervision import runtime_root
 from .settings_file import read_settings
 from .windows_install import (
-    _pending, _retained_box, apply, configure_smile, diagnostic_sections, import_legacy, maintenance, unlink,
+    _pending, _retained_box, apply, assistant_exit_event, assistant_lock, configure_smile,
+    diagnostic_sections, import_legacy, maintenance, unlink,
 )
 from .windows_demo_player import show_audio_player
 from .windows_ui import application, button, card, label, restyle
@@ -36,25 +36,21 @@ from .windows_updates import (
 )
 
 
-@contextmanager
-def assistant_lock():
-    import ctypes
+def exit_on_maintenance_request(app, window, kernel, handle):
     from ctypes import wintypes
 
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    create = kernel.CreateMutexW
-    create.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
-    create.restype = wintypes.HANDLE
-    close = kernel.CloseHandle
-    close.argtypes = [wintypes.HANDLE]
-    handle = create(None, False, r"Local\PsycodeAgent.Assistant")
-    error = ctypes.get_last_error()
-    if not handle:
-        raise ctypes.WinError(error)
-    try:
-        yield error != 183  # ERROR_ALREADY_EXISTS
-    finally:
-        close(handle)
+    wait = kernel.WaitForSingleObject
+    wait.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    wait.restype = wintypes.DWORD
+
+    def check_for_exit():
+        if wait(handle, 0) == 0:
+            window._exit_assistant(app.quit)
+
+    timer = QTimer(window)
+    timer.timeout.connect(check_for_exit)
+    timer.start(200)
+    return timer
 
 
 def launch(env_file):
@@ -89,7 +85,12 @@ def launch(env_file):
         if listening and server.hasPendingConnections():
             reopen()
         window.show()
-        app.exec()
+        with assistant_exit_event(create=True) as (kernel, handle):
+            timer = exit_on_maintenance_request(app, window, kernel, handle)
+            try:
+                app.exec()
+            finally:
+                timer.stop()
         server.close()
     if installer is not None:
         try:

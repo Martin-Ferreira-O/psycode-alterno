@@ -16,13 +16,16 @@ class FakeStdout:
     def __init__(self, process):
         self.process = process
         self.calls = 0
+        self.first_tick = time.monotonic()
 
     def read(self, size):
         self.calls += 1
         if self.calls in (1, 3):
-            return PCM_HEADER.pack(time.monotonic(), BLOCK_FRAMES * 2)
+            tick = self.first_tick + (self.calls - 1) * 0.025
+            return PCM_HEADER.pack(tick, BLOCK_FRAMES * 2)
         if self.calls in (2, 4):
             return b"\x00" * size
+        self.process.watchdog_time = 1
         self.process.ended.wait(5)
         return b""
 
@@ -33,6 +36,7 @@ class FakeStdout:
 class FakeWorker:
     def __init__(self):
         self.ended = threading.Event()
+        self.watchdog_time = 0
         self.stdout = FakeStdout(self)
         self.stdin = Mock()
         self.stdin.close.side_effect = self.terminate
@@ -55,6 +59,9 @@ class FakeWorker:
 def test_detiene_microfono_vivo_sin_progreso_pcm(tmp_path, monkeypatch):
     process = FakeWorker()
     monkeypatch.setattr(audio_chunker, "open_worker", lambda *a, **kw: process)
+    monitor = audio_chunker.PCMProgressMonitor
+    monkeypatch.setattr(audio_chunker, "PCMProgressMonitor",
+                        lambda **kwargs: monitor(clock=lambda: process.watchdog_time, **kwargs))
 
     config = SimpleNamespace(
         box_id="box-3",

@@ -21,7 +21,8 @@ from psycode_agent.upload_worker import UploadWorker
 def test_runtime_preserves_pending_audio_until_start_receipt(tmp_path, monkeypatch, lost_receipt, frozen):
     config = AgentConfig("box-3", 10, 1,
         backend_url="http://127.0.0.1", websocket_url="ws://127.0.0.1/ws/v1/agents",
-        agent_token="synthetic", agent_state_root=str(tmp_path), control_tick_interval=.01)
+        agent_token="synthetic", agent_state_root=str(tmp_path), control_tick_interval=.01,
+        reserve_bytes=1024)
     now = datetime.now(timezone.utc)
     command = Command(uuid4(), uuid4(), "box-3", "inicio", now - timedelta(seconds=1),
                       now + timedelta(minutes=1))
@@ -93,7 +94,7 @@ def test_runtime_preserves_pending_audio_until_start_receipt(tmp_path, monkeypat
     thread = threading.Thread(target=run)
     thread.start()
     try:
-        assert ack_entered.wait(timeout)
+        assert ack_entered.wait(timeout), errors
         assert audio_saved.wait(timeout)
         assert reviewed.wait(timeout)
         if frozen:

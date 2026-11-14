@@ -160,6 +160,73 @@ def test_runtime_preserves_legacy_ready_heartbeat_without_configuration_extensio
     assert stop.is_set() and not configuration_path(cfg).exists()
 
 
+def test_configuration_conflict_keeps_stop_heartbeat_status_and_ack_replay_running(tmp_path, monkeypatch):
+    import json
+    from psycode_agent import runtime
+    from psycode_agent.config import configuration_journal
+    from psycode_agent.control import ControlRejected, WebSocketControl
+
+    cfg = AgentConfig("box-3", 60, 0, backend_url="https://psycode.example",
+        websocket_url="wss://psycode.example/ws/v1/agents", agent_token="synthetic",
+        agent_state_root=str(tmp_path), control_tick_interval=.001, reserve_bytes=1024)
+    now = datetime.now(timezone.utc)
+    start = Command(uuid4(), uuid4(), cfg.box_id, "inicio", now, now + timedelta(minutes=1))
+    end = Command(uuid4(), uuid4(), cfg.box_id, "detencion", now, now + timedelta(minutes=1))
+    candidate = dict(config_id=str(uuid4()), version=1, base_local_revision=0,
+        desired_config={"heartbeat_interval": 15})
+    stop = threading.Event()
+    events = []
+
+    class Control(WebSocketControl):
+        def open(self):
+            self._active = SimpleNamespace(usable=True, error=None, socket=object(), configuration=candidate,
+                ready={"capabilities": ["agent.config.v1"], "heartbeat_interval": 30})
+            return self._active.ready
+
+        def close(self):
+            self._active = None
+
+        def _request(self, kind, payload, expected):
+            events.append(kind)
+            if kind == "config_local":
+                raise ControlRejected("CONFIG_VERSION_CONFLICT", correlated=True)
+            assert kind == "config_received"
+            return {"config_id": candidate["config_id"], "state": "recibido"}
+
+        def commands(self, box):
+            return (end, start)
+
+        def status(self, **diagnostics):
+            events.append("status")
+
+        def replay_acknowledgements(self, *, periodic=False):
+            events.append("ack_replay")
+            if events.count("ack_replay") == 3:
+                stop.set()
+
+    class Loop(runtime.AgentLoop):
+        def __init__(self, config, control):
+            coordinator = Mock(config=config, capture_in_progress=True, has_control_intervention=False,
+                session_id=end.session_id)
+            coordinator.handle_command.side_effect = lambda command: events.append(command.kind)
+            coordinator.heartbeat.side_effect = lambda: events.append("heartbeat")
+            coordinator.retry_pending_confirmation.side_effect = lambda: events.append("ack")
+            super().__init__(config, control, coordinator=coordinator)
+
+    monkeypatch.setattr(runtime, "WebSocketControl", Control)
+    monkeypatch.setattr(runtime, "AgentLoop", Loop)
+    monkeypatch.setattr(runtime, "UploadWorker", lambda *args, **kwargs: Mock())
+    runtime.run(cfg, stop)
+
+    assert events.count("config_local") == 1
+    assert events.count("detencion") == events.count("ack_replay") == events.count("ack") == 3
+    assert "inicio" not in events
+    assert "heartbeat" in events and "status" in events and "config_received" in events
+    assert json.loads((tmp_path / "control-status.json").read_text())["code"] == "CONFIG_VERSION_CONFLICT"
+    with configuration_journal(cfg) as state:
+        assert state["candidate"] == candidate
+
+
 def test_process_lock_excludes_another_process_and_preserves_state():
     with tempfile.TemporaryDirectory() as root:
         cfg=SimpleNamespace(agent_state_root=root)

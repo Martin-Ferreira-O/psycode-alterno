@@ -6,8 +6,11 @@ import os
 from pathlib import Path
 import runpy
 import sys
+from contextlib import contextmanager
+from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import Mock
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -106,6 +109,26 @@ def test_automatic_upgrade_keeps_task_running_while_capture_gate_is_held(protect
     maintenance.assert_called_once_with(protected_file, "maintenance-stop")
 
 
+def test_packaged_maintenance_records_failed_resume_and_allows_retry(protected_file, monkeypatch):
+    from pathlib import Path
+    from runpy import run_path
+
+    entry = Path(__file__).resolve().parents[2] / "packaging" / "windows" / "entry.py"
+    run_maintenance = run_path(str(entry))["run_maintenance"]
+    marker = protected_file.with_name("resume-after-update")
+    marker.write_text("enabled")
+    monkeypatch.setattr(windows_install, "start_agent",
+        Mock(side_effect=[OSError("private failure details"), None]))
+    failure = protected_file.with_name("maintenance-resume-failure.json")
+    with pytest.raises(OSError):
+        run_maintenance(protected_file, "maintenance-resume")
+    assert marker.exists()
+    assert "private failure details" not in failure.read_text()
+    assert "OSError" in failure.read_text()
+    assert run_maintenance(protected_file, "maintenance-resume") == 0
+    assert not marker.exists() and not failure.exists()
+
+
 def test_uninstall_keeps_registration_when_coordinated_stop_fails(protected_file, monkeypatch):
     quiesce = Mock(side_effect=pairing.PairingError("synthetic timeout"))
     scheduler = Mock()
@@ -114,6 +137,38 @@ def test_uninstall_keeps_registration_when_coordinated_stop_fails(protected_file
     with pytest.raises(pairing.PairingError, match="synthetic timeout"):
         windows_install.maintenance(protected_file, "maintenance-remove")
     scheduler.assert_not_called()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Eventos con nombre de Windows")
+def test_uninstall_requests_assistant_exit_and_waits_for_mutex_release(monkeypatch):
+    from ctypes import wintypes
+
+    monkeypatch.setattr(windows_install, "ASSISTANT_EXIT_EVENT", rf"Local\PsycodeAgent.Test.{uuid4()}")
+    running = [True]
+
+    @contextmanager
+    def assistant_lock():
+        yield not running[0]
+
+    monkeypatch.setattr(windows_install, "assistant_lock", assistant_lock)
+    assert not windows_install.request_assistant_exit(timeout=.2)  # Asistente de una versión anterior.
+    with windows_install.assistant_exit_event(create=True) as (kernel, handle):
+        wait = kernel.WaitForSingleObject
+        wait.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        wait.restype = wintypes.DWORD
+        assert not windows_install.request_assistant_exit(timeout=.02)  # Aún en uso.
+        assert wait(handle, 0) == 0
+        result = []
+        request = Thread(target=lambda: result.append(windows_install.request_assistant_exit(timeout=2)))
+        request.start()
+        try:
+            assert wait(handle, 1500) == 0
+            assert not result
+            running[0] = False
+        finally:
+            request.join(timeout=3)
+        assert result == [True]
+    assert windows_install.request_assistant_exit()
 
 
 @pytest.mark.parametrize("pending", [False, True])

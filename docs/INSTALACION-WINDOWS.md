@@ -112,8 +112,9 @@ una instalación anterior si todavía no hay un perfil local.
   automático cuando estaba habilitado. Si falla el cierre, conserva los
   archivos y pide reintentar. Si la actualización se interrumpió después de
   pausar, abre el asistente y usa **Guardar e iniciar** al terminar la reparación.
-- Desinstala desde Aplicaciones instaladas. Primero se comprueba el cierre y
-  se retira la tarea. La desinstalación conserva configuración, confirmaciones
+- Desinstala desde Aplicaciones instaladas. Después de confirmar, el desinstalador
+  pide cerrar el asistente, espera la parada del agente y retira la tarea.
+  La desinstalación conserva configuración, confirmaciones
   y audio pendiente. La siguiente instalación con la misma cuenta
   puede reanudar el agente. Para retirar un PC definitivamente, coordina la
   revocación en Gestión de PCs y resuelve los pendientes según la política de
@@ -131,8 +132,9 @@ Al abrir el asistente se busca una versión posterior en segundo plano. Si
 aparece **Nueva actualización**, elige **Actualizar** para descargar y verificar el
 tamaño y SHA-256 antes de ejecutar el instalador. El instalador vuelve a abrir
 el asistente y conserva el perfil, los journals, los ACK y los WAV pendientes.
-Para instalar manualmente o desinstalar, cierra también el asistente desde la
-bandeja con **Salir del asistente**.
+Para instalar manualmente, cierra el asistente desde la bandeja con **Salir del asistente**.
+Usa la misma opción antes de desinstalar una versión anterior o si el asistente
+está ocupado y el desinstalador te pide cerrarlo.
 Si hay una captura en curso o se está atendiendo una orden, aplaza el reemplazo.
 Vuelve a abrir el asistente o usa **Buscar actualización** para reintentar.
 La actualización automática reanuda el inicio automático si estaba habilitado.

@@ -48,6 +48,41 @@ def wait_for(app, condition):
     pytest.fail("El asistente no mostró el estado esperado.")
 
 
+def test_uninstall_exit_request_leaves_busy_assistant_open_and_closes_it_when_idle(app, window, monkeypatch):
+    from contextlib import contextmanager
+    from threading import Thread
+    from uuid import uuid4
+    from psycode_agent import windows_assistant, windows_install
+
+    if sys.platform != "win32":
+        pytest.skip("Eventos con nombre de Windows")
+    monkeypatch.setattr(windows_install, "ASSISTANT_EXIT_EVENT", rf"Local\PsycodeAgent.Test.{uuid4()}")
+    view = window()
+    application = Mock()
+    opened = [True]
+    application.quit.side_effect = lambda: opened.__setitem__(0, False)
+
+    @contextmanager
+    def assistant_lock():
+        yield not opened[0]
+
+    monkeypatch.setattr(windows_install, "assistant_lock", assistant_lock)
+    with windows_install.assistant_exit_event(create=True) as (kernel, handle):
+        timer = windows_assistant.exit_on_maintenance_request(application, view, kernel, handle)
+        try:
+            for busy in (True, False):
+                view.busy = busy
+                results = []
+                thread = Thread(target=lambda: results.append(windows_install.request_assistant_exit(timeout=.6)))
+                thread.start()
+                wait_for(app, lambda: bool(results))
+                thread.join()
+                assert results == [not busy]
+                assert application.quit.call_count == int(not busy)
+        finally:
+            timer.stop()
+
+
 def visible_buttons(view):
     from PySide6.QtWidgets import QPushButton
 
