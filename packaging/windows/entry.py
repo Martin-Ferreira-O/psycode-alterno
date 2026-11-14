@@ -3,12 +3,49 @@
 import argparse
 import ctypes
 import os
+import subprocess
 import sys
 from importlib.metadata import version
 from pathlib import Path
 
 
 MAINTENANCE_ACTIONS = {"maintenance-stop-idle", "maintenance-stop", "maintenance-resume", "maintenance-remove"}
+ELEVATED_ASSISTANT = "--elevated-assistant"
+
+
+def operating_account_sid():
+    from psycode_agent.windows_install import _powershell
+
+    return _powershell("[Security.Principal.WindowsIdentity]::GetCurrent().User.Value")
+
+
+def open_assistant(arguments):
+    from ctypes import wintypes
+
+    shell = ctypes.windll.shell32
+    if not shell.IsUserAnAdmin():
+        if arguments:
+            return 1
+        # Pedir UAC antes de crear la ventana o cargar el perfil local.
+        execute = shell.ShellExecuteW
+        execute.argtypes = (wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                            wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_int)
+        execute.restype = ctypes.c_ssize_t
+        parameters = subprocess.list2cmdline([ELEVATED_ASSISTANT, operating_account_sid()])
+        result = execute(None, "runas", sys.executable, parameters, str(Path(sys.executable).parent), 1)
+        return 0 if result > 32 else 1
+    if arguments and arguments != [ELEVATED_ASSISTANT, operating_account_sid()]:
+        ctypes.windll.user32.MessageBoxW(
+            None, "Autoriza Psycode Agent con la misma cuenta de Windows desde la que lo abriste.",
+            "Psycode Agent", 0x10,
+        )
+        return 1
+
+    from psycode_agent.windows_assistant import launch
+    from psycode_agent.windows_install import installed_config
+
+    launch(installed_config())
+    return 0
 
 
 def run_maintenance(env_file, action):
@@ -49,19 +86,20 @@ def main():
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w")
 
+    # Restaurar la búsqueda de DLL de Windows para PowerShell.
+    if not ctypes.windll.kernel32.SetDllDirectoryW(None):
+        raise ctypes.WinError()
+    if not arguments or arguments[0] == ELEVATED_ASSISTANT:
+        return open_assistant(arguments)
+    if arguments[0] in {"run", "supervise"} and not ctypes.windll.shell32.IsUserAnAdmin():
+        return 1
+
     from psycode_agent.__main__ import main as cli_main
     from psycode_agent.settings_file import protected_config, read_settings
     from psycode_agent.smile_scraper import main as smile_main
     from psycode_agent.windows_install import installed_config, stage_profile
 
-    # Restaurar la búsqueda de DLL de Windows para PowerShell.
-    if not ctypes.windll.kernel32.SetDllDirectoryW(None):
-        raise ctypes.WinError()
-    if not arguments:
-        from psycode_agent.windows_assistant import launch
-
-        launch(installed_config())
-    elif arguments == ["maintenance-close-assistant"]:
+    if arguments == ["maintenance-close-assistant"]:
         from psycode_agent.windows_install import request_assistant_exit
 
         return 0 if request_assistant_exit() else 2
@@ -156,7 +194,7 @@ if __name__ == "__main__":
             import traceback
             with open(build_log, "w", encoding="utf-8") as stream:
                 traceback.print_exc(file=stream)
-        if len(sys.argv) == 1:
+        if not arguments or arguments[0] == ELEVATED_ASSISTANT:
             ctypes.windll.user32.MessageBoxW(None, "No se pudo abrir el asistente de Psycode Agent.",
                                             "Psycode Agent", 0x10)
         sys.exit(1)

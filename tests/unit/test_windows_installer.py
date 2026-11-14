@@ -413,6 +413,49 @@ def test_scheduled_agent_uses_highest_privileges_for_the_operating_account(
     assert "} '$sid'" in script
 
 
+@pytest.mark.parametrize(("is_admin", "launch_result", "origin", "expected", "opens"), [
+    (False, 5, None, 1, False),  # UAC cancelado
+    (False, 42, None, 0, False),  # Windows inició otro proceso
+    (False, None, "S-1-5-21-100", 1, False),
+    (True, None, "S-1-5-21-200", 1, False),
+    (True, None, "S-1-5-21-100", 0, True),
+    (True, None, None, 0, True),
+])
+def test_windows_entry_only_opens_the_assistant_as_admin(
+    protected_file, monkeypatch, is_admin, launch_result, origin, expected, opens,
+):
+    sid = "S-1-5-21-100"
+    elevate = Mock(return_value=launch_result)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(
+        kernel32=SimpleNamespace(SetDllDirectoryW=lambda _: True),
+        shell32=SimpleNamespace(IsUserAnAdmin=lambda: is_admin, ShellExecuteW=elevate),
+        user32=SimpleNamespace(MessageBoxW=Mock()),
+    ), raising=False)
+    launch = Mock()
+    monkeypatch.setitem(sys.modules, "psycode_agent.windows_assistant", SimpleNamespace(launch=launch))
+    profile = Mock(return_value=protected_file)
+    monkeypatch.setattr(windows_install, "installed_config", profile)
+    monkeypatch.setattr(windows_install, "_powershell", Mock(return_value=sid))
+    entry = Path(__file__).resolve().parents[2] / "packaging" / "windows" / "entry.py"
+    arguments = ["--elevated-assistant", origin] if origin else []
+    monkeypatch.setattr(sys, "argv", [str(entry), *arguments])
+
+    with pytest.raises(SystemExit) as result:
+        runpy.run_path(str(entry), run_name="__main__")
+    assert result.value.code == expected
+    if opens:
+        launch.assert_called_once_with(protected_file)
+    else:
+        launch.assert_not_called()
+        profile.assert_not_called()
+    if launch_result is not None:
+        elevate.assert_called_once_with(
+            None, "runas", sys.executable, f"--elevated-assistant {sid}", str(Path(sys.executable).parent), 1,
+        )
+    else:
+        elevate.assert_not_called()
+
+
 @pytest.mark.parametrize("resume_after_update", [False, True])
 def test_registration_failure_reactivates_the_previous_task(
     protected_file, monkeypatch, resume_after_update,
@@ -466,6 +509,7 @@ def test_windows_entry_reports_background_failure_without_private_data(
     monkeypatch.setattr(module, "open_private", Mock(side_effect=failure))
     monkeypatch.setattr(ctypes, "windll", SimpleNamespace(
         kernel32=SimpleNamespace(SetDllDirectoryW=lambda _: True),
+        shell32=SimpleNamespace(IsUserAnAdmin=lambda: True),
     ), raising=False)
     entry = Path(__file__).resolve().parents[2] / "packaging" / "windows" / "entry.py"
     monkeypatch.setattr(sys, "argv", [str(entry), action, "--env-file", str(protected_file)])

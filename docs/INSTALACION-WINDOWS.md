@@ -16,10 +16,9 @@ Para cerrar el asistente por completo usa **Salir del asistente** en el menú
 del icono. Windows puede mostrarlo bajo la flecha de iconos ocultos.
 
 La tarea de inicio se registra con **Ejecutar con los privilegios más altos**
-para la cuenta operadora, que debe poder autorizar el registro como
-administradora. Windows puede solicitar esa autorización al vincular, al
-pulsar **Guardar e iniciar** o al restaurar la tarea tras una actualización.
-La tarea se ejecuta al iniciar sesión con la cuenta que vinculó el equipo.
+para la cuenta operadora, que debe poder autorizar la elevación como
+administradora. La tarea se ejecuta al iniciar sesión con la cuenta que vinculó
+el equipo.
 
 | Componente | Ruta inicial |
 | --- | --- |
@@ -38,7 +37,11 @@ administrador debe verificarlo antes de usar datos reales. Consulta
 ## Instalar y vincular
 
 1. Ejecuta `PsycodeAgent-Setup-<versión>-x64.exe` con la cuenta operadora.
-   El instalador incluye PortAudio para capturar el micrófono.
+   Deja marcada la opción **Abrir el asistente de Psycode Agent** al finalizar.
+   Windows solicita permisos de administrador al abrir el asistente desde el
+   instalador, desde Inicio o con doble clic si el proceso aún no está elevado.
+   Autoriza con la misma cuenta operadora. Si cancelas la solicitud, el asistente
+   queda cerrado. Puedes volver a abrirlo desde Inicio.
 2. En **Gestión de PCs**, genera el código temporal para ese box. En
    **Vinculación**, introduce el servidor HTTPS y el código. Pulsa
    **Vincular e iniciar**. El servidor asigna el box y la clave individual,
@@ -241,7 +244,8 @@ duración y evidencia sintética.
 
 | Prueba | Resultado esperado |
 | --- | --- |
-| Instalación limpia sin Python ni uv, con cuenta operadora | Ejecutable y accesos instalados, asistente abre, configuración separada. |
+| Instalación limpia sin Python ni uv, con cuenta operadora | Ejecutable y accesos instalados. Al finalizar, la apertura del asistente solicita permisos de administrador. |
+| Cancelación y aceptación de la solicitud de administrador | Al cancelar, el asistente queda cerrado. Al reabrir desde Inicio y autorizar con la misma cuenta, se abre con permisos de administrador. |
 | Alta sin perfil previo y respuesta perdida de activación | El asistente recupera el mismo canje y usa la entrada predeterminada. Un perfil anterior solo se usa para el box al que pertenece. |
 | Instalación en un equipo sin programas de captura | El instalador incluye los componentes de audio y el diagnóstico enumera las entradas del sistema. |
 | Selección de un micrófono USB | La entrada elegida se conserva al reiniciar. Si se desconecta, el inicio se rechaza hasta reconectarla o cambiar el ajuste. |

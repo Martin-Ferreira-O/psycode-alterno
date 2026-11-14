@@ -110,9 +110,11 @@ de la duración del WAV.
 
 ## Instalación en una sala
 
-Ejecuta `PsycodeAgent-Setup-<versión>-x64.exe` con la cuenta operadora de Windows y abre
-**Psycode Agent** desde Inicio. Si Windows pide autorización al registrar el inicio
-automático, confírmala desde la misma cuenta. [Guía del instalador de Windows](docs/INSTALACION-WINDOWS.md).
+Ejecuta `PsycodeAgent-Setup-<versión>-x64.exe` con la cuenta operadora de Windows.
+Al finalizar, deja marcada la opción **Abrir el asistente de Psycode Agent** y
+acepta la solicitud de administrador de Windows con esa misma cuenta. Si la
+rechazas, el asistente queda cerrado y puedes volver a abrirlo desde Inicio.
+[Guía del instalador de Windows](docs/INSTALACION-WINDOWS.md).
 
 Las capturas de esta guía muestran un servidor y un equipo de ejemplo.
 
