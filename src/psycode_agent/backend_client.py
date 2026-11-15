@@ -10,6 +10,7 @@ from uuid import UUID
 import httpx
 
 from .config import AgentConfig
+from .pairing import _validate_server
 
 
 class FragmentUploadError(Exception):
@@ -32,6 +33,30 @@ class BackendClient:
 
         self.config = config
         self.url = config.backend_url.rstrip("/") + self.ENDPOINT
+
+    def session_fragment_counts(self, session_id):
+        """Devuelve los fragmentos aceptados y con análisis completado, si están disponibles."""
+        try:
+            session_id = str(UUID(str(session_id)))
+            base_url = self.config.backend_url.rstrip("/")
+            _validate_server(base_url)
+            response = httpx.get(
+                f"{base_url}/api/v1/internal/sessions/{session_id}",
+                headers={"Authorization": f"Agent {self.config.agent_token}"},
+                timeout=min(self.config.http_timeout, 5), follow_redirects=False,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            data = payload["data"]
+            sent = data["next_sequence"]
+            analyzed = data["job_counts"]["completado"]
+            if (payload.get("success") is True and data["session_id"] == session_id
+                    and data["box"] == self.config.box_id and type(sent) is int
+                    and type(analyzed) is int and 0 <= analyzed <= sent):
+                return sent, analyzed
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError, KeyError, TypeError):
+            pass
+        return None
 
     def confirm_capture_ended(self, session_id, occurred_at, last_sequence=None, reason_code="", *, fault_code=None):
         session_id = str(UUID(str(session_id)))

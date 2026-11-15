@@ -6,6 +6,7 @@ from pathlib import Path
 from queue import Empty, Queue
 import sys
 from threading import Thread
+from time import monotonic
 
 import httpx
 from PySide6.QtCore import QSize, Qt, QTimer
@@ -18,8 +19,10 @@ from PySide6.QtWidgets import (
 )
 
 from .audio_test import SCENARIOS
+from .backend_client import BackendClient
 from .boxes import is_box
 from .capture_observations import capture_indicator, read_observation
+from .config import AgentConfig
 from .microphone import microphone_status
 from .microphone_preferences import microphone_preference
 from .pairing import PairingError
@@ -118,6 +121,10 @@ class AssistantWindow(QWidget):
         self.profile = None
         self.results = Queue()
         self.update_results = Queue()
+        self.fragment_results = Queue()
+        self.fragment_query = None
+        self.fragment_request_pending = False
+        self.next_fragment_request = 0
 
         self.setObjectName("window")
         self.setWindowTitle(f"Psycode Agent · {self.release}")
@@ -139,8 +146,10 @@ class AssistantWindow(QWidget):
         body.addWidget(self.pages, 1)
         self.pairing_page = self._page(self._build_pairing())
         self.support_page = self._page(self._build_support())
+        self.capture_page = self._page(self._build_capture())
         self.pages.addWidget(self.pairing_page)
         self.pages.addWidget(self.support_page)
+        self.pages.addWidget(self.capture_page)
 
         footer = QVBoxLayout()
         footer.setContentsMargins(30, 0, 30, 16)
@@ -191,8 +200,9 @@ class AssistantWindow(QWidget):
         layout.addWidget(rule)
         layout.addSpacing(12)
         self.pairing_nav = button("Vinculación", lambda: self._navigate(self.pairing_page), style="nav")
+        self.capture_nav = button("Captura", lambda: self._navigate(self.capture_page), style="nav")
         self.support_nav = button("Soporte", lambda: self._navigate(self.support_page), style="nav")
-        for item in (self.pairing_nav, self.support_nav):
+        for item in (self.pairing_nav, self.capture_nav, self.support_nav):
             item.setCheckable(True)
             layout.addWidget(item)
         layout.addStretch(1)
@@ -213,6 +223,11 @@ class AssistantWindow(QWidget):
         self.pages.setCurrentWidget(page)
         self.pairing_nav.setChecked(page is self.pairing_page)
         self.support_nav.setChecked(page is self.support_page)
+        self.capture_nav.setChecked(page is self.capture_page)
+        self.capture_status.setVisible(page is not self.capture_page)
+        self._refresh_feedback_visibility()
+        if page is self.capture_page:
+            self._refresh_capture()
 
     def _page(self, content):
         scroll = QScrollArea()
@@ -228,6 +243,19 @@ class AssistantWindow(QWidget):
         layout.setSpacing(15)
         layout.addWidget(label(title, "pageTitle"))
         return page, layout
+
+    def _build_capture(self):
+        page, layout = self._heading("Captura")
+        self.fragment_counts = []
+        for title in ("Fragmentos enviados", "Fragmentos analizados"):
+            panel, metric = card(title)
+            count = label("—", "sectionTitle")
+            count.setAccessibleName(title)
+            self.fragment_counts.append(count)
+            metric.addWidget(count)
+            layout.addWidget(panel)
+        layout.addStretch(1)
+        return page
 
     def _build_pairing(self):
         page, layout = self._heading("Vinculación")
@@ -365,6 +393,10 @@ class AssistantWindow(QWidget):
         address = values.get("PSYCODE_INTERNAL_BASE_URL") or ""
         box = values.get("BOX_ID") or ""
         self.can_manage = linked and not pending and not unreadable
+        try:
+            self.capture_config = AgentConfig.from_values(values) if self.can_manage else None
+        except ValueError:
+            self.capture_config = None
         self.capture_root = Path(values["AGENT_STATE_ROOT"]) if values.get("AGENT_STATE_ROOT") else None
         if self.capture_root is None or not self.capture_root.is_absolute():
             try:
@@ -402,11 +434,19 @@ class AssistantWindow(QWidget):
             widget.setVisible(self.can_manage)
         self.updates.setVisible(self.can_manage and self.on_update is not None)
         self.legacy.setVisible(not (linked or pending or unreadable or retained or self.env_file.exists()))
+        self.capture_nav.setVisible(self.can_manage)
+        if not self.can_manage and self.pages.currentWidget() is self.capture_page:
+            self._navigate(self.pairing_page)
 
     def _feedback(self, message, *, error=False):
         self.feedback.setText(message)
         restyle(self.feedback, "error", error)
-        self.feedback.setVisible(bool(message))
+        self._refresh_feedback_visibility()
+
+    def _refresh_feedback_visibility(self):
+        show_feedback = self.pages.currentWidget() is not self.capture_page
+        self.feedback.setVisible(show_feedback and bool(self.feedback.text()))
+        self.progress.setVisible(show_feedback and self.busy)
 
     def enable_tray(self, quit_application):
         self.tray = QSystemTrayIcon(self)
@@ -435,12 +475,15 @@ class AssistantWindow(QWidget):
 
     def _refresh_capture(self):
         box = self.profile[1]
+        observation = None
         if self.can_manage and self.capture_root is not None and is_box(box):
-            tone, message = capture_indicator(read_observation(self.capture_root, box))
+            observation = read_observation(self.capture_root, box)
+            tone, message = capture_indicator(observation)
         elif self.can_manage or self.profile[-1]:
             tone, message = "error", "Estado del agente no disponible"
         else:
             tone, message = "idle", "Equipo sin vincular"
+        self._refresh_fragment_counts(observation)
         if self.capture_status.text() != message or self.capture_status.property("tone") != tone:
             self.capture_status.setText(message)
             self.capture_status.setToolTip(message)
@@ -464,10 +507,48 @@ class AssistantWindow(QWidget):
             if self.tray.toolTip() != tooltip:
                 self.tray.setToolTip(tooltip)
 
+    def _refresh_fragment_counts(self, observation):
+        session = observation.get("latest_session_id") if observation and not observation["stale"] else None
+        config = self.capture_config
+        query = None
+        if session and config and config.backend_url and config.agent_token:
+            query = (config, self.capture_root, session)
+        if query != self.fragment_query:
+            self.fragment_query = query
+            self.next_fragment_request = 0
+            self._show_fragment_counts(None)
+
+        try:
+            completed_query, counts = self.fragment_results.get_nowait()
+        except Empty:
+            pass
+        else:
+            self.fragment_request_pending = False
+            if completed_query == query:
+                self._show_fragment_counts(counts)
+
+        if (query is None or self.fragment_request_pending or not self.capture_page.isVisible()
+                or self.isMinimized() or monotonic() < self.next_fragment_request):
+            return
+
+        self.fragment_request_pending = True
+        self.next_fragment_request = monotonic() + 5
+        results = self.fragment_results
+
+        def fetch():
+            counts = BackendClient(config).session_fragment_counts(session)
+            results.put((query, counts))
+
+        Thread(target=fetch, daemon=True).start()
+
+    def _show_fragment_counts(self, counts):
+        for counter, value in zip(self.fragment_counts, counts if counts is not None else ("—", "—")):
+            counter.setText(str(value))
+
     def _set_busy(self, busy):
         self.busy = busy
-        self.progress.setVisible(busy)
-        for widget in (self.pages, self.pairing_nav, self.support_nav):
+        self._refresh_feedback_visibility()
+        for widget in (self.pages, self.pairing_nav, self.capture_nav, self.support_nav):
             widget.setEnabled(not busy)
         self.update_button.setEnabled(not self.checking)
 

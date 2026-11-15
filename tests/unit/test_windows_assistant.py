@@ -472,3 +472,83 @@ def test_close_keeps_recording_status_in_tray_and_can_reopen(monkeypatch, tmp_pa
     view.tray.contextMenu().actions()[1].trigger()
     quit_application.assert_called_once()
     monkeypatch.setattr(QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(lambda: False))
+
+
+def test_capture_tab_follows_live_and_just_closed_sessions(monkeypatch, tmp_path, app, window):
+    from datetime import datetime, timezone
+    from threading import Event
+    from uuid import uuid4
+
+    from PySide6.QtWidgets import QLabel
+    from psycode_agent import windows_assistant
+    from psycode_agent.filesystem import atomic_write_json
+
+    first, second = str(uuid4()), str(uuid4())
+    clock = [0]
+    monkeypatch.setattr(windows_assistant, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(windows_assistant, "read_settings", lambda _: {
+        "BOX_ID": "box-3", "PSYCODE_AGENT_TOKEN": "synthetic", "AGENT_STATE_ROOT": str(tmp_path),
+        "PSYCODE_INTERNAL_BASE_URL": "https://psycode.example.test",
+    })
+    path = tmp_path / "box-3" / "observations" / "current.json"
+
+    def observe(session, capture):
+        atomic_write_json(path, {
+            "box": "box-3", "observed_at": datetime.now(timezone.utc).isoformat(),
+            "latest_session_id": session, "capture": capture,
+        })
+
+    active = {"capture_state": "active", "authorization_confirmed": True}
+    delayed = Event()
+
+    def previous_response():
+        delayed.wait(timeout=3)
+        return 9, 9
+
+    lookup = Mock(side_effect=[(3, 1), (3, 3), previous_response, (0, 0), None])
+
+    def counts(_, session):
+        result = lookup(session)
+        return result() if callable(result) else result
+
+    monkeypatch.setattr(windows_assistant.BackendClient, "session_fragment_counts", counts)
+    view = window()
+    clock[0] = 5
+    observe(first, active)
+    view._refresh_capture()
+    lookup.assert_not_called()
+    view._feedback("Diagnóstico de ejemplo", error=True)
+    visible_buttons(view)["Captura"].click()
+
+    def visible_counts():
+        return tuple(counter.text() for counter in view.fragment_counts)
+
+    def expect_counts(sent, analyzed):
+        def updated():
+            view._refresh_capture()
+            return visible_counts() == (sent, analyzed)
+
+        wait_for(app, updated)
+
+    expect_counts("3", "1")
+    assert not view.capture_status.isVisible() and not view.feedback.isVisible()
+    assert {label.text() for label in view.capture_page.findChildren(QLabel)} == {
+        "Captura", "Fragmentos enviados", "Fragmentos analizados", "3", "1",
+    }
+    observe(first, None)
+    clock[0] = 10
+    expect_counts("3", "3")
+    clock[0] = 15
+    view._refresh_capture()
+    wait_for(app, lambda: lookup.call_count == 3)
+    observe(second, active)
+    view._refresh_capture()
+    assert visible_counts() == ("—", "—")
+    delayed.set()
+    expect_counts("0", "0")
+    assert [call.args[0] for call in lookup.call_args_list] == [first, first, first, second]
+
+    clock[0] = 20
+    expect_counts("—", "—")
+    view.support_nav.click()
+    assert view.capture_status.isVisible() and view.feedback.isVisible()

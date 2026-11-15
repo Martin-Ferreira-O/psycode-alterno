@@ -67,6 +67,7 @@ class SessionCoordinator:
         self._early_thread = None
         self._starting_runner = None
         self._starting_session = None
+        self._latest_capture_session = None
         self._capture_state_lock = threading.RLock()
         self._stopped_sessions = set()
         self.start_allowed = lambda: True
@@ -85,10 +86,12 @@ class SessionCoordinator:
     def capture_observation(self):
         with self._capture_state_lock:
             runner = self.runner or self._starting_runner
+            session = self._latest_capture_session
             return {
                 "capturing": runner is not None,
                 "capture": runner.diagnostics() if runner is not None else None,
                 "capture_fault": self.capture_fault,
+                "latest_session_id": str(session) if session is not None else None,
             }
 
     def _record_capture_fault(self, session_id, code):
@@ -410,6 +413,7 @@ class SessionCoordinator:
                 if not stopped:
                     self.capture_fault = None
                     self._starting_runner, self._starting_session = runner, command.session_id
+                    self._latest_capture_session = command.session_id
             if stopped:
                 raise StaleCommand("AGENT_SESSION_STOPPED")
 

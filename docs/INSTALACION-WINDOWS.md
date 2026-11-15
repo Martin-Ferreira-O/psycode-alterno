@@ -147,6 +147,14 @@ con `Authorization: Agent <credencial-individual>`. Devuelve `version`,
 de la versión activa. Si la versión cambió entre consulta y descarga,
 comprueba de nuevo. El asistente solo contacta el origen HTTPS configurado.
 
+## Consultar fragmentos de una sesión real
+
+En un equipo vinculado, abre **Captura**. **Fragmentos enviados** cuenta los
+WAV que el servidor aceptó. **Fragmentos analizados** cuenta aquellos cuyo
+análisis terminó. La pestaña actualiza los contadores mientras está abierta y
+sigue mostrando la sesión más reciente desde que arrancó el agente, incluso
+tras cerrar la captura. Un guion indica que el conteo no está disponible.
+
 ## Probar conexión con audio
 
 1. Abre **Soporte → Probar conexión con audio** desde un equipo vinculado.

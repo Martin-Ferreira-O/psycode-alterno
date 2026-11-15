@@ -4,6 +4,7 @@ import tempfile
 import unittest
 import wave
 
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -140,6 +141,35 @@ class BackendClientTests(unittest.TestCase):
         self.assertEqual(result["secuencia"], 0)
 
         mock_post.assert_called_once()
+
+    def test_session_fragment_counts_validates_the_session_and_only_returns_counts(self):
+        server = "https://psycode.example.test"
+        url = f"{server}/api/v1/internal/sessions/{self.session_id}"
+        client = BackendClient(replace(self.config, backend_url=server))
+        data = {"box": "box-5", "session_id": self.session_id, "next_sequence": 6,
+                "job_counts": {"completado": 3, "pendiente": 2, "fallido": 1},
+                "backlog_alert": "warning"}
+
+        response = httpx.Response(200, request=httpx.Request("GET", url), json={"success": True, "data": data})
+        with patch("psycode_agent.backend_client.httpx.get", return_value=response) as get:
+            self.assertEqual(client.session_fragment_counts(self.session_id), (6, 3))
+            get.assert_called_once_with(url, headers={"Authorization": f"Agent {self.config.agent_token}"},
+                                        timeout=5, follow_redirects=False)
+
+        for changes in ({"box": "box-4"}, {"session_id": "other"}, {"next_sequence": 2},
+                        {"job_counts": {}}, {"job_counts": {"completado": True}}):
+            with self.subTest(changes=changes):
+                response = httpx.Response(200, request=httpx.Request("GET", url),
+                                          json={"success": True, "data": data | changes})
+                with patch("psycode_agent.backend_client.httpx.get", return_value=response):
+                    self.assertIsNone(client.session_fragment_counts(self.session_id))
+
+        with patch("psycode_agent.backend_client.httpx.get", side_effect=httpx.ReadTimeout("synthetic")):
+            self.assertIsNone(client.session_fragment_counts(self.session_id))
+        with patch("psycode_agent.backend_client.httpx.get") as get:
+            self.assertIsNone(self.client.session_fragment_counts(self.session_id))
+            self.assertIsNone(client.session_fragment_counts("wrong-session"))
+            get.assert_not_called()
         self.comprobar_archivo_intacto()
 
 

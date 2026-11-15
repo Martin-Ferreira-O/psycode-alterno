@@ -66,11 +66,14 @@ class SessionCoordinatorTests(unittest.TestCase):
 
     def test_inicio_y_detencion(self):
         start = self.command("inicio")
+        self.runner.diagnostics = Mock(return_value={})
+        self.assertIsNone(self.coordinator.capture_observation()["latest_session_id"])
 
         result = self.coordinator.handle_command(start)
 
         self.assertEqual(result, self.session_id)
         self.assertTrue(self.runner.started.wait(timeout=2))
+        self.assertEqual(self.coordinator.capture_observation()["latest_session_id"], str(self.session_id))
 
         self.runner.run.assert_called_once()
 
@@ -96,6 +99,9 @@ class SessionCoordinatorTests(unittest.TestCase):
         )
 
         self.assertIsNone(self.coordinator.session_id)
+        observation = self.coordinator.capture_observation()
+        self.assertFalse(observation["capturing"])
+        self.assertEqual(observation["latest_session_id"], str(self.session_id))
 
     def test_no_repite_inicio(self):
         start = self.command("inicio")
