@@ -21,7 +21,6 @@ from .smile_http import Document, Element, SmileClient, ScraperError, validate_u
 from .filesystem import open_private, private_directory, durable_replace
 
 BOX_IDS = {3: "8", 4: "9", 5: "10", 6: "11", 7: "12"}
-HERE = Path(__file__).resolve().parent
 
 
 def parse_rows(data: bytes, box_id: str, box: int | None = None) -> list[dict]:
@@ -132,7 +131,7 @@ def normalize_rows(rows: list, box: int, first: date, last: date, smile_box_id: 
 
 def arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--env-file', type=Path, default=HERE / '.env')
+    parser.add_argument('--env-file', type=Path)
     parser.add_argument('--url', help='Base de Smile terminada en index.php/')
     parser.add_argument('--fecha', '--fecha1', dest='fecha', help='AAAA-MM-DD; por defecto hoy en Santiago')
     parser.add_argument('--hasta', '--fecha2', dest='hasta', help='Fin del rango, inclusive')
@@ -142,6 +141,8 @@ def arguments() -> argparse.Namespace:
     # Compatibilidad con invocaciones anteriores; ya no se abre un navegador.
     parser.add_argument('--headless', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--ca-file', type=Path, help='CA institucional PEM para verificar HTTPS')
+    parser.add_argument('--sin-tls', '--sin-verificar-tls', action='store_true',
+                        help='Omitir la verificación del certificado HTTPS únicamente para Smile')
     parser.add_argument('--formato', choices=['tabla', 'json', 'xlsx'], default='json')
     parser.add_argument('--salida', type=Path, help='Publicar salida solo si toda la consulta termina correctamente')
     return parser.parse_args()
@@ -153,9 +154,10 @@ def scrape(args, first: date, last: date) -> list[dict] | bytes:
     parsed = urlsplit(base)
     if parsed.query or not parsed.path.endswith('/index.php/'):
         raise ScraperError('SMILE_URL debe terminar en /index.php/ sin query.')
-    user, password = os.getenv('SMILE_USER', ''), os.getenv('SMILE_PASSWORD', '')
+    user = os.getenv('SMILE_USER') or os.getenv('USUARIO', '')
+    password = os.getenv('SMILE_PASSWORD') or os.getenv('PASSWORD', '')
     if not user or not password or user in {'TU_USUARIO', 'replace-locally'} or password in {'TU_CONTRASENA', 'replace-locally'}:
-        raise ScraperError('Completa SMILE_USER y SMILE_PASSWORD en el archivo privado.')
+        raise ScraperError('Faltan las credenciales de Smile.')
     if env_bool('SMILE_IGNORE_HTTPS_ERRORS', False):
         raise ScraperError('Retira SMILE_IGNORE_HTTPS_ERRORS; configura un hostname válido y SMILE_CA_FILE si corresponde.')
     try:
@@ -172,7 +174,9 @@ def scrape(args, first: date, last: date) -> list[dict] | bytes:
         raise ScraperError('XLSX requiere exactamente un box y --salida; no se combinan ni alteran los originales.')
     ca_file = args.ca_file or os.getenv('SMILE_CA_FILE') or None
     try:
-        verify = ssl.create_default_context(cafile=str(ca_file)) if ca_file else True
+        verify = not getattr(args, 'sin_tls', False)
+        if verify and ca_file:
+            verify = ssl.create_default_context(cafile=str(ca_file))
     except (OSError, ssl.SSLError):
         raise ScraperError('No se pudo cargar la CA de Smile.') from None
     with SmileClient(base, timeout=timeout, verify=verify) as client:
@@ -225,13 +229,11 @@ def main() -> int:
             stream.reconfigure(encoding='utf-8')
     args = arguments()
     try:
-        from dotenv import load_dotenv
-    except ImportError:
-        info('Falta python-dotenv. Ejecuta: python -m pip install -r requirements.txt')
-        return 2
-    try:
-        # No interpolar ${...}: una contrasena puede contener esos caracteres.
-        load_dotenv(args.env_file.resolve(), override=False, interpolate=False)
+        if args.env_file is not None:
+            from dotenv import load_dotenv
+
+            # No interpolar ${...}: una contraseña puede contener esos caracteres.
+            load_dotenv(args.env_file, override=False, interpolate=False)
         if args.fecha:
             first = iso_date(args.fecha)
         else:
@@ -244,7 +246,8 @@ def main() -> int:
             raise ScraperError('--hasta debe ser igual o posterior a --fecha.')
         target = args.salida.resolve() if args.salida else None
         suffix = '.xlsx' if args.formato == 'xlsx' else '.json'
-        if target and (target == args.env_file.resolve() or target.suffix.lower() != suffix):
+        if target and (target.suffix.lower() != suffix
+                       or (args.env_file is not None and target == args.env_file.resolve())):
             raise ScraperError(f'--salida debe ser un archivo {suffix} distinto del archivo de configuración.')
         rows = scrape(args, first, last)
         if args.formato == 'xlsx':

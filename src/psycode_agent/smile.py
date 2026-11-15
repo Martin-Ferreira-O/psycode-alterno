@@ -13,6 +13,7 @@ from pathlib import Path
 import httpx
 from .config import state_root
 from .filesystem import private_directory, open_private, atomic_write_json
+from .settings_file import protected_config, read_settings
 from .smile_profile import POLL_SECONDS, fetch_profile
 
 class CollectionObsolete(Exception):
@@ -20,13 +21,25 @@ class CollectionObsolete(Exception):
 
 
 def scraper_command(profile, *args):
-    return [sys.executable, "-m", "psycode_agent.smile_scraper", "--env-file",
-            str(Path(os.getenv("PSYCODE_ENV_FILE", ".env")).resolve()), "--url", profile.url, *args]
+    return [sys.executable, "-m", "psycode_agent.smile_scraper", "--url", profile.url, "--sin-tls", *args]
 
 
 def scraper_environment(profile):
-    return {**os.environ, "SMILE_TIMEOUT_SECONDS": str(profile.request_timeout),
-            "SMILE_IGNORE_HTTPS_ERRORS": "false"}
+    if getattr(sys, "frozen", False):
+        user, password = "217376122", "psycode"
+    else:
+        config_file = Path(os.getenv("PSYCODE_ENV_FILE", ".env"))
+        credentials_file = config_file.with_name(".env") if protected_config(config_file) else config_file
+        values = read_settings(credentials_file)
+        user, password = values.get("USUARIO"), values.get("PASSWORD")
+    if any(not value or not value.strip() or "\x00" in value for value in (user, password)):
+        raise ValueError("SMILE_CREDENTIALS_MISSING_OR_INVALID")
+    env = {key: value for key, value in os.environ.items()
+           if not key.upper().startswith("SMILE_")
+           and key.upper() not in {"PSYCODE_ENV_FILE", "PSYCODE_AGENT_TOKEN", "USUARIO", "PASSWORD"}}
+    env.update(SMILE_USER=user, SMILE_PASSWORD=password,
+               SMILE_TIMEOUT_SECONDS=str(profile.request_timeout))
+    return env
 
 
 class SmileCollector:
@@ -63,11 +76,12 @@ class SmileCollector:
         fmt = metadata["format_version"] if metadata else profile.format
         report = self.root / ("report.json" if fmt == "smile.json.v1" else "report.xlsx")
         if metadata is None:
+            env = scraper_environment(profile)
             operation = self._http("agenda-collections", json={"source": profile.source, "revision": profile.revision})
             if operation.get("catalogue_supported"):
                 catalogue_path = self.root / "rooms.json"
                 subprocess.run(scraper_command(profile, "--catalogo", "--salida", str(catalogue_path)),
-                               timeout=profile.timeout, check=True, env=scraper_environment(profile),
+                               timeout=profile.timeout, check=True, env=env,
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
                 with os.fdopen(open_private(catalogue_path, os.O_RDONLY), "r", encoding="utf-8") as stream:
@@ -93,7 +107,7 @@ class SmileCollector:
                 mapping_path = self.root / "authorized-rooms.json"
                 atomic_write_json(mapping_path, operation["room_mapping"])
                 command.extend(["--room-map", str(mapping_path)])
-            subprocess.run(command, timeout=profile.timeout, check=True, env=scraper_environment(profile),
+            subprocess.run(command, timeout=profile.timeout, check=True, env=env,
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
             raw = report.read_bytes()
@@ -131,7 +145,7 @@ class SmileCollector:
         while not self.stop.is_set():
             try:
                 current = fetch_profile(self.config)
-                if current != profile:
+                if current != profile or current is None:
                     profile, next_collection = current, 0
                     self.error = None
                 if profile and time.monotonic() >= next_collection:
@@ -149,10 +163,9 @@ class SmileCollector:
                 self.error = "SMILE_UNAVAILABLE"
                 next_collection = time.monotonic() + profile.interval
             except Exception:
-                if profile:
-                    self.error = "SMILE_UNAVAILABLE"
-                    if time.monotonic() >= next_collection:
-                        next_collection = time.monotonic() + profile.interval
+                self.error = "SMILE_UNAVAILABLE"
+                if profile and time.monotonic() >= next_collection:
+                    next_collection = time.monotonic() + profile.interval
             delay = POLL_SECONDS
             if profile and next_collection > time.monotonic():
                 delay = min(delay, max(0, next_collection - time.monotonic()))

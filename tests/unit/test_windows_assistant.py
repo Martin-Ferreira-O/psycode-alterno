@@ -121,8 +121,9 @@ def test_assistant_returns_to_pairing_after_unlinking(tmp_path, monkeypatch, app
     visible_buttons(view)["Abrir Soporte"].click()
     assert set(visible_buttons(view)) >= {
         "Guardar e iniciar", "Pausar agente", "Cambiar micrófono", "Probar conexión con audio",
-        "Importar credenciales de Smile", "Ejecutar diagnóstico", "Desvincular",
+        "Ejecutar diagnóstico", "Desvincular",
     }
+    assert "Importar credenciales de Smile" not in visible_buttons(view)
     assert "Importar instalación anterior" not in visible_buttons(view)
     visible_buttons(view)["Guardar e iniciar"].click()
     wait_for(app, lambda: not view.busy)
@@ -178,7 +179,7 @@ def test_fresh_install_shows_legacy_import_and_diagnostic_cards(monkeypatch, app
     from psycode_agent import windows_assistant
 
     monkeypatch.setattr(windows_assistant, "read_settings", lambda _: {})
-    report = [("Micrófono", ["Micrófono detectado: Cámara USB."]), ("Smile", ["Sin perfil local."])]
+    report = [("Micrófono", ["Micrófono detectado: Cámara USB."]), ("Equipo", ["Box registrado: box-3"])]
     monkeypatch.setattr(windows_assistant, "diagnostic_sections", Mock(return_value=report))
     view = window()
     assert view.code.isVisible() and not view.server.isReadOnly()
@@ -190,7 +191,7 @@ def test_fresh_install_shows_legacy_import_and_diagnostic_cards(monkeypatch, app
     wait_for(app, lambda: view.diagnostic_grid.count() == 2)
     cards = view.findChildren(QFrame, "detailCard")
     assert [[item.text() for item in card.findChildren(QLabel)] for card in cards] == [
-        ["Micrófono", "Micrófono detectado: Cámara USB."], ["Smile", "Sin perfil local."],
+        ["Micrófono", "Micrófono detectado: Cámara USB."], ["Equipo", "Box registrado: box-3"],
     ]
 
 
@@ -330,7 +331,7 @@ def test_support_keeps_diagnostic_and_maintenance_controls_inside_narrow_window(
         app.processEvents()
         app.processEvents()
         assert len({card.x() for card in cards}) == columns
-        assert len({card.x() for card in view.tool_cards}) == columns
+        assert len({card.x() for card in view.tool_cards if card.isVisible()}) == columns
         assert view.support_page.horizontalScrollBar().maximum() == 0
         viewport = view.support_page.viewport()
         for button in visible_buttons(view).values():
@@ -377,23 +378,17 @@ def test_long_microphone_names_fit_and_unchanged_selection_gets_feedback(monkeyp
     apply.assert_not_called()
 
 
-def test_support_pause_smile_and_update_actions(monkeypatch, tmp_path, app, window):
-    from PySide6.QtWidgets import QFileDialog
-
+def test_support_pause_and_update_actions(monkeypatch, tmp_path, app, window):
     from psycode_agent import windows_assistant
 
     monkeypatch.setattr(windows_assistant, "read_settings",
                         lambda _: {"BOX_ID": "box-3", "PSYCODE_AGENT_TOKEN": "synthetic"})
     monkeypatch.setattr(windows_assistant.AssistantWindow, "_confirm", lambda *_, **__: True)
     maintenance = Mock()
-    configure_smile = Mock(return_value="Perfil Smile importado.")
     check = Mock(return_value=None)
     monkeypatch.setattr(windows_assistant, "maintenance", maintenance)
-    monkeypatch.setattr(windows_assistant, "configure_smile", configure_smile)
     monkeypatch.setattr(windows_assistant, "check_for_update", check)
     config = tmp_path / "agent.dpapi"
-    profile = tmp_path / "smile.env"
-    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(profile), ""))
     view = window(on_update=Mock())
     view.support_nav.click()
     wait_for(app, lambda: check.call_count == 1 and not view.checking)
@@ -401,10 +396,6 @@ def test_support_pause_smile_and_update_actions(monkeypatch, tmp_path, app, wind
     visible_buttons(view)["Pausar agente"].click()
     wait_for(app, lambda: "Inicio automático en pausa" in view.feedback.text())
     maintenance.assert_called_once_with(config, "pause")
-
-    visible_buttons(view)["Importar credenciales de Smile"].click()
-    wait_for(app, lambda: view.feedback.text() == "Perfil Smile importado.")
-    configure_smile.assert_called_once_with(config, profile)
 
     visible_buttons(view)["Buscar actualización"].click()
     wait_for(app, lambda: view.feedback.text() == "Psycode Agent ya está actualizado.")

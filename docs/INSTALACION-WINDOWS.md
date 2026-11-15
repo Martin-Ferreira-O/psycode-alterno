@@ -72,28 +72,26 @@ servidor, coordina con soporte la migración de la identidad y sus pendientes.
 Si cambia la IP del VPS, conserva el nombre HTTPS mediante DNS.
 
 En **Soporte → Ejecutar diagnóstico**, el informe se organiza en tarjetas de
-equipo e inicio automático, micrófono, protección y almacenamiento, Smile,
+equipo e inicio automático, micrófono, protección y almacenamiento,
 y conexión y actividad. Las acciones de administración aparecen al completar
 la vinculación. Antes de vincular, puedes ejecutar el diagnóstico o importar
 una instalación anterior si todavía no hay un perfil local.
 
-## Ajustar audio o Smile desde Soporte
+## Ajustar el audio desde Soporte
 
 - Usa **Cambiar micrófono** después de vincular para elegir una de las
   entradas detectadas. El asistente aplica el ajuste con una parada coordinada
   y guarda el identificador de la entrada por box en SQLite local. La selección
   se conserva tras reiniciar Windows y al actualizar el agente. Si Windows
   vuelve a registrar la cámara con otro identificador, selecciónala de nuevo.
-- Solo en el colector designado, abre **Importar credenciales de Smile**, selecciona
-  el archivo privado. El administrador elige el PC y la fuente desde la web. El archivo
-  aporta `SMILE_USER`, `SMILE_PASSWORD` y, si corresponde,
-  `SMILE_CA_FILE`. El agente guarda estos datos con DPAPI. Smile usa HTTPS
-  y cookies en memoria. [Integración de Smile](SMILE-ORIGEN.md).
-  Los demás equipos pueden mostrar «Sin credenciales locales»: es el estado esperado.
-  En **Gestión de PCs**, un administrador puede pulsar **Probar colector** en
-  la tarjeta del equipo designado cuando el servidor y el agente admiten la
-  prueba. El PC comprueba el acceso a Smile y el selector de salas; la web
-  muestra el resultado sin recibir credenciales ni descargar citas.
+
+## Comprobar el colector Smile desde la web
+
+Designa el PC y configura la URL de Smile en **Configuración operativa**.
+El ejecutable del instalador incluye el usuario y la contraseña de Smile.
+En **Gestión de PCs**, pulsa **Probar colector**. El PC inicia sesión
+y lee el selector de salas. La web muestra el resultado de la prueba.
+[Integración de Smile](SMILE-ORIGEN.md).
 
 ## Reparación, actualización y desinstalación
 

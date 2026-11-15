@@ -26,7 +26,7 @@ from .pairing import PairingError
 from .process_supervision import runtime_root
 from .settings_file import read_settings
 from .windows_install import (
-    _pending, _retained_box, apply, assistant_exit_event, assistant_lock, configure_smile,
+    _pending, _retained_box, apply, assistant_exit_event, assistant_lock,
     diagnostic_sections, import_legacy, maintenance, unlink,
 )
 from .windows_demo_player import show_audio_player
@@ -331,18 +331,16 @@ class AssistantWindow(QWidget):
         audio_menu.setMenu(menu)
         audio.addWidget(audio_menu)
 
-        self.configuration, configuration = card("Configuración")
-        configuration.addWidget(label("Importa el perfil de Smile en el equipo designado como colector.", "muted", wrap=True))
-        configuration.addStretch(1)
-        configuration.addWidget(button("Importar credenciales de Smile", self._import_smile))
+        self.updates, updates = card("Actualizaciones")
+        updates.addStretch(1)
         self.update_button = button("Buscar actualización", lambda: self._check_updates(manual=True))
-        configuration.addWidget(self.update_button)
+        updates.addWidget(self.update_button)
 
         self.identity, identity = card("Vinculación del equipo")
         identity.addWidget(label("Conserva los datos pendientes para volver a vincular este box.", "muted", wrap=True))
         identity.addStretch(1)
         identity.addWidget(button("Desvincular", self._disconnect, style="danger"))
-        self.tool_cards = (self.service, self.audio, self.configuration, self.identity)
+        self.tool_cards = (self.service, self.audio, self.updates, self.identity)
         self._arrange_tools(2)
         layout.addLayout(self.tools)
 
@@ -402,7 +400,7 @@ class AssistantWindow(QWidget):
             restyle(badge, "tone", tone)
         for widget in (self.linked_actions, self.tools_title, *self.tool_cards):
             widget.setVisible(self.can_manage)
-        self.update_button.setVisible(self.can_manage and self.on_update is not None)
+        self.updates.setVisible(self.can_manage and self.on_update is not None)
         self.legacy.setVisible(not (linked or pending or unreadable or retained or self.env_file.exists()))
 
     def _feedback(self, message, *, error=False):
@@ -668,13 +666,6 @@ class AssistantWindow(QWidget):
             show_audio_player(self, self.env_file, scenario)
         finally:
             self.busy = False
-
-    def _import_smile(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Archivo privado de la cuenta Smile")
-        if not path:
-            return
-        self._work(lambda: configure_smile(self.env_file, Path(path)),
-                   "Importando las credenciales de Smile…", changes_state=True)
 
     def _clear_diagnostics(self):
         while self.diagnostic_grid.count():

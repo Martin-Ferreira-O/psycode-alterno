@@ -27,7 +27,7 @@ Se retiran al completar la vinculación o ante rechazo definitivo; no imprimirlo
 ni incluirlos en soporte. Una preparación vencida/cancelada necesita otro código.
 Una confirmación ya activada puede recuperarse aunque haya vencido el código.
 
-El archivo activo conserva la selección de micrófono, Smile y almacenamiento. El box existente se envía
+El archivo activo conserva los ajustes de micrófono y almacenamiento. El box existente se envía
 como esperado; una sala distinta se rechaza. La captura requiere una orden central vigente después de vincular.
 Los requisitos de captura y el arranque técnico están en [README.md](../README.md).
 

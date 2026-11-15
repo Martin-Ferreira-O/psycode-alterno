@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import ssl
+import sys
 from types import SimpleNamespace
 from urllib.parse import parse_qs
 
@@ -13,7 +14,7 @@ import pytest
 
 from psycode_agent import smile_http, smile_scraper
 from psycode_agent.smile import SmileCollector
-from psycode_agent.smile_profile import SmileProfile
+from psycode_agent.smile_profile import SmileProfile, fetch_profile
 
 BASE = 'https://smile.example.test/providencia/usmile/index.php/'
 DAY = date(2030, 4, 5)
@@ -85,6 +86,81 @@ def test_full_http_session_preserves_scope_ids_and_contract(monkeypatch, tmp_pat
     schema = json.loads((ROOT / 'contracts/smile-native-v1.schema.json').read_text())
     Draft202012Validator(schema, format_checker=FormatChecker()).validate(result)
     assert len(calls) == 6  # Login GET/POST, redirect, selector y dos POST.
+
+
+def test_collects_with_private_credentials_and_server_profile_despite_legacy_settings(monkeypatch, tmp_path):
+    config = SimpleNamespace(agent_state_root=str(tmp_path), box_id="box-3",
+                             backend_url="https://psycode.example.test", agent_token="synthetic-machine", http_timeout=15)
+    profile = dict(revision=2, source="smile", url=BASE, interval=300, timeout=60, request_timeout=30,
+                   format="smile.json.v1", timezone="America/Santiago")
+    monkeypatch.setenv("SMILE_URL", "https://legacy.example.test/index.php/")
+    monkeypatch.setenv("SMILE_CA_FILE", "/legacy/ca.pem")
+    monkeypatch.setenv("SMILE_IGNORE_HTTPS_ERRORS", "true")
+    monkeypatch.setenv("USUARIO", "ambient-user")
+    monkeypatch.setenv("PASSWORD", "ambient-password")
+    env_file = tmp_path / "agent.env"
+    env_file.write_text("USUARIO=file-user\nPASSWORD='file-${literal}'\n", encoding="utf-8")
+    monkeypatch.setenv("PSYCODE_ENV_FILE", str(env_file))
+
+    def get(url, **kwargs):
+        assert url == config.backend_url + "/api/v1/internal/smile-configuration"
+        assert kwargs["headers"]["Authorization"] == "Agent " + config.agent_token
+        assert "verify" not in kwargs
+        return httpx.Response(200, request=httpx.Request("GET", url), json={"data": profile})
+
+    monkeypatch.setattr(httpx, "get", get)
+    remote = fetch_profile(config)
+
+    def handler(req):
+        assert req.url.host == "smile.example.test"
+        if req.url.path.endswith("/login/"):
+            if req.method == "GET":
+                return httpx.Response(200, text=LOGIN)
+            values = parse_qs(req.content.decode())
+            assert values["login"] == ["FILE-USER"]
+            assert values["password"] == ["FILE-${LITERAL}"]
+            return httpx.Response(200, text="<html>Inicio</html>")
+        if req.method == "GET":
+            return httpx.Response(200, text=agenda(table=False))
+        values = parse_qs(req.content.decode())
+        assert values["clinicafisica"] == ["8"]
+        day = date.fromisoformat(values["fecha1"][0]).strftime("%d/%m/%Y")
+        return httpx.Response(200, text=agenda("8", row(day=day)))
+
+    install_transport(monkeypatch, handler)
+    real_client = smile_http.httpx.Client
+    verifications = []
+
+    def client(**kwargs):
+        verifications.append(kwargs["verify"])
+        return real_client(**kwargs)
+
+    monkeypatch.setattr(smile_http.httpx, "Client", client)
+    collector = SmileCollector(config)
+    requests = []
+
+    def http(endpoint, **kwargs):
+        requests.append(endpoint)
+        if endpoint == "agenda-collections":
+            assert kwargs["json"] == {"source": "smile", "revision": 2}
+            return {"collection_id": "synthetic", "boxes": ["box-3"]}
+        assert json.load(kwargs["files"]["archivo"][1])[0]["smile_cita_id"] == "synthetic-id"
+        return {"collection_id": "synthetic", "outcome": "valid"}
+
+    def download(argv, *, env, **kwargs):
+        assert "--env-file" not in argv and "--sin-tls" in argv
+        assert not {"SMILE_CA_FILE", "SMILE_IGNORE_HTTPS_ERRORS", "SMILE_URL", "PSYCODE_ENV_FILE"} & env.keys()
+        with monkeypatch.context() as child:
+            child.setattr(os, "environ", env)
+            child.setattr(sys, "argv", argv[2:])
+            assert smile_scraper.main() == 0
+
+    monkeypatch.setattr(collector, "_http", http)
+    monkeypatch.setattr("psycode_agent.smile.subprocess.run", download)
+    collector.collect_once(remote)
+    assert requests == ["agenda-collections", "agenda-reports"]
+    assert verifications == [False]
+    assert collector.last_sync
 
 
 def test_excel_posts_export_fields_and_returns_original_bytes(monkeypatch, tmp_path):
@@ -251,6 +327,9 @@ def test_custom_ca_preserves_certificate_and_hostname_verification(monkeypatch, 
 
 
 def test_bundled_excel_collection_uses_format_and_central_scope(monkeypatch, tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("USUARIO=synthetic\nPASSWORD=fixture\n", encoding="utf-8")
+    monkeypatch.setenv("PSYCODE_ENV_FILE", str(env_file))
     config = SimpleNamespace(agent_state_root=str(tmp_path), box_id='box-3')
     collector = SmileCollector(config)
     raw = (ROOT / 'contracts/smile-synthetic.xlsx').read_bytes()

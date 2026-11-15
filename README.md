@@ -141,9 +141,8 @@ asistente reinicia el agente de forma coordinada. El ajuste se conserva en el PC
 
 ![Diálogo Micrófono de la sala con Cámara USB seleccionada y el botón Guardar micrófono](docs/imagenes/asistente/microfono.png)
 
-En el equipo designado como colector, usa **Importar perfil Smile**, elige el
-archivo privado de la cuenta e introduce la fuente asignada en Psycode.
-[Configuración de Smile en Windows](docs/INSTALACION-WINDOWS.md#ajustar-audio-o-smile-desde-soporte).
+La asignación del colector Smile y su perfil se administran en
+**Configuración operativa** de Psycode. [Integración de Smile](docs/SMILE-ORIGEN.md).
 
 ### 3. Comprueba el estado del agente
 
@@ -151,8 +150,6 @@ Pulsa **Ejecutar diagnóstico**. Revisa el box, el inicio automático, el micró
 y el último estado del control WSS. Confirma en **Gestión de PCs** que el box
 aparece conectado. Si el servidor admite la prueba, **Probar conexión con audio**
 permite enviar un clip incluido de cualquiera de los dos escenarios.
-
-![Diagnóstico con tarjetas de equipo, micrófono, protección y almacenamiento, Smile y conexión](docs/imagenes/asistente/diagnostico.png)
 
 Usa **Guardar e iniciar** para reanudar el inicio automático tras **Pausar agente**.
 Para renovar la credencial, elige **Soporte → Desvincular** y confirma. El
@@ -334,18 +331,18 @@ El script conserva el origen y exige un destino de fragmentos vacío. No migra n
 
 ## Smile
 
-Desde **Configuración operativa** de la web se eligen el PC colector, la fuente,
-la URL, el alcance, el intervalo, los tiempos máximos, el formato y la zona
-horaria. El agente negocia `agenda.smile-config.v1` por WebSocket y consulta
-el perfil por HTTPS cada cinco segundos mientras está disponible. El servidor
-comprueba la designación y revisión al publicar cada recolección.
+El colector recibe por HTTPS el perfil de **Configuración operativa**, incluida
+la URL, mediante `agenda.smile-config.v1`. El ejecutable de Windows incorpora
+las credenciales de Smile. Al ejecutar el paquete Python, el colector lee
+`USUARIO` y `PASSWORD` del archivo privado. Valida el acceso desde
+**Gestión de PCs → Probar colector**.
 
-Provisiona únicamente `SMILE_USER`, `SMILE_PASSWORD` y, si corresponde,
-`SMILE_CA_FILE` en el archivo privado del PC que puede actuar como colector.
-En Windows, **Importar credenciales de Smile** guarda esos tres campos con DPAPI.
-El colector usa el extractor HTTP incluido.
-
-El extractor HTTP tiene procedencia y checksums documentados. Usa el login y formularios del material entregado por el laboratorio; conserva el JSON nativo para sincronizar todos los boxes asignados. La exportación XLSX original por HTTP está disponible con `--formato xlsx --boxes 3 --salida /ruta/privada/agenda.xlsx`. El XLSX integrado exige una recolección central de un solo box; no combina archivos ni amplía el contrato. Se conserva `interpolate=False` al leer el `.env` y la verificación TLS. Si se usa una CA institucional, indicar su PEM en `SMILE_CA_FILE`; la URL debe coincidir con el certificado. `SMILE_IGNORE_HTTPS_ERRORS=true` se rechaza y requiere corregir esa configuración antes de migrar. Un error de salida deja un bloqueo de revisión; corregir su causa antes de ejecutar `retry-smile`.
+El extractor HTTP usa el login y los formularios del material del laboratorio.
+Omite la verificación del certificado únicamente al consultar Smile y
+sincroniza las salas autorizadas por el servidor.
+El formato XLSX requiere que la recolección central abarque un solo box. Si un
+fallo deja un bloqueo de revisión, corrige la causa antes de ejecutar
+`retry-smile`.
 
 **Contrato actual:** array JSON con `smile_cita_id`, `box`, `smile_box_id`, `fecha`, `hora_inicio`, `duracion_minutos`, `estado`, `codigo_estado`. Esta versión no extrae pacientes, psicólogos ni supervisores. El servidor admite también el Excel anterior como contrato separado. Ver [origen de Smile](docs/SMILE-ORIGEN.md) y [schema nativo](contracts/smile-native-v1.schema.json).
 

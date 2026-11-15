@@ -303,22 +303,7 @@ else {{ 'Unprotected' }}
     return f"{'Protegido' if state == 'Protected' else 'Protección completa sin confirmar'} ({drive})"
 
 
-PROFILE_KEYS = ("SMILE_USER", "SMILE_PASSWORD", "SMILE_CA_FILE")
-
-
-def _smile_credentials(source):
-    if not source.is_file():
-        raise PairingError("Indica el archivo .env privado de la cuenta Smile.")
-    values = read_settings(source)
-    local = {key: values.get(key) or "" for key in PROFILE_KEYS}
-    ca_file = local["SMILE_CA_FILE"]
-    if (not local["SMILE_USER"] or not local["SMILE_PASSWORD"]
-            or (ca_file and not (Path(ca_file).is_absolute() and Path(ca_file).is_file()))):
-        raise PairingError("El archivo Smile debe contener usuario y contraseña y, si corresponde, una CA PEM local.")
-    return local
-
-
-def stage_profile(env_file, *, box, audio_input=None, source=None):
+def stage_profile(env_file, *, box, audio_input=None):
     """Preparar una sala sin tocar los ajustes del agente que está en ejecución."""
     with operation(env_file):
         if not is_box(box):
@@ -330,16 +315,11 @@ def stage_profile(env_file, *, box, audio_input=None, source=None):
             raise PairingError("Completa la recuperación antes de preparar otro perfil.")
         target = env_file.with_name("profile.dpapi")
         staged = read_settings(target)
-        profile = staged if staged.get("BOX_ID") == box else {}
-        profile["BOX_ID"] = box
+        profile = {"BOX_ID": box}
+        if staged.get("BOX_ID") == box and "AUDIO_INPUT" in staged:
+            profile["AUDIO_INPUT"] = staged["AUDIO_INPUT"]
         if audio_input is not None:
             profile["AUDIO_INPUT"] = audio_input.strip()
-        if previous.get("BOX_ID") and previous["BOX_ID"] != box:
-            # Una vinculación nueva tras un código rechazado puede corregir el
-            # perfil. El colector anterior no se traslada a la sala corregida.
-            profile.update({key: "" for key in PROFILE_KEYS})
-        if source is not None:
-            profile.update(_smile_credentials(source))
         write_private_text(target, with_settings("", profile), protected=True)
 
 
@@ -386,7 +366,7 @@ def apply(env_file, server="", code="", *, recover=False, audio_input=None, audi
 
         profile_path = env_file.with_name("profile.dpapi")
         profile = {} if recover or audio_input is not None else read_settings(profile_path)
-        merged = {**previous, **profile}
+        merged = {**previous, **{key: profile[key] for key in ("BOX_ID", "AUDIO_INPUT") if key in profile}}
         if audio_input is not None:
             if not linked:
                 raise PairingError("Vincula el equipo antes de cambiar el micrófono.")
@@ -459,18 +439,6 @@ def apply(env_file, server="", code="", *, recover=False, audio_input=None, audi
         return report + _audio_status(*microphone_preference(env_file, installed))
 
 
-def configure_smile(env_file, source):
-    credentials = _smile_credentials(source)
-    with operation(env_file):
-        if _pending(env_file):
-            raise PairingError("Completa la recuperación antes de importar las credenciales de Smile.")
-        installed = read_private_text(env_file, protected=True)
-        if not installed:
-            raise PairingError("Vincula este equipo antes de importar las credenciales de Smile.")
-        write_private_text(env_file, with_settings(installed, credentials), protected=True)
-    return "Credenciales Smile guardadas. La asignación del colector se administra desde la web."
-
-
 def import_legacy(env_file, source):
     with operation(env_file):
         if env_file.exists() or protected_config(source):
@@ -493,7 +461,7 @@ if ($legacy) {
 }
 """)
         _wait_stop(source, "$legacy")
-        _save(env_file, values)
+        _save(env_file, {key: value for key, value in values.items() if not key.upper().startswith("SMILE_")})
         return "Identidad y ruta de datos importadas. Pulsa Guardar e iniciar para reanudar el agente."
 
 
@@ -564,10 +532,8 @@ def _diagnostic_report(env_file):
             "Configuración y datos: directorios privados accesibles, prueba DPAPI correcta.",
             f"BitLocker en el volumen de datos: {volume}.",
         ]
-        smile = ("Credenciales locales configuradas" if values.get("SMILE_USER") and values.get("SMILE_PASSWORD")
-                 else "Sin credenciales locales; se requieren en el colector designado")
         microphone = _audio_status(*microphone_preference(env_file, values))
-        lines = [*equipment, *storage, f"Smile: {smile}.", microphone]
+        lines = [*equipment, *storage, microphone]
         connection = list(update_diagnostic_lines(env_file))
         if not volume.startswith("Protegido"):
             advice = ("Solicita al administrador que compruebe el volumen de datos con "
@@ -609,7 +575,6 @@ def _diagnostic_report(env_file):
             ("Equipo e inicio automático", equipment),
             ("Micrófono", [microphone]),
             ("Protección y almacenamiento", storage),
-            ("Smile", [f"{smile}."]),
         ]
         if connection:
             sections.append(("Conexión y actividad", connection))

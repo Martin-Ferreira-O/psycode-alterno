@@ -52,7 +52,7 @@ sus bytes originales mientras el servidor acepte su revisión.
 
 ## Compatibilidad con el servidor
 
-La sincronización predeterminada sigue usando `SMILE_FORMAT=smile.json.v1`:
+La sincronización predeterminada usa `smile.json.v1`:
 array de ocho campos `smile_cita_id`, `box`, `smile_box_id`, `fecha`,
 `hora_inicio`, `duracion_minutos`, `estado`, `codigo_estado`. La consulta HTML por
 HTTP conserva las comprobaciones del extractor anterior: box seleccionado,
@@ -64,17 +64,6 @@ trae un mapeo verificado de sus columnas al contrato JSON de ocho campos. Por
 eso no se transforman esos Excel en JSON ni se inventan IDs para las citas:
 la sincronización conjunta usa el HTML que ya sustentaba el contrato nativo,
 ahora recibido directamente por HTTP.
-
-Para descargar el XLSX original de un box, sin transformarlo:
-
-```sh
-uv run --no-sync python -m psycode_agent.smile_scraper --env-file /ruta/privada/agent.env --boxes 3 --formato xlsx --salida /ruta/privada/agenda.xlsx
-```
-
-Sin `--fecha`, usa el día de `SMILE_TIMEZONE` (por defecto `America/Santiago`).
-Admite `--fecha AAAA-MM-DD` y `--hasta AAAA-MM-DD`. El comando necesita acceso
-institucional y realiza login y consulta reales; `--help` solo muestra ayuda.
-No se pasan contraseñas por argumentos.
 
 El formato `smile.excel.v1` se elige en la web para un alcance de un solo box.
 Cada recolección transporta un XLSX por reporte. Usa `smile.json.v1` para
@@ -97,44 +86,41 @@ uv sync --locked --no-editable --extra smile --reinstall-package psycode-agent
 uv run --no-sync python -m psycode_agent.smile_scraper --help
 ```
 
-El extra `smile` conserva `tzdata` para la zona horaria en Windows. Configura
-`SMILE_USER`, `SMILE_PASSWORD` y `SMILE_CA_FILE` (si corresponde) en el archivo
-privado de `PSYCODE_ENV_FILE`. El perfil que entrega la web incluye la URL,
-el intervalo, el formato, la zona horaria y los plazos del descargador.
-El proceso de Smile sigue separado de
-la captura y su detención.
+El extra `smile` incluye `tzdata` para la zona horaria en Windows.
+**Configuración operativa** de Psycode administra la designación del colector,
+la URL, el alcance, el intervalo, el formato y los plazos. El agente obtiene
+el perfil mediante `agenda.smile-config.v1`. El huso horario viene en el perfil.
 
-Se mantiene `interpolate=False` al leer el archivo privado. El entorno exportado
-prevalece sobre ese archivo. Las cookies no se persisten; no se registran claves,
-HTML, XLSX ni respuestas libres del servidor. Los fallos de la CLI activan el
-bloqueo de revisión existente: corregir la causa antes de `psycode-agent retry-smile`.
+El ejecutable del instalador Windows incluye el usuario y la contraseña.
+Para instalaciones con el paquete Python, guarda las credenciales en el
+archivo seleccionado por `PSYCODE_ENV_FILE` (por defecto, `.env`) y restringe
+el acceso a la cuenta operadora.
 
-En **Gestión de PCs**, **Probar colector** verifica desde el equipo designado
-que el perfil integrado permite iniciar sesión y leer el selector de salas.
-La prueba usa el extractor integrado para consultar el selector de salas y
-conserva los bloqueos de revisión existentes. El servidor recibe solo un código de
-resultado. La función se anuncia como `agenda.smile-check.v1` y requiere una
-versión compatible del servidor y del agente; las versiones anteriores
-mantienen su sincronización normal.
+```dotenv
+USUARIO=RUT_DE_LA_CUENTA
+PASSWORD='CONTRASEÑA_DE_LA_CUENTA'
+```
 
-## Certificado institucional y migración
+El colector pasa las credenciales al proceso hijo del extractor mediante su
+entorno. En instalaciones con el paquete Python, la lectura conserva literales
+como `${...}` y toma los cambios del archivo en el siguiente intento. Si un fallo
+del extractor dejó un bloqueo de revisión, corrige su causa antes de ejecutar
+`psycode-agent retry-smile`.
 
-HTTPS y la verificación del certificado son obligatorios. Se bloquean acciones
-de formulario y redirecciones hacia otro origen, URLs con credenciales y cambios
-a HTTP antes de enviar cookies o claves. Opcionalmente `SMILE_CA_FILE` (o
-`--ca-file`) indica una CA institucional PEM para esta sesión Smile.
+En **Gestión de PCs**, **Probar colector** inicia sesión y consulta el selector
+de salas desde el PC designado. El servidor recibe el código de resultado.
+La prueba usa `agenda.smile-check.v1` y el
+[contrato de prueba](../contracts/smile-collector-check-v1.schema.json).
 
-El laboratorio documentó que el certificado no coincide con la IP usada en su
-prueba y empleó `--sin-verificar-tls`. Esa excepción no se incorpora al agente.
-Hay que usar un hostname incluido en el certificado, resoluble desde la red
-institucional, y una cadena de confianza válida; cargar una CA por sí solo no
-corrige la discrepancia de nombre. Si se debe conservar la IP, el certificado
-necesita incluirla en sus SAN. Esto requiere configuración institucional.
+## Certificado institucional
 
-`SMILE_BROWSER` y `SMILE_VISIBLE` ya no se usan. `--headless` se acepta por
-compatibilidad y no tiene efecto. `SMILE_IGNORE_HTTPS_ERRORS=true` se rechaza
-con un error explícito: retirar esa excepción y corregir URL/certificado antes
-de actualizar. No se desactiva la verificación global ni la del servidor central.
+Por el problema con el certificado de Smile, el colector y la prueba de
+conexión ejecutan el extractor con `--sin-tls`, alias de
+`--sin-verificar-tls`. Esa opción conserva HTTPS y omite la validación del
+certificado y del nombre del servidor únicamente en el cliente de Smile.
+La comunicación HTTPS/WSS con Psycode mantiene su política de validación.
+El extractor sigue bloqueando redirecciones y acciones de formulario a otro
+origen, cambios a HTTP y URLs que incluyan credenciales.
 
 ## Verificación local y pendiente institucional
 

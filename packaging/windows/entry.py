@@ -95,7 +95,6 @@ def main():
         return 1
 
     from psycode_agent.__main__ import main as cli_main
-    from psycode_agent.settings_file import protected_config, read_settings
     from psycode_agent.smile_scraper import main as smile_main
     from psycode_agent.windows_install import installed_config, stage_profile
 
@@ -108,11 +107,15 @@ def main():
     elif arguments == ["self-check"]:
         from zoneinfo import ZoneInfo
         from importlib.util import find_spec
+        from types import SimpleNamespace
 
         from psycode_agent.audio_test import SCENARIOS, load_demo_audio
         from psycode_agent.microphone import microphone_status
+        from psycode_agent.smile import scraper_environment
 
         assert find_spec("_psycode_update_token") is None, "Se empaquetó el módulo de credenciales antiguo."
+        smile_env = scraper_environment(SimpleNamespace(request_timeout=30))
+        assert smile_env["SMILE_USER"] and smile_env["SMILE_PASSWORD"], "Faltan credenciales Smile en el ejecutable."
         version("psycode-agent")
         ZoneInfo("America/Santiago")
         for scenario in SCENARIOS:
@@ -122,22 +125,12 @@ def main():
         parser = argparse.ArgumentParser(prog="PsycodeAgent.exe provision")
         parser.add_argument("--box", required=True)
         parser.add_argument("--audio-input")
-        parser.add_argument("--env-file", type=Path)
         args = parser.parse_args(arguments[1:])
-        stage_profile(installed_config(), box=args.box, audio_input=args.audio_input,
-                      source=args.env_file)
+        stage_profile(installed_config(), box=args.box, audio_input=args.audio_input)
     elif len(arguments) == 1 and arguments[0] in MAINTENANCE_ACTIONS:
         return run_maintenance(installed_config(), arguments[0])
     elif arguments[:2] == ["-m", "psycode_agent.smile_scraper"]:
         sys.argv = [arguments[1], *arguments[2:]]
-        if sys.argv[1:2] == ["--env-file"] and protected_config(sys.argv[2]):
-            # Solo el extractor recibe variables Smile. El .env que espera su
-            # CLI histórica apunta al dispositivo nulo en Windows.
-            values = read_settings(sys.argv[2])
-            for key in ("SMILE_USER", "SMILE_PASSWORD", "SMILE_CA_FILE"):
-                if values.get(key) is not None:
-                    os.environ[key] = values[key]
-            sys.argv[2] = os.devnull
         return smile_main()
     else:
         cli_main()

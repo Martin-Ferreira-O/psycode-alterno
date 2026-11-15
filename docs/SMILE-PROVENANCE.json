@@ -1,7 +1,7 @@
 {
   "source": "/Users/martin/Downloads/smile_codigo_y_documentacion",
   "source_file": "descargar_agenda_smile.py",
-  "sha256": "cdaa0d24585122f9a871c7e51dd849bc592d105323255f84602d39053ff7b713",
+  "sha256": "efcb3d0ef576b5b91e80d700621d6b32e4d69523194db15b61dc731364bbeb54",
   "integration": "adapted HTTP session and XLSX export from laboratory; HTTP HTML extraction preserves native JSON contract; no browser",
   "fields": [
     "smile_cita_id",
@@ -37,5 +37,9 @@
     "sha256": "73c574e1a9db4b5be5d6673ceea86edf6182cd05c5ba506e270be95cb5fc7976",
     "http_sha256": "1d6cfa3594c500018f3460f5bbff3f90f4cd0741c6c567e9c23690cbc6533c6b"
   },
-  "catalogue_adaptation": "2026-11-08: catálogo físico con IDs reales, correspondencia autorizada y validación de sala en HTML/XLSX; ocho campos clínicos conservados, sin consultas institucionales en pruebas."
+  "catalogue_adaptation": "2026-11-08: catálogo físico con IDs reales, correspondencia autorizada y validación de sala en HTML/XLSX; ocho campos clínicos conservados, sin consultas institucionales en pruebas.",
+  "local_credentials_adaptation": {
+    "previous_sha256": "cdaa0d24585122f9a871c7e51dd849bc592d105323255f84602d39053ff7b713",
+    "change": "2026-11-14: el colector lee USUARIO y PASSWORD del archivo privado y usa --sin-tls solo en el extractor Smile. El extractor carga un archivo únicamente si se indica explícitamente."
+  }
 }

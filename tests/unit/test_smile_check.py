@@ -10,9 +10,11 @@ from psycode_agent.smile_check import SmileCheckWorker
 from psycode_agent.smile_profile import SmileProfile
 
 
-def test_lost_probe_receipt_does_not_repeat_login(monkeypatch):
+def test_lost_probe_receipt_does_not_repeat_login(monkeypatch, tmp_path):
     config = SimpleNamespace()
     profile = SmileProfile(1, "smile", "https://smile.example.test/index.php/", 300, 300, 30, "smile.json.v1", "America/Santiago")
+    (tmp_path / ".env").write_text("USUARIO=profile-user\nPASSWORD=profile-password\n", encoding="utf-8")
+    monkeypatch.setenv("PSYCODE_ENV_FILE", str(tmp_path / "agent.dpapi"))
     monkeypatch.setattr("psycode_agent.smile_check.fetch_profile", lambda _: profile)
     worker = SmileCheckWorker(config, Event())
     task = {"request_id": str(uuid4()), "source": "smile"}
@@ -29,7 +31,10 @@ def test_lost_probe_receipt_does_not_repeat_login(monkeypatch):
         downloads.append(args)
         assert args[1:3] == ["-m", "psycode_agent.smile_scraper"]
         assert args[-1] == "--catalogo"
-        assert "--salida" not in args and "--boxes" not in args
+        assert "--salida" not in args and "--boxes" not in args and "--env-file" not in args
+        assert "--sin-tls" in args
+        assert kwargs["env"]["SMILE_USER"] == "profile-user"
+        assert kwargs["env"]["SMILE_PASSWORD"] == "profile-password"
         assert kwargs["stdout"] == kwargs["stderr"] == subprocess.DEVNULL
         assert kwargs["timeout"] == 60
 
@@ -66,3 +71,22 @@ def test_check_does_not_contact_smile_without_matching_builtin_profile(monkeypat
     assert not requests  # Espera si hay una recolección normal en curso.
     worker.step()
     assert requests[-1]["result"] == result
+
+
+def test_check_completes_claim_when_remote_profile_is_invalid(monkeypatch):
+    def invalid_profile(_):
+        raise ValueError("INVALID_SMILE_PROFILE")
+
+    monkeypatch.setattr("psycode_agent.smile_check.fetch_profile", invalid_profile)
+    worker = SmileCheckWorker(SimpleNamespace(), Event())
+    request_id = str(uuid4())
+    requests = []
+
+    def request(data):
+        requests.append(data)
+        if data["action"] == "claim":
+            return {"request_id": request_id, "source": "smile"}
+
+    monkeypatch.setattr(worker, "_request", request)
+    worker.step()
+    assert requests[-1] == {"action": "finish", "request_id": request_id, "result": "failed"}

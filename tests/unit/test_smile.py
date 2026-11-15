@@ -5,11 +5,25 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 import pytest
-from psycode_agent.smile import SmileCollector
+from psycode_agent.smile import SmileCollector, scraper_environment
 from psycode_agent.smile_profile import SmileProfile
 
 JSON = SmileProfile(1, "smile", "https://smile.example.test/index.php/", 300, 60, 30, "smile.json.v1", "America/Santiago")
 EXCEL = SmileProfile(**{**JSON.__dict__, "format": "smile.excel.v1"})
+
+
+@pytest.fixture(autouse=True)
+def private_credentials(monkeypatch, tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("USUARIO=synthetic\nPASSWORD=fixture\n", encoding="utf-8")
+    monkeypatch.setenv("PSYCODE_ENV_FILE", str(env_file))
+
+
+def test_windows_executable_uses_bundled_smile_credentials(monkeypatch):
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    monkeypatch.setattr("psycode_agent.smile.read_settings", lambda _: pytest.fail("El ejecutable leyó el .env"))
+    env = scraper_environment(JSON)
+    assert (env["SMILE_USER"], env["SMILE_PASSWORD"]) == ("217376122", "psycode")
 
 
 def test_collection_and_report_remain_stable_after_lost_receipt():
@@ -70,6 +84,7 @@ def test_restart_after_update_replays_pending_excel_with_same_identity(tmp_path)
         with pytest.raises(TimeoutError):collector.collect_once(EXCEL)
     # La actualización cambia al HTTP/JSON predeterminado, pero no el pendiente.
     restarted=SmileCollector(cfg)
+    (tmp_path / ".env").unlink()
     def receipt(endpoint,**kwargs):
         assert endpoint=='agenda-reports'
         assert json.loads(kwargs['data']['metadata'])==reports[0]
@@ -82,6 +97,16 @@ def test_restart_after_update_replays_pending_excel_with_same_identity(tmp_path)
         downloader.assert_not_called()
     assert not (restarted.root/'pending.json').exists()
     assert not (restarted.root/'report.xlsx').exists()
+
+
+def test_missing_local_credentials_do_not_start_a_collection(monkeypatch, tmp_path):
+    (tmp_path / ".env").unlink()
+    monkeypatch.setenv("USUARIO", "ambient-user")
+    monkeypatch.setenv("PASSWORD", "ambient-password")
+    collector = SmileCollector(SimpleNamespace(agent_state_root=str(tmp_path), box_id="box-3"))
+    monkeypatch.setattr(collector, "_http", lambda *a, **kw: pytest.fail("Recolección solicitada"))
+    with pytest.raises(ValueError, match="SMILE_CREDENTIALS_MISSING_OR_INVALID"):
+        collector.collect_once(JSON)
 
 
 def test_bundled_scraper_cli_keeps_native_contract_and_central_scope():
