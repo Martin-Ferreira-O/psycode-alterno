@@ -130,6 +130,15 @@ def _open_windows(path, flags):
         raise
 
 
+def _windows_move_path(path):
+    path = os.path.abspath(path)
+    if path.startswith(("\\\\?\\", "\\\\.\\")) or len(path.encode("utf-16-le", "surrogatepass")) < 520:
+        return path
+    if path.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + path[2:]
+    return "\\\\?\\" + path
+
+
 def publish_file(source, destination):
     """El llamador cierra el archivo y conserva el bloqueo de asignación."""
     if os.name == "nt":
@@ -140,7 +149,7 @@ def publish_file(source, destination):
         move.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
         move.restype = wintypes.BOOL
         # MOVEFILE_WRITE_THROUGH; no reemplazar un destino existente.
-        if not move(str(Path(source).absolute()), str(Path(destination).absolute()), 0x8):
+        if not move(_windows_move_path(source), _windows_move_path(destination), 0x8):
             raise ctypes.WinError(ctypes.get_last_error())
     else:
         # link falla si el destino ya existe; nunca sobrescribir otro blob.

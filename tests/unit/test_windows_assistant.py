@@ -144,6 +144,27 @@ def test_assistant_returns_to_pairing_after_unlinking(tmp_path, monkeypatch, app
     assert not view.code.isVisible()
 
 
+def test_support_selects_and_disables_local_recording(tmp_path, monkeypatch, app, window):
+    from PySide6.QtWidgets import QFileDialog
+    from psycode_agent import windows_assistant, windows_install
+
+    root = tmp_path / "state"
+    monkeypatch.setattr(windows_assistant, "read_settings", lambda _: {
+        "BOX_ID": "box-3", "PSYCODE_AGENT_TOKEN": "synthetic", "AGENT_STATE_ROOT": str(root),
+    })
+    monkeypatch.setattr(windows_install, "runtime_root", lambda _: root)
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: str(tmp_path))
+    view = window()
+    view.support_nav.click()
+    assert view.recording_path.text() == "Desactivada"
+    assert not view.recording_disable.isEnabled()
+    visible_buttons(view)["Seleccionar carpeta"].click()
+    wait_for(app, lambda: view.recording_path.text() == str(tmp_path / "Psycode Audio"))
+    assert view.recording_disable.isEnabled()
+    view.recording_disable.click()
+    wait_for(app, lambda: view.recording_path.text() == "Desactivada")
+
+
 def test_recovery_hides_actions_that_require_a_link(tmp_path, monkeypatch, app, window):
     from psycode_agent import windows_assistant
 
@@ -321,6 +342,8 @@ def test_support_keeps_diagnostic_and_maintenance_controls_inside_narrow_window(
         ("Protección y almacenamiento", ["Configuración y datos: directorios privados accesibles."]),
         ("Micrófono", ["MICROPHONE_WITH_A_LONG_IDENTIFIER_" * 10]),
     ])
+    long_folder = Path("C:/Grabaciones") / ("Carpeta_de_pruebas_" * 12) / "Psycode Audio"
+    monkeypatch.setattr(windows_assistant, "local_recording_folder", lambda _: long_folder)
     view = window()
     view.support_nav.click()
     visible_buttons(view)["Ejecutar diagnóstico"].click()
@@ -332,6 +355,15 @@ def test_support_keeps_diagnostic_and_maintenance_controls_inside_narrow_window(
         app.processEvents()
         assert len({card.x() for card in cards}) == columns
         assert len({card.x() for card in view.tool_cards if card.isVisible()}) == columns
+        spacing = view.tools.spacing()
+        assert view.recording.y() == view.audio.geometry().bottom() + 1 + spacing
+        assert view.identity.y() == view.service.geometry().bottom() + 1 + spacing
+        if columns == 2:
+            assert view.audio.y() == view.service.y()
+        else:
+            assert view.service.y() == view.recording.geometry().bottom() + 1 + spacing
+        assert view.recording_path.isReadOnly()
+        assert view.recording_path.toolTip() == str(long_folder)
         assert view.support_page.horizontalScrollBar().maximum() == 0
         viewport = view.support_page.viewport()
         for button in visible_buttons(view).values():

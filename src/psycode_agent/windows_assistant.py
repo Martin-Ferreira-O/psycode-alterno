@@ -23,6 +23,7 @@ from .backend_client import BackendClient
 from .boxes import is_box
 from .capture_observations import capture_indicator, read_observation
 from .config import AgentConfig
+from .local_recordings import local_recording_folder
 from .microphone import microphone_status
 from .microphone_preferences import microphone_preference
 from .pairing import PairingError
@@ -30,7 +31,7 @@ from .process_supervision import runtime_root
 from .settings_file import read_settings
 from .windows_install import (
     _pending, _retained_box, apply, assistant_exit_event, assistant_lock,
-    diagnostic_sections, import_legacy, maintenance, unlink,
+    configure_recording_folder, diagnostic_sections, import_legacy, maintenance, unlink,
 )
 from .windows_demo_player import show_audio_player
 from .windows_ui import application, button, card, label, restyle
@@ -336,20 +337,10 @@ class AssistantWindow(QWidget):
         diagnostic.addLayout(self.diagnostic_grid)
         layout.addWidget(self.diagnostics)
 
-        self.tools_title = label("Mantenimiento", "sectionTitle")
-        layout.addWidget(self.tools_title)
-        self.tools = QGridLayout()
+        self.tools = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.tools.setSpacing(12)
 
-        self.service, service = card("Agente en segundo plano")
-        service.addWidget(label("Gestiona el inicio automático de este equipo.", "muted", wrap=True))
-        service.addStretch(1)
-        for text, callback in (("Guardar e iniciar", self._save), ("Pausar agente", self._pause)):
-            service.addWidget(button(text, callback))
-
-        self.audio, audio = card("Audio")
-        audio.addWidget(label("Selecciona la entrada o prueba un escenario con el servidor.", "muted", wrap=True))
-        audio.addStretch(1)
+        self.audio, audio = card("Audio", margin=16)
         audio.addWidget(button("Cambiar micrófono", self._change_audio))
         audio_menu = button("Probar conexión con audio", style="audioMenu")
         menu = QMenu(audio_menu)
@@ -359,16 +350,39 @@ class AssistantWindow(QWidget):
         audio_menu.setMenu(menu)
         audio.addWidget(audio_menu)
 
-        self.updates, updates = card("Actualizaciones")
-        updates.addStretch(1)
+        self.recording, recording = card("Grabación de sesiones", margin=16)
+        self.recording_path = QLineEdit()
+        self.recording_path.setReadOnly(True)
+        self.recording_path.setAccessibleName("Carpeta de grabación")
+        self.recording_path.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                          self.recording_path.sizePolicy().verticalPolicy())
+        recording.addWidget(self.recording_path)
+        self.recording_select = button("Seleccionar carpeta", self._choose_recording_folder)
+        recording.addWidget(self.recording_select)
+        self.recording_disable = button("Desactivar grabación", lambda: self._save_recording_folder(None))
+        recording.addWidget(self.recording_disable)
+
+        self.service, service = card("Agente en segundo plano", margin=16)
+        for text, callback in (("Guardar e iniciar", self._save), ("Pausar agente", self._pause)):
+            service.addWidget(button(text, callback))
+
+        self.updates, updates = card("Actualizaciones", margin=16)
         self.update_button = button("Buscar actualización", lambda: self._check_updates(manual=True))
         updates.addWidget(self.update_button)
 
-        self.identity, identity = card("Vinculación del equipo")
+        self.identity, identity = card("Vinculación del equipo", margin=16)
         identity.addWidget(label("Conserva los datos pendientes para volver a vincular este box.", "muted", wrap=True))
-        identity.addStretch(1)
         identity.addWidget(button("Desvincular", self._disconnect, style="danger"))
-        self.tool_cards = (self.service, self.audio, self.updates, self.identity)
+        audio_cards = (self.audio, self.recording)
+        maintenance_cards = (self.service, self.updates, self.identity)
+        self.tool_cards = (*audio_cards, *maintenance_cards)
+        for cards in (audio_cards, maintenance_cards):
+            column = QVBoxLayout()
+            column.setSpacing(12)
+            for panel in cards:
+                column.addWidget(panel)
+            self.tools.addLayout(column)
+            self.tools.setAlignment(column, Qt.AlignmentFlag.AlignTop)
         self._arrange_tools(2)
         layout.addLayout(self.tools)
 
@@ -403,6 +417,18 @@ class AssistantWindow(QWidget):
                 self.capture_root = runtime_root(self.env_file) if self.can_manage else None
             except (OSError, ValueError):
                 self.capture_root = None
+        self.recording_folder = None
+        recording_unreadable = False
+        if self.capture_root is not None:
+            try:
+                self.recording_folder = local_recording_folder(self.capture_root)
+            except (OSError, ValueError):
+                recording_unreadable = True
+        self.recording_path.setText("Configuración sin verificar" if recording_unreadable
+                                    else str(self.recording_folder) if self.recording_folder else "Desactivada")
+        self.recording_path.setToolTip(str(self.recording_folder) if self.recording_folder else "")
+        self.recording_select.setEnabled(self.can_manage and self.capture_root is not None)
+        self.recording_disable.setEnabled(self.recording_folder is not None or recording_unreadable)
         profile = (self.can_manage, box, address, pending, unreadable)
         if profile != self.profile:
             self.profile = profile
@@ -430,7 +456,7 @@ class AssistantWindow(QWidget):
         self.support_status.setText(f"{status}  ·  {box}" if self.can_manage and box else status)
         for badge in (self.pairing_status, self.support_status):
             restyle(badge, "tone", tone)
-        for widget in (self.linked_actions, self.tools_title, *self.tool_cards):
+        for widget in (self.linked_actions, *self.tool_cards):
             widget.setVisible(self.can_manage)
         self.updates.setVisible(self.can_manage and self.on_update is not None)
         self.legacy.setVisible(not (linked or pending or unreadable or retained or self.env_file.exists()))
@@ -748,6 +774,16 @@ class AssistantWindow(QWidget):
         finally:
             self.busy = False
 
+    def _choose_recording_folder(self):
+        initial = str(self.recording_folder.parent) if self.recording_folder else ""
+        directory = QFileDialog.getExistingDirectory(self, "Seleccionar carpeta de grabaciones", initial)
+        if directory:
+            self._save_recording_folder(Path(directory))
+
+    def _save_recording_folder(self, directory):
+        self._work(lambda: configure_recording_folder(self.env_file, directory),
+                   "Guardando la configuración de grabaciones…", changes_state=True)
+
     def _clear_diagnostics(self):
         while self.diagnostic_grid.count():
             self.diagnostic_grid.takeAt(0).widget().deleteLater()
@@ -764,7 +800,6 @@ class AssistantWindow(QWidget):
             panel, layout = card(title, style="detailCard", margin=12)
             for line in lines:
                 layout.addWidget(label(line, "muted", wrap=True, selectable=True))
-            layout.addStretch(1)
             self.diagnostic_grid.addWidget(panel, self.diagnostic_grid.count(), 0)
         self._arrange_diagnostics()
         self.support_page.verticalScrollBar().setValue(0)
@@ -815,10 +850,11 @@ class AssistantWindow(QWidget):
 
     def _arrange_tools(self, columns):
         self.tool_columns = columns
-        self.tools.setColumnStretch(0, 1)
-        self.tools.setColumnStretch(1, columns - 1)
-        for index, widget in enumerate(self.tool_cards):
-            self.tools.addWidget(widget, index // columns, index % columns)
+        side_by_side = columns == 2
+        self.tools.setDirection(QBoxLayout.Direction.LeftToRight if side_by_side
+                                else QBoxLayout.Direction.TopToBottom)
+        for index in range(self.tools.count()):
+            self.tools.setStretch(index, int(side_by_side))
 
     def _arrange_diagnostics(self):
         grid = self.diagnostic_grid
@@ -828,7 +864,7 @@ class AssistantWindow(QWidget):
         grid.setColumnStretch(1, columns - 1)
         for index, widget in enumerate(cards):
             span = columns - index % columns if index == len(cards) - 1 else 1
-            grid.addWidget(widget, index // columns, index % columns, 1, span)
+            grid.addWidget(widget, index // columns, index % columns, 1, span, Qt.AlignmentFlag.AlignTop)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

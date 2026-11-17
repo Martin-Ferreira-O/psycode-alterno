@@ -84,6 +84,15 @@ una instalación anterior si todavía no hay un perfil local.
   y guarda el identificador de la entrada por box en SQLite local. La selección
   se conserva tras reiniciar Windows y al actualizar el agente. Si Windows
   vuelve a registrar la cámara con otro identificador, selecciónala de nuevo.
+- En **Grabación de sesiones → Seleccionar carpeta**, elige dónde guardar el
+  audio local. El agente crea la subcarpeta privada **Psycode Audio** y guarda
+  un WAV al terminar cada sesión autorizada, incluido el último tramo parcial.
+  El archivo se llama `AAAA-MM-DD_HH-mm-ss_<ID de sesión>.wav` y usa la hora
+  local del PC cuando se capturaron las primeras muestras. Usa las muestras del
+  micrófono elegido en Soporte que se publican para el análisis, sin duplicar el
+  solapamiento. El ajuste se aplica desde la próxima sesión.
+  **Desactivar grabación** conserva los WAV existentes. **Ejecutar diagnóstico**
+  muestra el resultado del último guardado.
 
 ## Comprobar el colector Smile desde la web
 

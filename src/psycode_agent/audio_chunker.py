@@ -16,6 +16,7 @@ from uuid import UUID
 from psycode_agent.filesystem import (open_private, private_directory, atomic_write_json,
                                       durable_unlink, publish_file, lock_file)
 from .config import AgentConfig, state_root
+from .local_recordings import session_recording
 from .pcm_progress import PCMProgressMonitor
 
 
@@ -187,6 +188,7 @@ def capture_audio(
     private_directory(output)
 
     root = state_root(config)
+    recording = session_recording(root, session_id, getattr(config, "min_free_bytes", 0))
     deadline = getattr(runner, "capture_deadline", None)
     capture_tick = getattr(runner, "capture_started_tick", time.monotonic())
     limit_bytes = seconds * bytes_per_second if seconds is not None else None
@@ -287,6 +289,7 @@ def capture_audio(
                     "sample_rate": SAMPLE_RATE, "chunk_samples": duration * SAMPLE_RATE,
                     "overlap_samples": overlap * SAMPLE_RATE}
         extra = {"temporal": temporal} if getattr(config, "audio_v2", False) else {}
+        captured_at = fragment_timestamp(sequence)
         metadata = save_fragment(
             **extra,
             folder=output,
@@ -294,13 +297,16 @@ def capture_audio(
             session_id=session_id,
             sequence=sequence,
             audio=audio,
-            captured_at=fragment_timestamp(sequence),
+            captured_at=captured_at,
         )
 
         pcm_monitor.observe_fragment(sequence)
 
         if on_fragment_saved is not None:
             on_fragment_saved(metadata)
+
+        if recording is not None:
+            recording.append(audio, overlap_size if sequence else 0, captured_at)
 
         sequence += 1
 
@@ -401,6 +407,8 @@ def capture_audio(
                 checkpoint.close()
             lock_stream.close()
             watcher.join(timeout=0.2)
+            if recording is not None:
+                recording.finish()
 
     print(f"Total de fragmentos: {sequence}")
 

@@ -16,6 +16,7 @@ from .capture_observations import FAULT_LABELS, capture_indicator, read_last_fau
 from .config import AgentConfig, note_local_configuration
 from .filesystem import durable_unlink, lock_file, open_private, private_directory
 from .microphone import microphone_status
+from .local_recordings import local_recording_folder, local_recording_result, select_recording_folder
 from .microphone_preferences import microphone_preference, save_microphone_preference
 from .pairing import PairingError, _installation_lock, _validate_server, pair, resume_pairing
 from .process_supervision import application_command, process_options, request_stop, runtime_root, update_gate
@@ -495,6 +496,19 @@ def _background_failure_reports(env_file):
         yield f"Último fallo del {label} ({when:%d-%m-%Y %H:%M:%S %z}): {detail}."
 
 
+def configure_recording_folder(env_file, directory):
+    with operation(env_file):
+        try:
+            select_recording_folder(runtime_root(env_file), directory)
+        except ValueError as exc:
+            raise PairingError(str(exc)) from None
+        except OSError:
+            raise PairingError("Comprueba que el agente pueda escribir en la carpeta de grabaciones.") from None
+    if directory is None:
+        return "Grabación local desactivada desde la próxima sesión."
+    return "Carpeta guardada. El audio se guardará desde la próxima sesión."
+
+
 def diagnose(env_file):
     _, lines = _diagnostic_report(env_file)
     return "\n".join(lines)
@@ -532,6 +546,19 @@ def _diagnostic_report(env_file):
             "Configuración y datos: directorios privados accesibles, prueba DPAPI correcta.",
             f"BitLocker en el volumen de datos: {volume}.",
         ]
+        try:
+            enabled = local_recording_folder(root) is not None
+            storage.append(f"Grabación de sesiones: {'Activada' if enabled else 'Desactivada'}.")
+            if enabled:
+                result = local_recording_result(root)
+                if result == "saved":
+                    storage.append("Último guardado local: WAV guardado.")
+                elif result == "disk_low":
+                    storage.append("Último guardado local: espacio insuficiente en el destino.")
+                elif result in ("write_failed", "unavailable"):
+                    storage.append("Último guardado local: fallido. Comprueba la carpeta de grabaciones.")
+        except (OSError, ValueError):
+            storage.append("Grabación de sesiones: configuración sin verificar.")
         microphone = _audio_status(*microphone_preference(env_file, values))
         lines = [*equipment, *storage, microphone]
         connection = list(update_diagnostic_lines(env_file))
