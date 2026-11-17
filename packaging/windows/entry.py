@@ -107,15 +107,13 @@ def main():
     elif arguments == ["self-check"]:
         from zoneinfo import ZoneInfo
         from importlib.util import find_spec
-        from types import SimpleNamespace
 
         from psycode_agent.audio_test import SCENARIOS, load_demo_audio
         from psycode_agent.microphone import microphone_status
-        from psycode_agent.smile import scraper_environment
 
         assert find_spec("_psycode_update_token") is None, "Se empaquetó el módulo de credenciales antiguo."
-        smile_env = scraper_environment(SimpleNamespace(request_timeout=30))
-        assert smile_env["SMILE_USER"] and smile_env["SMILE_PASSWORD"], "Faltan credenciales Smile en el ejecutable."
+        # El instalador aún no está vinculado: las credenciales llegan después desde el VPS.
+        assert find_spec("psycode_agent.smile_credentials") is not None, "Falta el almacén de credenciales Smile."
         version("psycode-agent")
         ZoneInfo("America/Santiago")
         for scenario in SCENARIOS:

@@ -31,6 +31,38 @@ def protected_file(tmp_path, monkeypatch):
     return target
 
 
+def test_windows_entry_self_check_without_provisioned_credentials(tmp_path, monkeypatch):
+    from psycode_agent import audio_test, microphone, smile, smile_credentials
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PSYCODE_ENV_FILE", str(tmp_path / "not-provisioned.dpapi"))
+    for key in ("SMILE_USER", "SMILE_PASSWORD", "USUARIO", "PASSWORD", "PSYCODE_AGENT_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(
+        kernel32=SimpleNamespace(SetDllDirectoryW=lambda _: True),
+    ), raising=False)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("El self-check no debe acceder a credenciales ni a la red.")
+
+    monkeypatch.setattr(windows_install, "installed_config", forbidden)
+    monkeypatch.setattr(smile, "load_credentials", forbidden)
+    monkeypatch.setattr(smile_credentials, "load_credentials", forbidden)
+    monkeypatch.setattr(httpx, "get", forbidden)
+    monkeypatch.setattr(httpx, "post", forbidden)
+    audio = Mock(return_value=b"synthetic PCM")
+    monkeypatch.setattr(audio_test, "load_demo_audio", audio)
+    status = Mock(return_value={"state": "MICROPHONE_AVAILABLE"})
+    monkeypatch.setattr(microphone, "microphone_status", status)
+    entry = Path(__file__).resolve().parents[2] / "packaging" / "windows" / "entry.py"
+    monkeypatch.setattr(sys, "argv", [str(entry), "self-check"])
+
+    assert runpy.run_path(str(entry))["main"]() == 0
+    assert [call.args[0] for call in audio.call_args_list] == list(audio_test.SCENARIOS)
+    status.assert_called_once_with()
+    assert not list(tmp_path.iterdir())
+
+
 def test_protected_installation_recovers_lost_confirmation(protected_file, monkeypatch):
     target = protected_file
     original = {"BOX_ID": "box-3", "OBSW_PASSWORD": r"synthetic'\${fixture}", "PSYCODE_AGENT_TOKEN": "old-token"}
