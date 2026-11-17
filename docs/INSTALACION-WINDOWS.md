@@ -97,7 +97,8 @@ una instalación anterior si todavía no hay un perfil local.
 ## Comprobar el colector Smile desde la web
 
 Designa el PC y configura la URL de Smile en **Configuración operativa**.
-El ejecutable del instalador incluye el usuario y la contraseña de Smile.
+El VPS entrega la cuenta solo al colector vinculado; el PC la guarda con DPAPI.
+El instalador no incluye secretos. [Configuración y rotación](CREDENCIALES-SMILE.md).
 En **Gestión de PCs**, pulsa **Probar colector**. El PC inicia sesión
 y lee el selector de salas. La web muestra el resultado de la prueba.
 [Integración de Smile](SMILE-ORIGEN.md).

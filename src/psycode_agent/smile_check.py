@@ -44,7 +44,7 @@ class SmileCheckWorker:
             if profile.source != source:
                 return "source_mismatch"
             subprocess.run(
-                scraper_command(profile, "--catalogo"), env=scraper_environment(profile),
+                scraper_command(profile, "--catalogo"), env=scraper_environment(profile, self.config),
                 timeout=min(60, profile.timeout), check=True,
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,

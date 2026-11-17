@@ -15,6 +15,7 @@ import pytest
 from psycode_agent import smile_http, smile_scraper
 from psycode_agent.smile import SmileCollector
 from psycode_agent.smile_profile import SmileProfile, fetch_profile
+from psycode_agent.smile_credentials import sync_credentials
 
 BASE = 'https://smile.example.test/providencia/usmile/index.php/'
 DAY = date(2030, 4, 5)
@@ -88,7 +89,7 @@ def test_full_http_session_preserves_scope_ids_and_contract(monkeypatch, tmp_pat
     assert len(calls) == 6  # Login GET/POST, redirect, selector y dos POST.
 
 
-def test_collects_with_private_credentials_and_server_profile_despite_legacy_settings(monkeypatch, tmp_path):
+def test_collects_with_provisioned_credentials_and_server_profile_despite_legacy_settings(monkeypatch, tmp_path):
     config = SimpleNamespace(agent_state_root=str(tmp_path), box_id="box-3",
                              backend_url="https://psycode.example.test", agent_token="synthetic-machine", http_timeout=15)
     profile = dict(revision=2, source="smile", url=BASE, interval=300, timeout=60, request_timeout=30,
@@ -103,6 +104,12 @@ def test_collects_with_private_credentials_and_server_profile_despite_legacy_set
     monkeypatch.setenv("PSYCODE_ENV_FILE", str(env_file))
 
     def get(url, **kwargs):
+        if url.endswith("/smile-credentials"):
+            assert kwargs["follow_redirects"] is False
+            return httpx.Response(200, request=httpx.Request("GET", url), json={"success": True, "data": {
+                "version": "1", "revision": 2, "source": "smile", "url": BASE,
+                "username": "vps-user", "password": "vps-${literal}",
+            }})
         assert url == config.backend_url + "/api/v1/internal/smile-configuration"
         assert kwargs["headers"]["Authorization"] == "Agent " + config.agent_token
         assert "verify" not in kwargs
@@ -117,8 +124,8 @@ def test_collects_with_private_credentials_and_server_profile_despite_legacy_set
             if req.method == "GET":
                 return httpx.Response(200, text=LOGIN)
             values = parse_qs(req.content.decode())
-            assert values["login"] == ["FILE-USER"]
-            assert values["password"] == ["FILE-${LITERAL}"]
+            assert values["login"] == ["VPS-USER"]
+            assert values["password"] == ["VPS-${LITERAL}"]
             return httpx.Response(200, text="<html>Inicio</html>")
         if req.method == "GET":
             return httpx.Response(200, text=agenda(table=False))
@@ -148,7 +155,7 @@ def test_collects_with_private_credentials_and_server_profile_despite_legacy_set
         return {"collection_id": "synthetic", "outcome": "valid"}
 
     def download(argv, *, env, **kwargs):
-        assert "--env-file" not in argv and "--sin-tls" in argv
+        assert "--env-file" not in argv and "--sin-tls" not in argv
         assert not {"SMILE_CA_FILE", "SMILE_IGNORE_HTTPS_ERRORS", "SMILE_URL", "PSYCODE_ENV_FILE"} & env.keys()
         with monkeypatch.context() as child:
             child.setattr(os, "environ", env)
@@ -159,7 +166,7 @@ def test_collects_with_private_credentials_and_server_profile_despite_legacy_set
     monkeypatch.setattr("psycode_agent.smile.subprocess.run", download)
     collector.collect_once(remote)
     assert requests == ["agenda-collections", "agenda-reports"]
-    assert verifications == [False]
+    assert verifications == [True]
     assert collector.last_sync
 
 
@@ -331,6 +338,7 @@ def test_bundled_excel_collection_uses_format_and_central_scope(monkeypatch, tmp
     env_file.write_text("USUARIO=synthetic\nPASSWORD=fixture\n", encoding="utf-8")
     monkeypatch.setenv("PSYCODE_ENV_FILE", str(env_file))
     config = SimpleNamespace(agent_state_root=str(tmp_path), box_id='box-3')
+    monkeypatch.setattr('psycode_agent.smile.load_credentials', lambda config, profile: ('synthetic', 'fixture'))
     collector = SmileCollector(config)
     raw = (ROOT / 'contracts/smile-synthetic.xlsx').read_bytes()
     operation = {'collection_id': 'synthetic', 'boxes': ['box-3'], 'formats': ['smile.excel.v1']}

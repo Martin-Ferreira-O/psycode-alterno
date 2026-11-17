@@ -32,6 +32,26 @@ def test_no_forbidden_runtime_imports():
             assert not any(name.split('.')[0] in {'backend','django','pymongo','speechmatics'} for name in names)
 
 
+def test_smile_credentials_are_a_separate_versioned_contract():
+    validator = Draft202012Validator(json.loads((ROOT/'smile-credentials-v1.schema.json').read_text()),
+                                     format_checker=FormatChecker())
+    data = dict(version='1', revision=2, source='smile', url='https://smile.example.test/index.php/',
+                username='synthetic', password='fixture-${literal}')
+    validator.validate(None)
+    validator.validate(data)
+    for change in ({'password': ''}, {'password': 'fixture\x00'}, {'password': 'fixture\n'},
+                   {'username': ' '}, {'version': '2'}, {'revision': -1},
+                   {'url': 'http://smile.example.test/index.php/'}, {'token': 'synthetic'}):
+        assert not validator.is_valid({**data, **change})
+    profile = Draft202012Validator(json.loads((ROOT/'smile-configuration-v1.schema.json').read_text()))
+    assert not profile.is_valid(data)
+    installation = Draft202012Validator(json.loads((ROOT/'pc-installation-v2.schema.json').read_text()),
+                                        format_checker=FormatChecker())
+    confirmed = dict(agent_id='11111111-1111-4111-8111-111111111111', box='box-3')
+    installation.validate(confirmed)
+    installation.validate({**confirmed, 'smile_credentials_version': '1'})
+
+
 def test_audio_test_profile_negotiation_contract():
     schema = json.loads((ROOT / 'audio-test-profile-v1.schema.json').read_text())
     validator = Draft202012Validator(schema, format_checker=FormatChecker())

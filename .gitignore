@@ -11,3 +11,8 @@ build/
 *.mkv
 *.sqlite3*
 .local/
+# Almacén privado Smile y su publicación temporal (configuración fuera del checkout).
+.*.smile.json
+.*.smile.json.part
+.*.smile.dpapi
+.*.smile.dpapi.part

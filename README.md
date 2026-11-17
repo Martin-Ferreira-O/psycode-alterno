@@ -332,14 +332,14 @@ El script conserva el origen y exige un destino de fragmentos vacío. No migra n
 ## Smile
 
 El colector recibe por HTTPS el perfil de **Configuración operativa**, incluida
-la URL, mediante `agenda.smile-config.v1`. El ejecutable de Windows incorpora
-las credenciales de Smile. Al ejecutar el paquete Python, el colector lee
-`USUARIO` y `PASSWORD` del archivo privado. Valida el acceso desde
-**Gestión de PCs → Probar colector**.
+la URL, mediante `agenda.smile-config.v1`. La cuenta se configura en el VPS y
+se entrega por HTTPS autenticado solo al colector vigente. El agente la guarda
+con DPAPI en Windows y permisos privados en POSIX; el instalador no incluye
+credenciales. [Aprovisionamiento, rotación y despliegue](docs/CREDENCIALES-SMILE.md).
+Valida el acceso desde **Gestión de PCs → Probar colector**.
 
 El extractor HTTP usa el login y los formularios del material del laboratorio.
-Omite la verificación del certificado únicamente al consultar Smile y
-sincroniza las salas autorizadas por el servidor.
+Valida el certificado de Smile y sincroniza las salas autorizadas por el servidor.
 El formato XLSX requiere que la recolección central abarque un solo box. Si un
 fallo deja un bloqueo de revisión, corrige la causa antes de ejecutar
 `retry-smile`.

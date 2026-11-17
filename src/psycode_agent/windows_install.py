@@ -348,6 +348,8 @@ def unlink(env_file):
             durable_unlink(env_file.parent / "resume-after-update")
             original = read_private_text(env_file, protected=True)
             write_private_text(env_file, with_settings(original, {"PSYCODE_AGENT_TOKEN": ""}), protected=True)
+            from .smile_credentials import clear_credentials
+            clear_credentials(env_file=env_file)
     return "Equipo desvinculado. El agente está detenido y el inicio automático quedó desactivado."
 
 

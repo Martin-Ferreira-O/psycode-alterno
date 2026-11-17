@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
+from .smile_credentials import clear_credentials, sync_credentials
 
 CAPABILITY = "agenda.smile-config.v1"
 POLL_SECONDS = 5
@@ -52,4 +53,9 @@ def fetch_profile(config):
                          timeout=min(5, config.http_timeout))
     response.raise_for_status()
     data = response.json()["data"]
-    return None if data is None else SmileProfile.parse(data)
+    if data is None:
+        clear_credentials()
+        return None
+    profile = SmileProfile.parse(data)
+    sync_credentials(config, profile)
+    return profile

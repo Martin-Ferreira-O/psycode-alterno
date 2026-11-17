@@ -14,16 +14,17 @@ EXCEL = SmileProfile(**{**JSON.__dict__, "format": "smile.excel.v1"})
 
 @pytest.fixture(autouse=True)
 def private_credentials(monkeypatch, tmp_path):
+    # Las pruebas de persistencia/cifrado están en test_smile_credentials.py.
     env_file = tmp_path / ".env"
-    env_file.write_text("USUARIO=synthetic\nPASSWORD=fixture\n", encoding="utf-8")
+    env_file.write_text("", encoding="utf-8")
     monkeypatch.setenv("PSYCODE_ENV_FILE", str(env_file))
+    monkeypatch.setattr("psycode_agent.smile.load_credentials", lambda config, profile: ("synthetic", "fixture"))
 
 
-def test_windows_executable_uses_bundled_smile_credentials(monkeypatch):
+def test_windows_executable_uses_provisioned_credentials(monkeypatch):
     monkeypatch.setattr("sys.frozen", True, raising=False)
-    monkeypatch.setattr("psycode_agent.smile.read_settings", lambda _: pytest.fail("El ejecutable leyó el .env"))
-    env = scraper_environment(JSON)
-    assert (env["SMILE_USER"], env["SMILE_PASSWORD"]) == ("217376122", "psycode")
+    env = scraper_environment(JSON, SimpleNamespace())
+    assert (env["SMILE_USER"], env["SMILE_PASSWORD"]) == ("synthetic", "fixture")
 
 
 def test_collection_and_report_remain_stable_after_lost_receipt():
@@ -101,6 +102,9 @@ def test_restart_after_update_replays_pending_excel_with_same_identity(tmp_path)
 
 def test_missing_local_credentials_do_not_start_a_collection(monkeypatch, tmp_path):
     (tmp_path / ".env").unlink()
+    def missing(*args):
+        raise ValueError("SMILE_CREDENTIALS_MISSING_OR_INVALID")
+    monkeypatch.setattr("psycode_agent.smile.load_credentials", missing)
     monkeypatch.setenv("USUARIO", "ambient-user")
     monkeypatch.setenv("PASSWORD", "ambient-password")
     collector = SmileCollector(SimpleNamespace(agent_state_root=str(tmp_path), box_id="box-3"))

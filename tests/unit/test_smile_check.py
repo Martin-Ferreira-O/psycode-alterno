@@ -13,7 +13,7 @@ from psycode_agent.smile_profile import SmileProfile
 def test_lost_probe_receipt_does_not_repeat_login(monkeypatch, tmp_path):
     config = SimpleNamespace()
     profile = SmileProfile(1, "smile", "https://smile.example.test/index.php/", 300, 300, 30, "smile.json.v1", "America/Santiago")
-    (tmp_path / ".env").write_text("USUARIO=profile-user\nPASSWORD=profile-password\n", encoding="utf-8")
+    monkeypatch.setattr("psycode_agent.smile.load_credentials", lambda config, profile: ("profile-user", "profile-password"))
     monkeypatch.setenv("PSYCODE_ENV_FILE", str(tmp_path / "agent.dpapi"))
     monkeypatch.setattr("psycode_agent.smile_check.fetch_profile", lambda _: profile)
     worker = SmileCheckWorker(config, Event())
@@ -32,7 +32,7 @@ def test_lost_probe_receipt_does_not_repeat_login(monkeypatch, tmp_path):
         assert args[1:3] == ["-m", "psycode_agent.smile_scraper"]
         assert args[-1] == "--catalogo"
         assert "--salida" not in args and "--boxes" not in args and "--env-file" not in args
-        assert "--sin-tls" in args
+        assert "--sin-tls" not in args
         assert kwargs["env"]["SMILE_USER"] == "profile-user"
         assert kwargs["env"]["SMILE_PASSWORD"] == "profile-password"
         assert kwargs["stdout"] == kwargs["stderr"] == subprocess.DEVNULL

@@ -17,6 +17,7 @@ from .boxes import is_box
 from .filesystem import (open_private, file_mutation_lock, durable_replace,
                          durable_unlink, private_directory, lock_file)
 from .settings_file import protected_config, read_private_text, with_settings, write_private_text
+from .smile_credentials import clear_credentials, sync_credentials
 
 
 class PairingError(ValueError):
@@ -158,6 +159,17 @@ def _resume(target, intent, candidate):
                               json={'installation_id': saved['installation_id']}, headers={'Authorization': 'Agent ' + token})
             if confirmed.get('agent_id') != saved['agent_id'] or confirmed.get('box') != saved['box']:
                 raise PairingError('No se confirmó el equipo esperado. Reintenta para recuperar la instalación.')
+            if confirmed.get('smile_credentials_version') == '1':
+                from types import SimpleNamespace
+                try:
+                    sync_credentials(SimpleNamespace(backend_url=saved['server'], agent_token=token,
+                                                     box_id=saved['box'], http_timeout=5), env_file=target)
+                except (httpx.HTTPError, OSError, ValueError):
+                    raise PairingError('No se pudieron guardar las credenciales Smile. Se conservó el progreso; recupera la vinculación.') from None
+            else:
+                clear_credentials(env_file=target)
+        else:
+            clear_credentials(env_file=target)
         durable_replace(candidate, target)
         durable_unlink(intent)
         return saved['box']

@@ -104,3 +104,54 @@ def test_frozen_launcher_never_uses_python_module_flag_for_main_runtime(tmp_path
     command = application_command('run', tmp_path / 'agent.env')
     assert command[:2] == ['C:/Program Files/Psycode/PsycodeAgent.exe', 'run']
     assert '-m' not in command
+
+
+@pytest.mark.parametrize('interruption', ['response', 'disk', 'publish'])
+def test_smile_provisioning_recovers_after_activation_without_losing_machine_key(tmp_path, monkeypatch, interruption):
+    from types import SimpleNamespace
+    from psycode_agent import smile_credentials as vault
+    from psycode_agent.smile_profile import SmileProfile
+    env = tmp_path / 'agent.env'
+    original = 'BOX_ID=box-3\nPSYCODE_AGENT_TOKEN=old\n'
+    env.write_text(original)
+    monkeypatch.setenv('PSYCODE_ENV_FILE', str(env))
+    profile = SmileProfile(2, 'smile', 'https://smile.example.test/index.php/', 300, 60, 30,
+                           'smile.json.v1', 'America/Santiago')
+    secret = dict(version='1', revision=2, source=profile.source, url=profile.url,
+                  username='synthetic-vps', password='fixture-${literal}')
+    confirmations = []
+    def post(url, **kwargs):
+        if url.endswith('/vincular'):
+            return httpx.Response(200, json=prepared(kwargs['json']))
+        confirmations.append(kwargs)
+        response = confirmed()
+        data = response.json()
+        data['data']['smile_credentials_version'] = '1'
+        return httpx.Response(200, json=data)
+    attempts = []
+    def get(url, **kwargs):
+        attempts.append(kwargs)
+        assert url == 'https://example.test/api/v1/internal/smile-credentials'
+        if interruption == 'response' and len(attempts) == 1:
+            raise httpx.ReadTimeout('private-response')
+        return httpx.Response(200, json={'success': True, 'data': secret})
+    monkeypatch.setattr(pairing.httpx, 'post', post)
+    monkeypatch.setattr(vault.httpx, 'get', get)
+    with monkeypatch.context() as failing:
+        if interruption == 'disk':
+            failing.setattr(vault, 'write_private_text', Mock(side_effect=OSError('disk full')))
+        if interruption == 'publish':
+            failing.setattr(pairing, 'durable_replace', Mock(side_effect=OSError('publish interrupted')))
+        with pytest.raises((pairing.PairingError, OSError)):
+            pairing.pair(server='https://example.test', code='ABCDE', env_file=env)
+    assert env.read_text() == original
+    intent = tmp_path / '.agent.env.installation.json'
+    assert secret['username'] not in intent.read_text()
+    assert secret['password'] not in intent.read_text()
+    assert pairing.resume_pairing(env_file=env) == 'box-3'
+    assert len(confirmations) == 2 and confirmations[0] == confirmations[1]
+    token = dotenv_values(env)['PSYCODE_AGENT_TOKEN']
+    config = SimpleNamespace(backend_url='https://example.test', box_id='box-3', agent_token=token)
+    assert vault.load_credentials(config, profile) == (secret['username'], secret['password'])
+    assert secret['username'] not in env.read_text()
+    assert not intent.exists()

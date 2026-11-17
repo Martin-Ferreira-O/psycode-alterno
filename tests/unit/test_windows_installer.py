@@ -173,6 +173,9 @@ def test_uninstall_requests_assistant_exit_and_waits_for_mutex_release(monkeypat
 
 @pytest.mark.parametrize("pending", [False, True])
 def test_unlink_keeps_credential_if_stop_or_recovery_is_pending(protected_file, monkeypatch, pending):
+    from psycode_agent.smile_credentials import _location
+    smile, _ = _location(protected_file)
+    smile.write_bytes(b"synthetic encrypted secret")
     windows_install._save(protected_file, {"BOX_ID": "box-3", "PSYCODE_AGENT_TOKEN": "old-token"})
     original = protected_file.read_bytes()
     intent = protected_file.with_name(".agent.dpapi.installation.json")
@@ -185,6 +188,7 @@ def test_unlink_keeps_credential_if_stop_or_recovery_is_pending(protected_file, 
         windows_install.unlink(protected_file)
 
     assert protected_file.read_bytes() == original
+    assert smile.read_bytes() == b"synthetic encrypted secret"
     if pending:
         assert intent.read_bytes() == b"pending synthetic intent"
         stop.assert_not_called()
@@ -193,6 +197,9 @@ def test_unlink_keeps_credential_if_stop_or_recovery_is_pending(protected_file, 
 
 
 def test_unlink_stops_automatic_start_and_preserves_state_for_relinking(protected_file, tmp_path, monkeypatch):
+    from psycode_agent.smile_credentials import _location
+    smile, _ = _location(protected_file)
+    smile.write_bytes(b"synthetic encrypted secret")
     server = "https://psycode.example.test"
     state = tmp_path / "previous-state"
     fragment = state / "fragments" / "pending.wav"
@@ -221,6 +228,7 @@ def test_unlink_stops_automatic_start_and_preserves_state_for_relinking(protecte
         windows_install.apply(protected_file, server, "ABCDE")
     scheduler.assert_not_called()
     windows_install.unlink(protected_file)
+    assert not smile.exists()
     wait_stop.assert_called_once_with(protected_file, "$task")
     assert "Disable-ScheduledTask" in scheduler.call_args.args[0]
     windows_install.maintenance(protected_file, "maintenance-resume")

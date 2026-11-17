@@ -91,20 +91,13 @@ El extra `smile` incluye `tzdata` para la zona horaria en Windows.
 la URL, el alcance, el intervalo, el formato y los plazos. El agente obtiene
 el perfil mediante `agenda.smile-config.v1`. El huso horario viene en el perfil.
 
-El ejecutable del instalador Windows incluye el usuario y la contraseña.
-Para instalaciones con el paquete Python, guarda las credenciales en el
-archivo seleccionado por `PSYCODE_ENV_FILE` (por defecto, `.env`) y restringe
-el acceso a la cuenta operadora.
-
-```dotenv
-USUARIO=RUT_DE_LA_CUENTA
-PASSWORD='CONTRASEÑA_DE_LA_CUENTA'
-```
-
-El colector pasa las credenciales al proceso hijo del extractor mediante su
-entorno. En instalaciones con el paquete Python, la lectura conserva literales
-como `${...}` y toma los cambios del archivo en el siguiente intento. Si un fallo
-del extractor dejó un bloqueo de revisión, corrige su causa antes de ejecutar
+El servidor entrega las credenciales al colector por HTTPS autenticado después
+de vincularlo, y las actualiza cuando cambia la cuenta o la designación. El
+instalador no incluye usuario ni contraseña. El agente usa DPAPI en Windows y
+permisos privados en POSIX, sin recurrir al `.env` legado.
+[Aprovisionamiento, almacenamiento y rotación](CREDENCIALES-SMILE.md).
+El proceso hijo recibe las credenciales únicamente mediante su entorno. Si un
+fallo dejó un bloqueo de revisión, corrige la causa antes de ejecutar
 `psycode-agent retry-smile`.
 
 En **Gestión de PCs**, **Probar colector** inicia sesión y consulta el selector
@@ -114,13 +107,11 @@ La prueba usa `agenda.smile-check.v1` y el
 
 ## Certificado institucional
 
-Por el problema con el certificado de Smile, el colector y la prueba de
-conexión ejecutan el extractor con `--sin-tls`, alias de
-`--sin-verificar-tls`. Esa opción conserva HTTPS y omite la validación del
-certificado y del nombre del servidor únicamente en el cliente de Smile.
-La comunicación HTTPS/WSS con Psycode mantiene su política de validación.
-El extractor sigue bloqueando redirecciones y acciones de formulario a otro
-origen, cambios a HTTP y URLs que incluyan credenciales.
+La recolección automática y la prueba de conexión validan el certificado y
+el nombre de Smile. No pasan `--sin-tls`. Instalar una CA confiable mediante
+`SSL_CERT_FILE` en el entorno del proceso si el certificado es institucional.
+HTTPS/WSS con Psycode conserva también su validación. El extractor bloquea
+redirecciones y acciones a otro origen, cambios a HTTP y URLs con credenciales.
 
 ## Verificación local y pendiente institucional
 

@@ -13,7 +13,7 @@ from pathlib import Path
 import httpx
 from .config import state_root
 from .filesystem import private_directory, open_private, atomic_write_json
-from .settings_file import protected_config, read_settings
+from .smile_credentials import load_credentials
 from .smile_profile import POLL_SECONDS, fetch_profile
 
 class CollectionObsolete(Exception):
@@ -21,19 +21,11 @@ class CollectionObsolete(Exception):
 
 
 def scraper_command(profile, *args):
-    return [sys.executable, "-m", "psycode_agent.smile_scraper", "--url", profile.url, "--sin-tls", *args]
+    return [sys.executable, "-m", "psycode_agent.smile_scraper", "--url", profile.url, *args]
 
 
-def scraper_environment(profile):
-    if getattr(sys, "frozen", False):
-        user, password = "217376122", "psycode"
-    else:
-        config_file = Path(os.getenv("PSYCODE_ENV_FILE", ".env"))
-        credentials_file = config_file.with_name(".env") if protected_config(config_file) else config_file
-        values = read_settings(credentials_file)
-        user, password = values.get("USUARIO"), values.get("PASSWORD")
-    if any(not value or not value.strip() or "\x00" in value for value in (user, password)):
-        raise ValueError("SMILE_CREDENTIALS_MISSING_OR_INVALID")
+def scraper_environment(profile, config):
+    user, password = load_credentials(config, profile)
     env = {key: value for key, value in os.environ.items()
            if not key.upper().startswith("SMILE_")
            and key.upper() not in {"PSYCODE_ENV_FILE", "PSYCODE_AGENT_TOKEN", "USUARIO", "PASSWORD"}}
@@ -76,7 +68,7 @@ class SmileCollector:
         fmt = metadata["format_version"] if metadata else profile.format
         report = self.root / ("report.json" if fmt == "smile.json.v1" else "report.xlsx")
         if metadata is None:
-            env = scraper_environment(profile)
+            env = scraper_environment(profile, self.config)
             operation = self._http("agenda-collections", json={"source": profile.source, "revision": profile.revision})
             if operation.get("catalogue_supported"):
                 catalogue_path = self.root / "rooms.json"
