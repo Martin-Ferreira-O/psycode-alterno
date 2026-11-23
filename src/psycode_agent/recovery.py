@@ -65,7 +65,7 @@ def quarantine(folder, paths, code="LOCAL_STATE_INVALID", *, block=True):
 class CaptureCheckpoint:
     """PCM aún no publicado; identidad previa a muestras y commit <= un segundo."""
     def __init__(self, folder, box, session_id, sequence, captured_at, *,
-                 chunk_samples, overlap_samples, audio_v2, interval=1.0):
+                 chunk_samples, overlap_samples, interval=1.0):
         self.folder = Path(folder)
         self.state_path = self.folder / f".{sequence:06d}.checkpoint"
         self.pcm_path = self.folder / f".{sequence:06d}.pcm"
@@ -73,7 +73,7 @@ class CaptureCheckpoint:
             "version": 1, "box": box, "session_id": str(session_id),
             "sequence": sequence, "captured_at": captured_at.isoformat(),
             "chunk_samples": chunk_samples, "overlap_samples": overlap_samples,
-            "audio_v2": bool(audio_v2), "persisted_bytes": 0,
+            "persisted_bytes": 0,
             "checksum_sha256": hashlib.sha256(b"").hexdigest(),
         }
         if self.state_path.exists() or self.pcm_path.exists():
@@ -210,7 +210,7 @@ def _recover_checkpoint(folder, path):
                     sample_rate=16000, chunk_samples=chunk, overlap_samples=overlap)
     save_fragment(folder, state["box"], UUID(state["session_id"]), seq, audio,
                   datetime.fromisoformat(state["captured_at"].replace("Z", "+00:00")),
-                  temporal=temporal if state["audio_v2"] else None)
+                  temporal=temporal)
     durable_unlink(path)
     durable_unlink(pcm)
     return 1, len(audio) // 2

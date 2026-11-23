@@ -11,8 +11,8 @@ from .fragment_store import FragmentStore, FragmentStoreError
 
 
 def _audio_v2_ready_at(metadata: dict) -> datetime:
-    temporal = metadata["temporal"]
     try:
+        temporal = metadata["temporal"]
         captured_at = datetime.fromisoformat(metadata["captured_at"])
         samples = temporal["session_end_sample"] - temporal["session_start_sample"]
         sample_rate = temporal["sample_rate"]
@@ -74,18 +74,13 @@ class UploadQueue:
                     confirmed_sessions[session_id] = journal.start_confirmed(session_id)
                 if not confirmed_sessions[session_id]:
                     continue
-            if "temporal" in metadata and getattr(config, "audio_v2", False) is not True:
-                # Negociación pendiente tras reinicio o servidor compatible sólo con v1.
-                blocked_sessions.add(session_id)
-                continue
             if metadata.get("operational_status") == "intervention":
                 self.intervention_sessions.add(session_id)
                 blocked_sessions.add(session_id)
                 continue
 
             try:
-                extra = {"temporal": metadata["temporal"]} if "temporal" in metadata else {}
-                if extra and _audio_v2_ready_at(metadata) > datetime.now(timezone.utc):
+                if _audio_v2_ready_at(metadata) > datetime.now(timezone.utc):
                     # Reconsiderar en la próxima pasada sin bloquear otras sesiones.
                     blocked_sessions.add(session_id)
                     continue
@@ -93,7 +88,7 @@ class UploadQueue:
                 self.store.record_attempt(metadata_path)
                 self.network_attempted = True
                 receipt = self.client.upload_fragment(
-                    **extra, file_path=audio_path, session_id=session_id,
+                    file_path=audio_path, session_id=session_id, temporal=metadata["temporal"],
                     sequence=metadata["sequence"], captured_at=metadata["captured_at"],
                     checksum=metadata["checksum_sha256"],
                 )

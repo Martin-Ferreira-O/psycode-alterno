@@ -48,7 +48,7 @@ class SmileProfile:
 
 
 def fetch_profile(config):
-    response = httpx.get(config.backend_url + "/api/v1/internal/smile-configuration",
+    response = httpx.get(config.backend_url + "/api/v2/internal/smile-configuration",
                          headers={"Authorization": "Agent " + config.agent_token},
                          timeout=min(5, config.http_timeout))
     response.raise_for_status()

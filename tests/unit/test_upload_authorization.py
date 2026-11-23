@@ -15,7 +15,7 @@ from psycode_agent.upload_queue import UploadQueue
 
 @pytest.mark.parametrize("state", [None, "prepared", "executed", "acknowledged"])
 def test_recovery_upload_requires_confirmed_start_for_its_own_session(tmp_path, state):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc) - timedelta(seconds=5)
     config = SimpleNamespace(box_id="box-3", agent_state_root=str(tmp_path), autonomous=True, max_retries=3)
     journal = CommandJournal(tmp_path, config.box_id)
     session = uuid4()
@@ -32,7 +32,9 @@ def test_recovery_upload_requires_confirmed_start_for_its_own_session(tmp_path, 
         if state == "acknowledged":
             journal.mark_acknowledged(command)
     folder = tmp_path / "fragments" / str(session)
-    metadata = save_fragment(folder, config.box_id, session, 0, b"\0\0" * 16000, now)
+    temporal = dict(session_start_sample=0, session_end_sample=16000, new_audio_start_sample=0,
+                 sample_rate=16000, chunk_samples=160000, overlap_samples=16000)
+    metadata = save_fragment(folder, config.box_id, session, 0, b"\0\0" * 16000, now, temporal)
     audio = folder / "000000.wav"
     original = audio.read_bytes()
     client = Mock(config=config)

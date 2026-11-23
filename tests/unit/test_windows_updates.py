@@ -10,7 +10,7 @@ from psycode_agent import windows_updates
 
 
 BASE = "https://psycode.example"
-ROUTE = "/api/v1/internal/agent-updates/windows-x64"
+ROUTE = "/api/v2/internal/agent-updates/windows-x64"
 TOKEN = "pc-sintetico." + "s" * 43
 DATA = b"MZ instalador sintetico"
 DIGEST = hashlib.sha256(DATA).hexdigest()

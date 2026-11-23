@@ -51,6 +51,8 @@ class UploadQueueTests(unittest.TestCase):
             "checksum_sha256": self.checksum,
             "captured_at": "2026-10-24T15:00:10Z",
             "duration_seconds": 1.0,
+            "temporal": dict(session_start_sample=0, session_end_sample=16000, new_audio_start_sample=0,
+                 sample_rate=16000, chunk_samples=160000, overlap_samples=16000),
             "status": "pending",
             "attempts": 0,
         }
@@ -97,6 +99,7 @@ class UploadQueueTests(unittest.TestCase):
             sequence=0,
             captured_at="2026-10-24T15:00:10Z",
             checksum=self.checksum,
+            temporal=self.metadata["temporal"],
         )
 
         self.assertFalse(self.wav_path.exists())
@@ -138,14 +141,7 @@ class UploadQueueTests(unittest.TestCase):
 
     def test_audio_v2_espera_el_fin_sin_bloquear_otras_sesiones(self):
         captured_at = datetime.fromisoformat(self.metadata["captured_at"])
-        temporal = {
-            "session_start_sample": 0, "session_end_sample": 16000,
-            "new_audio_start_sample": 0, "sample_rate": 16000,
-            "chunk_samples": 160000, "overlap_samples": 16000,
-        }
-        self.metadata["temporal"] = temporal
-        self.store._write_metadata(self.metadata_path, self.metadata)
-        self.client.config.audio_v2 = True
+        temporal = self.metadata["temporal"]
         other_session = "33333333-3333-4333-8333-333333333333"
         save_fragment(self.root / other_session, "box-5", other_session, 0,
                       b"\0\0" * 16000, captured_at - timedelta(seconds=5), temporal)
@@ -170,6 +166,16 @@ class UploadQueueTests(unittest.TestCase):
             )
         self.assertEqual(self.leer_metadata()["attempts"], 1)
         self.assertFalse(self.wav_path.exists())
+
+    def test_fragmento_antiguo_sin_intervalo_se_conserva_para_intervencion(self):
+        del self.metadata["temporal"]
+        self.store._write_metadata(self.metadata_path, self.metadata)
+
+        self.assertEqual(self.queue.process_pending(), 0)
+        self.client.upload_fragment.assert_not_called()
+        self.assertEqual(self.queue.intervention_sessions, {self.session_id})
+        self.assertEqual(self.leer_metadata()["operational_status"], "intervention")
+        self.assertEqual(self.wav_path.read_bytes(), self.original_bytes)
 
     def test_rechaza_fragmento_de_otro_box(self):
         """Un agente no debe enviar fragmentos de otro box."""

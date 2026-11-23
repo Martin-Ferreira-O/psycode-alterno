@@ -261,7 +261,7 @@ def capture_audio(
         from .recovery import CaptureCheckpoint
         return CaptureCheckpoint(output, config.box_id, session_id, sequence,
             fragment_timestamp(sequence), chunk_samples=int(duration * SAMPLE_RATE),
-            overlap_samples=int(overlap * SAMPLE_RATE), audio_v2=getattr(config, "audio_v2", False),
+            overlap_samples=int(overlap * SAMPLE_RATE),
             interval=getattr(config, "checkpoint_interval", 1.0))
 
     def fragment_timestamp(number: int) -> datetime:
@@ -288,10 +288,9 @@ def capture_audio(
                     "new_audio_start_sample": start + (overlap * SAMPLE_RATE if sequence else 0),
                     "sample_rate": SAMPLE_RATE, "chunk_samples": duration * SAMPLE_RATE,
                     "overlap_samples": overlap * SAMPLE_RATE}
-        extra = {"temporal": temporal} if getattr(config, "audio_v2", False) else {}
         captured_at = fragment_timestamp(sequence)
         metadata = save_fragment(
-            **extra,
+            temporal=temporal,
             folder=output,
             box=config.box_id,
             session_id=session_id,

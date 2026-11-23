@@ -51,16 +51,16 @@ central, en lugar de inventar un ACK de detención exitoso.
 Los cortes/reconexiones HTTPS, WSS y almacenamiento se guardan bajo
 `<box>/connectivity/`. Cada evento tiene UUID estable, instante, causa técnica
 y duración cuando puede determinarse. La sincronización usa
-`POST /api/v1/internal/agent-events`; una respuesta perdida reenvía los mismos
+`POST /api/v2/internal/agent-events`; una respuesta perdida reenvía los mismos
 UUID. El historial no contiene audio, tokens ni mensajes libres de proveedores.
 
-## Compatibilidad y operación
+## Actualización y operación
 
-Actualizar/migrar primero el servidor y después el agente. Los contratos de
-audio v1/v2 y ACK existentes conservan su formato. Los endpoints nuevos están
-descritos en `agent-events-v1.schema.json` y `capture-ended-v1.schema.json`.
-Un servidor antiguo que no ofrece el endpoint de cierre conserva el flujo
-legado; los eventos locales se retienen si su endpoint no está disponible.
+Instalar el agente actualizado junto con el servidor que publica `/api/v2/internal/`.
+Las instalaciones de prueba que consultan la actualización por v1 requieren el
+instalador nuevo. El agente envía audio con metadatos v2. Los ACK de WebSocket y
+los payloads de eventos y cierre siguen sus propios contratos, descritos en
+`agent-events-v1.schema.json` y `capture-ended-v1.schema.json`.
 
 El servidor ofrece siete días de recuperación automática desde el límite de
 captura. Vencer ese plazo deja los archivos pendientes y exige intervención:

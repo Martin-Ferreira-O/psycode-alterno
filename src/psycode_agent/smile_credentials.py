@@ -11,7 +11,7 @@ import httpx
 from .filesystem import durable_unlink, file_mutation_lock, private_directory
 from .settings_file import protected_config, read_private_text, write_private_text
 
-ENDPOINT = "/api/v1/internal/smile-credentials"
+ENDPOINT = "/api/v2/internal/smile-credentials"
 
 
 def _location(env_file=None):

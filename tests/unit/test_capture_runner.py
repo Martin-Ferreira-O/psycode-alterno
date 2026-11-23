@@ -7,7 +7,7 @@ from psycode_agent.audio_chunker import save_fragment
 from psycode_agent.backend_client import FragmentUploadError
 from psycode_agent.fragment_store import FragmentStore
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -287,6 +287,8 @@ class CaptureRunnerTests(unittest.TestCase):
                     sequence=0,
                     audio=audio,
                     captured_at=captured_at_start,
+                    temporal=dict(session_start_sample=0, session_end_sample=160000, new_audio_start_sample=0,
+                                  sample_rate=16000, chunk_samples=160000, overlap_samples=16000),
                 )
 
                 # Notificar al worker.
@@ -318,7 +320,7 @@ class CaptureRunnerTests(unittest.TestCase):
 
                 runner.run(
                     session_id=session_id,
-                    captured_at_start=datetime.now(timezone.utc),
+                    captured_at_start=datetime.now(timezone.utc) - timedelta(minutes=1),
                     seconds=None,
                 )
 

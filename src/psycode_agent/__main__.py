@@ -5,7 +5,6 @@ import json
 import signal
 import sys
 import threading
-from dataclasses import replace
 from .capture_observations import read_last_fault, read_observation
 from .config import AgentConfig, state_root
 from .settings_file import read_settings
@@ -102,9 +101,8 @@ def main():
             validate_config(config)
             control = WebSocketControl(config)
             try:
-                # Reenviar ACK pendientes y negociar antes de tocar los manifiestos.
-                ready = control.open()
-                effective = replace(config, audio_v2="audio.v2" in ready["capabilities"])
+                # Reenviar ACK pendientes antes de tocar los manifiestos.
+                control.open()
                 for local in SessionState(config).pending():
                     try:
                         store.recover_session(local["session_id"])
@@ -112,15 +110,13 @@ def main():
                         # Los dañados conservan evidencia; otras sesiones continúan.
                         continue
                 pending = store.pending()
-                if not effective.audio_v2 and any("temporal" in item["metadata"] for item in pending):
-                    raise RuntimeError("AUDIO_V2_NOT_NEGOTIATED")
                 # Intervención explícita: nunca cambiar identidad ni bytes.
                 for item in pending:
                     m = item["metadata"]
                     m["attempts"] = 0
                     m.pop("operational_status", None)
                     store._write_metadata(item["metadata_path"], m)
-                queue = UploadQueue(store, BackendClient(effective))
+                queue = UploadQueue(store, BackendClient(config))
                 worker = UploadWorker(queue)
                 worker._sync_local_ends()
                 print(queue.process_pending())
@@ -136,9 +132,8 @@ def main():
         validate_config(config)
         control = WebSocketControl(config)
         try:
-            ready = control.open()
-            effective = replace(config, audio_v2="audio.v2" in ready["capabilities"])
-            loop = AgentLoop(effective, control)
+            control.open()
+            loop = AgentLoop(config, control)
             loop.check_startup_recovery()
             # Permite enriquecer un fin desconocido después de una reparación explícita.
             for local in SessionState(config).pending():
@@ -146,7 +141,7 @@ def main():
             for command in control.commands(config.box_id):
                 if command.kind == "detencion":
                     loop.coordinator.handle_command(command)
-            worker = UploadWorker(UploadQueue(store, BackendClient(effective)))
+            worker = UploadWorker(UploadQueue(store, BackendClient(config)))
             worker._sync_local_ends()
             print(json.dumps({"remaining": journal.unresolved_sessions()}))
         finally:

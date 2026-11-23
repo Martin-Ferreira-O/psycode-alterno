@@ -151,7 +151,7 @@ Vuelve a abrir el asistente o usa **Buscar actualización** para reintentar.
 La actualización automática reanuda el inicio automático si estaba habilitado.
 Para migrar desde OBS, sigue [los pasos de actualización](CAPTURA-LOCAL.md#actualizar-desde-una-instalación-con-obs).
 
-La consulta de actualización usa `GET /api/v1/internal/agent-updates/windows-x64`
+La consulta de actualización usa `GET /api/v2/internal/agent-updates/windows-x64`
 con `Authorization: Agent <credencial-individual>`. Devuelve `version`,
 `size` y `sha256`. El mismo endpoint seguido de `/<version>` sirve los bytes
 de la versión activa. Si la versión cambió entre consulta y descarga,

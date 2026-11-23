@@ -38,7 +38,7 @@ IDs o números de sala duplicados invalidan el catálogo completo.
 
 El colector solicita una recolección al servidor. Si anuncia
 `catalogue_supported`, ejecuta primero `--catalogo`, publica el snapshot en
-`/api/v1/internal/smile-room-catalogues` y usa la correspondencia autorizada de
+`/api/v2/internal/smile-room-catalogues` y usa la correspondencia autorizada de
 esa respuesta. Las salas nuevas se descubren sin consultar sus citas; el
 administrador habilita su PC desde Gestión de PCs. Un archivo privado temporal
 `--room-map` fija IDs por sala durante la descarga: si el selector cambia entre

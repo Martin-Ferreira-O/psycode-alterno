@@ -311,7 +311,7 @@ def test_long_fragments_keep_new_partial_without_overlap_only_tail(tmp_path, dur
     from uuid import uuid4
     from psycode_agent.audio_chunker import capture_audio
 
-    cfg = replace(config(), agent_state_root=str(tmp_path), chunk_duration=duration, chunk_overlap=overlap, audio_v2=True, autonomous=False)
+    cfg = replace(config(), agent_state_root=str(tmp_path), chunk_duration=duration, chunk_overlap=overlap, autonomous=False)
     process = Mock(stdout=io.BytesIO(bytes(32000 * total)))
     process.poll.return_value = 0
     process.wait.return_value = 0

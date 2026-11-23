@@ -43,7 +43,7 @@ def test_copy_uses_the_same_pcm_as_published_fragments(tmp_path, monkeypatch, ov
     monkeypatch.setattr(audio_chunker, "open_worker", microphone)
     monkeypatch.setattr(audio_chunker, "close_worker", lambda _: 0)
     config = SimpleNamespace(box_id="box-3", agent_state_root=str(root), chunk_duration=10,
-                             chunk_overlap=overlap, audio_v2=not overlap)
+                             chunk_overlap=overlap)
     notify = Mock()
     session = uuid4()
     started = datetime(2026, 11, 16, 22, 59, 59, tzinfo=timezone.utc)

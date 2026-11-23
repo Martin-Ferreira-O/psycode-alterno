@@ -279,7 +279,7 @@ Todos usan la configuración seleccionada por `PSYCODE_ENV_FILE`. Ejecutar como 
 | `diagnose` | Enumera micrófonos y comprueba el formato de la entrada elegida. La verificación de muestras requiere una sesión autorizada. |
 | `stop` | Solicita cierre con un archivo privado; el proceso debe atenderlo. No significa que ya terminó. |
 | `recover` | Con el agente detenido, verifica el cierre del micrófono, recupera WAV y confirma órdenes de corte. |
-| `retry-uploads` | Con el agente detenido y tras corregir la causa: reconecta WSS, reenvía ACK pendientes, negocia audio v2 y restablece intentos. Solo envía sesiones con inicio confirmado en el journal. |
+| `retry-uploads` | Con el agente detenido y tras corregir la causa: reconecta WSS, reenvía ACK pendientes y restablece intentos. Solo envía sesiones con inicio confirmado en el journal. |
 | `retry-smile` | Retira el bloqueo de revisión; el siguiente ciclo podrá intentar de nuevo. Corregir primero la causa. |
 
 Para detener normalmente:
@@ -388,7 +388,7 @@ Las rutas de la tabla son relativas a `src/psycode_agent/`. No introducir depend
 
 ## Contratos, límites y pendientes
 
-El servidor mantiene la fuente canónica de contratos; este repositorio conserva la versión soportada en [contracts/](contracts/). Control 1.0, audio v1 compatible y v2 negociado. Una ampliación requiere schemas, fixtures, hashes y compatibilidad coordinados. Actualizar primero el servidor compatible y después los agentes.
+El servidor mantiene la fuente canónica de contratos; este repositorio conserva la versión soportada en [contracts/](contracts/). El agente usa HTTP en `/api/v2/internal/` y control 1.0 por WebSocket. Una ampliación requiere schemas, fixtures y hashes coordinados. Instalar la versión del agente que usa esta API junto con el servidor v2.
 
 - Los subidores y `retry-uploads` esperan la confirmación durable del inicio de cada sesión. Los fragmentos históricos sin journal confirmado permanecen recuperables y requieren reconciliación; copiar solo los WAV no los habilita para envío.
 - Validar con hardware el cierre de la entrada, el primer audio y los permisos de la cuenta Windows. El fin autorizado tiene vigilancia local independiente de red, pero la cota física requiere medición.

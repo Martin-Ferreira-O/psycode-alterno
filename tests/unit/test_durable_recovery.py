@@ -106,7 +106,7 @@ def read_pcm(stream):
     tick = first_tick + stream.count
     return tick, stream.read(32000)
 a.read_pcm=read_pcm
-config=SimpleNamespace(box_id='box-3',agent_state_root=str(root),chunk_duration=10,chunk_overlap=1,audio_v2=True,checkpoint_interval=1,min_free_bytes=1)
+config=SimpleNamespace(box_id='box-3',agent_state_root=str(root),chunk_duration=10,chunk_overlap=1,checkpoint_interval=1,min_free_bytes=1)
 a.capture_audio(config,None,sid,datetime(2026,1,2,3,4,5,123456,tzinfo=timezone.utc),stop_event=threading.Event())
 ''', tmp_path, sid, sequence, seconds, after_commit)
     folder = tmp_path / "fragments" / str(sid)
@@ -255,7 +255,7 @@ def test_invalid_published_manifest_preserves_checkpoint_evidence(tmp_path):
     folder = tmp_path / str(sid)
     folder.mkdir()
     checkpoint = CaptureCheckpoint(folder, "box-3", sid, 0, when,
-        chunk_samples=160000, overlap_samples=16000, audio_v2=True)
+        chunk_samples=160000, overlap_samples=16000)
     checkpoint.append(b"\1\0" * 16000)
     checkpoint.close()
     save_fragment(folder, "box-3", sid, 0, b"\1\0" * 16000, when)
@@ -352,7 +352,7 @@ def read_pcm(stream):
     tick = first_tick + stream.samples / 16000
     return tick, stream.read(22400)
 a.read_pcm=read_pcm
-config=SimpleNamespace(box_id='box-3',agent_state_root=str(root),chunk_duration=10,chunk_overlap=1,audio_v2=True,checkpoint_interval=.7,min_free_bytes=1)
+config=SimpleNamespace(box_id='box-3',agent_state_root=str(root),chunk_duration=10,chunk_overlap=1,checkpoint_interval=.7,min_free_bytes=1)
 a.capture_audio(config,None,sid,datetime(2026,1,2,3,4,5,123456,tzinfo=timezone.utc),stop_event=threading.Event())
 ''', tmp_path, sid, sequence, after_commit)
     folder = tmp_path / "fragments" / str(sid)

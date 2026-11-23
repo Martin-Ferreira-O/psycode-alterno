@@ -2,7 +2,7 @@
 import tempfile
 import unittest
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -28,12 +28,14 @@ class FakeBackendClient:
         sequence,
         captured_at,
         checksum,
+        temporal,
     ):
         self.received.append({
             "session_id": session_id,
             "sequence": sequence,
             "captured_at": captured_at,
             "checksum": checksum,
+            "temporal": temporal,
         })
 
         if self.fail:
@@ -58,7 +60,7 @@ class RestartRecoveryTests(unittest.TestCase):
         """Recupera y envía el mismo WAV tras un fallo."""
 
         session_id = uuid4()
-        captured_at = datetime.now(timezone.utc)
+        captured_at = datetime.now(timezone.utc) - timedelta(minutes=1)
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -72,6 +74,8 @@ class RestartRecoveryTests(unittest.TestCase):
                 sequence=0,
                 audio=b"\x00\x00" * (16000 * 10),
                 captured_at=captured_at,
+                temporal=dict(session_start_sample=0, session_end_sample=160000, new_audio_start_sample=0,
+                 sample_rate=16000, chunk_samples=160000, overlap_samples=16000),
             )
 
             wav_path = folder / "000000.wav"

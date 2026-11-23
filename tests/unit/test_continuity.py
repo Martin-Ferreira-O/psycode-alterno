@@ -50,11 +50,15 @@ def receipt(cfg, data):
 def test_failed_session_does_not_block_other_sessions_or_change_bytes(tmp_path):
     cfg = config(tmp_path)
     sessions = sorted([str(uuid4()), str(uuid4())])
+    captured_at = datetime.now(timezone.utc) - timedelta(minutes=1)
     for sid in sessions:
         start_record(cfg, sid)
         for number in range(2):
+            start = number * 16000
+            temporal = dict(session_start_sample=start, session_end_sample=start + 16000,
+                            new_audio_start_sample=start, sample_rate=16000, chunk_samples=16000, overlap_samples=0)
             save_fragment(tmp_path / "fragments" / sid, cfg.box_id, sid, number,
-                          b"\0\0" * 16000, datetime.now(timezone.utc))
+                          b"\0\0" * 16000, captured_at + timedelta(seconds=number), temporal)
     calls = []
     def upload(**data):
         calls.append((data["session_id"], data["sequence"]))
@@ -76,8 +80,11 @@ def test_transient_retry_beyond_request_limit_preserves_identity(tmp_path):
     cfg = config(tmp_path)
     sid = str(uuid4())
     start_record(cfg, sid)
+    temporal = dict(session_start_sample=0, session_end_sample=16000, new_audio_start_sample=0,
+                    sample_rate=16000, chunk_samples=160000, overlap_samples=16000)
+    captured_at = datetime.now(timezone.utc) - timedelta(seconds=5)
     metadata = save_fragment(tmp_path / "fragments" / sid, cfg.box_id, sid, 0,
-                             b"\0\0" * 16000, datetime.now(timezone.utc))
+                             b"\0\0" * 16000, captured_at, temporal)
     audio = tmp_path / "fragments" / sid / "000000.wav"
     original = audio.read_bytes()
     calls = []
@@ -185,7 +192,7 @@ def test_runtime_reconnects_beyond_previous_failure_limit_and_keeps_uploader(tmp
     control = Mock(connection=None, _error=None, last_status=0)
     def opened():
         control.connection = object()
-        return {"capabilities": ["audio.v1"], "heartbeat_interval": 30}
+        return {"capabilities": ["audio.v2"], "heartbeat_interval": 30}
     control.open.side_effect = opened
     coordinator = Mock(session_id=None)
     coordinator.runner = None
@@ -220,7 +227,7 @@ def test_runtime_low_disk_blocks_new_capture_but_runs_recovery_and_uploader(tmp_
     control = Mock(connection=None, _error=None, last_status=0)
     def opened():
         control.connection = object()
-        return {"capabilities": ["audio.v1"], "heartbeat_interval": 30}
+        return {"capabilities": ["audio.v2"], "heartbeat_interval": 30}
     control.open.side_effect = opened
     def commands(box):
         stop.set()

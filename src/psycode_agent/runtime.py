@@ -1,5 +1,4 @@
 """Captura, red, agenda y vigilancia progresan separadamente."""
-import json
 import math
 import os
 import random
@@ -78,16 +77,7 @@ def run(config, stop):
         control.stop_event = stop
         loop = None
         failures = 0
-        # Un reinicio con WSS caído no debe inmovilizar HTTPS ya autorizado.
-        capability_path = state_root(config) / config.box_id / "last-ready.json"
-        audio_v2 = False
-        try:
-            saved = json.loads(capability_path.read_text(encoding="utf-8"))
-            if saved.get("backend_url") == config.backend_url and saved.get("box") == config.box_id:
-                audio_v2 = saved.get("audio_v2") is True
-        except (OSError, ValueError, AttributeError):
-            pass
-        effective = replace(config, audio_v2=audio_v2)
+        effective = config
         # La reconciliación física es local y precede cualquier espera de WSS.
         loop = AgentLoop(effective, control)
         loop.check_startup_recovery()
@@ -127,7 +117,7 @@ def run(config, stop):
 
         def install_configuration(updated):
             nonlocal config, effective
-            config = effective = replace(updated, audio_v2=effective.audio_v2)
+            config = effective = updated
             control.config = config
             upload_queue.client.config = config
             loop.config = loop.coordinator.config = config
@@ -226,13 +216,11 @@ def run(config, stop):
                             connectivity.record("wss", True)
                         except Exception:
                             pass
-                        effective = replace(config, audio_v2="audio.v2" in ready["capabilities"],
+                        effective = replace(config,
                             # ready carries the server-wide legacy default;
                             # the negotiated per-PC profile remains authoritative.
                             heartbeat_interval=config.heartbeat_interval if CONFIG_CAPABILITY in ready["capabilities"]
                             else float(ready["heartbeat_interval"]))
-                        atomic_write_json(capability_path, {"version": 1, "box": config.box_id,
-                            "backend_url": config.backend_url, "audio_v2": effective.audio_v2})
                         control.config = upload_queue.client.config = effective
                         loop.config = effective
                         loop.coordinator.config = effective

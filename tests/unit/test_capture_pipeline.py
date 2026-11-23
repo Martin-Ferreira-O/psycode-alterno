@@ -34,12 +34,15 @@ class CapturePipelineTests(unittest.TestCase):
         audio = b"\x00\x00" * (16000 * 10)
 
         for sequence in range(2):
+            offset = sequence * 144000
             save_fragment(
                 folder=self.folder,
                 box="box-5",
                 session_id=self.session_id,
                 sequence=sequence,
                 audio=audio,
+                temporal=dict(session_start_sample=offset, session_end_sample=offset + 160000, new_audio_start_sample=sequence * 160000,
+                 sample_rate=16000, chunk_samples=160000, overlap_samples=16000),
                 captured_at=(
                     self.start_time
                     + timedelta(seconds=sequence * 9)
@@ -76,6 +79,7 @@ class CapturePipelineTests(unittest.TestCase):
             sequence,
             captured_at,
             checksum,
+            temporal,
         ):
             enviados.append((sequence, captured_at))
 
@@ -132,6 +136,7 @@ class CapturePipelineTests(unittest.TestCase):
             sequence,
             captured_at,
             checksum,
+            temporal,
         ):
             enviados.append((sequence, captured_at))
             return self.receipt(

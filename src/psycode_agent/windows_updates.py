@@ -18,7 +18,7 @@ from .filesystem import atomic_write_json, private_directory, publish_file
 from .pairing import _validate_server
 from .settings_file import read_settings
 
-ENDPOINT = "/api/v1/internal/agent-updates/windows-x64"
+ENDPOINT = "/api/v2/internal/agent-updates/windows-x64"
 VERSION = re.compile(r"(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})")
 MAX_INSTALLER_BYTES = 512 * 1024 * 1024
 REQUEST_HEADER = "X-Psycode-Update-Request"

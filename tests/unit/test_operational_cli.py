@@ -42,10 +42,9 @@ def test_retry_uploads_negotiates_v2_before_resetting_attempts(tmp_path, monkeyp
     metadata.update(attempts=3, operational_status='intervention')
     path.write_text(json.dumps(metadata))
     control = Mock()
-    control.open.return_value = {'capabilities': ['audio.v1', 'audio.v2']}
+    control.open.return_value = {'capabilities': ['audio.v2']}
     monkeypatch.setattr(cli, 'WebSocketControl', lambda cfg: control)
     def client(cfg):
-        assert cfg.audio_v2 is True
         def upload(**kwargs):
             assert kwargs['temporal'] == temporal
             return dict(estado='aceptado', box=config.box_id, session_id=str(command.session_id),

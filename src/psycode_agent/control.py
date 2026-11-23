@@ -218,7 +218,7 @@ class WebSocketControl:
             if self._active is not ctx:
                 raise ConnectionError("CONTROL_DISCONNECTED")
             self.phase = "handshake"
-        capabilities = ["audio.v1", "audio.v2", "audio.chunk-config.v1", "audio.chunk-config.v2",
+        capabilities = ["audio.v2", "audio.chunk-config.v1", "audio.chunk-config.v2",
                         "agenda.excel.v1", "agenda.smile-json.v1", SMILE_CHECK_CAPABILITY, SMILE_CONFIG_CAPABILITY, CONFIG_CAPABILITY]
         if self.yield_replaced_lease:
             capabilities.append("control.yield-replaced.v1")

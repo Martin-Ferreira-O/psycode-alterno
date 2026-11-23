@@ -36,7 +36,6 @@ class AgentConfig:
     reconnect_max: float = 30.0
     max_clock_skew: float = 30.0
     min_free_bytes: int = 100 * 1024 * 1024
-    audio_v2: bool = False
     autonomous: bool = True
     autonomy_hours: float = 24.0
     wav_budget_bytes: int = 5 * 1024**3

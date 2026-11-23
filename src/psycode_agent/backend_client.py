@@ -21,8 +21,8 @@ class FragmentUploadError(Exception):
 
 
 class BackendClient:
-    ENDPOINT = "/api/v1/internal/fragments"
-    AUDIO_TEST_ENDPOINT = "/api/v1/internal/audio-tests"
+    ENDPOINT = "/api/v2/internal/fragments"
+    AUDIO_TEST_ENDPOINT = "/api/v2/internal/audio-tests"
 
     def __init__(self, config: AgentConfig):
         if not config.backend_url:
@@ -41,7 +41,7 @@ class BackendClient:
             base_url = self.config.backend_url.rstrip("/")
             _validate_server(base_url)
             response = httpx.get(
-                f"{base_url}/api/v1/internal/sessions/{session_id}",
+                f"{base_url}/api/v2/internal/sessions/{session_id}",
                 headers={"Authorization": f"Agent {self.config.agent_token}"},
                 timeout=min(self.config.http_timeout, 5), follow_redirects=False,
             )
@@ -61,7 +61,7 @@ class BackendClient:
     def confirm_capture_ended(self, session_id, occurred_at, last_sequence=None, reason_code="", *, fault_code=None):
         session_id = str(UUID(str(session_id)))
         stamp = occurred_at.isoformat() if hasattr(occurred_at, "isoformat") else occurred_at
-        url = self.config.backend_url.rstrip("/") + "/api/v1/internal/sessions/" + session_id + "/capture-ended"
+        url = self.config.backend_url.rstrip("/") + "/api/v2/internal/sessions/" + session_id + "/capture-ended"
         options = {"headers": {"Authorization": "Agent " + self.config.agent_token},
                    "timeout": self.config.http_timeout}
         payload = {"occurred_at": stamp, "last_sequence": last_sequence, "reason_code": reason_code}
@@ -102,7 +102,7 @@ class BackendClient:
         sequence: int,
         captured_at: str,
         checksum: str,
-        temporal: dict | None = None,
+        temporal: dict,
     ) -> dict:
         path = Path(file_path)
 
@@ -140,14 +140,8 @@ class BackendClient:
                 "El checksum no corresponde al archivo"
             )
 
-        url = self.url
-        if temporal is not None:
-            if not self.config.audio_v2:
-                raise FragmentUploadError("AUDIO_V2_NOT_NEGOTIATED")
-            url = self.config.backend_url.rstrip("/") + "/api/v2/internal/fragments"
-
         return self._send_fragment(
-            url, httpx.post, path.name, lambda: path.open("rb"), size_bytes,
+            self.url, httpx.post, path.name, lambda: path.open("rb"), size_bytes,
             session_id, sequence, captured_at, checksum, temporal,
         )
 
@@ -174,8 +168,7 @@ class BackendClient:
             "captured_at": captured_at,
         }
 
-        if temporal is not None:
-            data.update({k: str(v) for k, v in temporal.items()})
+        data.update({k: str(v) for k, v in temporal.items()})
 
         last_error = None
 

@@ -35,7 +35,7 @@ def test_runtime_preserves_pending_audio_until_start_receipt(tmp_path, monkeypat
 
     def open_control():
         control.connection = object()
-        return {"capabilities": ["audio.v1"], "heartbeat_interval": 30}
+        return {"capabilities": ["audio.v2"], "heartbeat_interval": 30}
 
     def ack(*args, **kwargs):
         ack_calls.append(kwargs)
@@ -51,8 +51,10 @@ def test_runtime_preserves_pending_audio_until_start_receipt(tmp_path, monkeypat
         runner.first_audio_at = datetime.now(timezone.utc)
         runner.audio_ready.set()
         output = tmp_path / "fragments" / str(session_id)
+        temporal = dict(session_start_sample=0, session_end_sample=16000, new_audio_start_sample=0,
+                        sample_rate=16000, chunk_samples=160000, overlap_samples=16000)
         metadata = save_fragment(output, config.box_id, session_id, 0, b"\0\0" * 16000,
-                                 runner.first_audio_at)
+                                 runner.first_audio_at, temporal)
         on_fragment_saved(metadata)
         audio_saved.set()
         assert stop_event.wait(2 * timeout)

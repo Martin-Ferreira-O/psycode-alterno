@@ -45,7 +45,7 @@ class SmileCollector:
         private_directory(self.root)
 
     def _http(self, endpoint, **kwargs):
-        response = httpx.post(self.config.backend_url + "/api/v1/internal/" + endpoint,
+        response = httpx.post(self.config.backend_url + "/api/v2/internal/" + endpoint,
             headers={"Authorization": "Agent " + self.config.agent_token},
             timeout=self.config.http_timeout, **kwargs)
         if response.status_code in {403, 409} and response.json().get("error", {}).get("code") in {

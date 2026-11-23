@@ -81,7 +81,7 @@ class ConnectivityJournal:
         events = self.pending()
         if not events:
             return 0
-        response = httpx.post(self.config.backend_url.rstrip("/") + "/api/v1/internal/agent-events",
+        response = httpx.post(self.config.backend_url.rstrip("/") + "/api/v2/internal/agent-events",
             headers={"Authorization": "Agent " + self.config.agent_token},
             json={"version": "1.0", "events": events}, timeout=self.config.http_timeout)
         # Un servidor antiguo no soporta el endpoint: retener eventos sin alterar audio/control.

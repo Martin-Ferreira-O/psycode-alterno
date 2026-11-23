@@ -228,7 +228,7 @@ def test_worker_pcm_becomes_a_wav_with_the_authorized_profile(tmp_path, prepared
     template, journal = prepared
     start = Command(uuid4(), uuid4(), template.box, "inicio", template.scheduled_start,
                     template.scheduled_end, audio_chunk_duration=10, audio_chunk_overlap=0)
-    config = AgentConfig(start.box, 60, 1, audio_input="Synthetic mic", audio_v2=True,
+    config = AgentConfig(start.box, 60, 1, audio_input="Synthetic mic",
                          backend_url="https://synthetic.example", agent_token="synthetic",
                          agent_state_root=str(tmp_path))
     uploader = Mock()

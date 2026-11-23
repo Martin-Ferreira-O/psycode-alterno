@@ -131,7 +131,7 @@ def test_smile_provisioning_recovers_after_activation_without_losing_machine_key
     attempts = []
     def get(url, **kwargs):
         attempts.append(kwargs)
-        assert url == 'https://example.test/api/v1/internal/smile-credentials'
+        assert url == 'https://example.test/api/v2/internal/smile-credentials'
         if interruption == 'response' and len(attempts) == 1:
             raise httpx.ReadTimeout('private-response')
         return httpx.Response(200, json={'success': True, 'data': secret})

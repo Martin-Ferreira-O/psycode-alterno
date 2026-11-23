@@ -11,7 +11,7 @@ from .smile import scraper_command, scraper_environment
 from .smile_profile import fetch_profile
 
 CAPABILITY = "agenda.smile-check.v1"
-ENDPOINT = "/api/v1/internal/smile-collector-check"
+ENDPOINT = "/api/v2/internal/smile-collector-check"
 
 
 class SmileCheckWorker:

@@ -355,7 +355,7 @@ def test_revocation_keeps_only_authorized_partial_with_new_audio(seconds_since_l
         def wait(self,timeout=None):return 0
     with tempfile.TemporaryDirectory() as root:
         cfg=SimpleNamespace(box_id='box-3',agent_state_root=root,
-                            chunk_duration=10,chunk_overlap=1,audio_v2=True,min_free_bytes=0)
+                            chunk_duration=10,chunk_overlap=1,min_free_bytes=0)
         now=datetime(2026, 10, 24, 15, tzinfo=timezone.utc)
         launch = now - timedelta(seconds=seconds_since_launch)
         runner=SimpleNamespace(authorized_end=now+timedelta(seconds=60),cut_at=now+timedelta(seconds=2.5),

@@ -54,6 +54,8 @@ class BackendClientTests(unittest.TestCase):
             self.original_bytes
         ).hexdigest()
 
+        self.temporal = dict(session_start_sample=0, session_end_sample=16000, new_audio_start_sample=0,
+                 sample_rate=16000, chunk_samples=160000, overlap_samples=16000)
         self.client = BackendClient(self.config)
 
     def crear_respuesta(self, status_code=201):
@@ -87,6 +89,7 @@ class BackendClientTests(unittest.TestCase):
             sequence=0,
             captured_at=self.captured_at,
             checksum=self.checksum,
+            temporal=self.temporal,
         )
 
     def comprobar_archivo_intacto(self):
@@ -106,10 +109,14 @@ class BackendClientTests(unittest.TestCase):
         first_call = mock_post.call_args_list[0]
         second_call = mock_post.call_args_list[1]
 
+        self.assertEqual(first_call.args[0], "http://localhost:8000/api/v2/internal/fragments")
+        self.assertEqual(first_call.args[0], second_call.args[0])
         first_data = first_call.kwargs["data"]
         second_data = second_call.kwargs["data"]
 
         self.assertEqual(first_data, second_data)
+        self.assertEqual({key: first_data[key] for key in self.temporal},
+                         {key: str(value) for key, value in self.temporal.items()})
 
         self.assertEqual(first_data["box"], "box-5")
         self.assertEqual(
@@ -144,7 +151,7 @@ class BackendClientTests(unittest.TestCase):
 
     def test_session_fragment_counts_validates_the_session_and_only_returns_counts(self):
         server = "https://psycode.example.test"
-        url = f"{server}/api/v1/internal/sessions/{self.session_id}"
+        url = f"{server}/api/v2/internal/sessions/{self.session_id}"
         client = BackendClient(replace(self.config, backend_url=server))
         data = {"box": "box-5", "session_id": self.session_id, "next_sequence": 6,
                 "job_counts": {"completado": 3, "pendiente": 2, "fallido": 1},

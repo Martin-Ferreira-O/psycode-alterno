@@ -110,7 +110,7 @@ def test_collects_with_provisioned_credentials_and_server_profile_despite_legacy
                 "version": "1", "revision": 2, "source": "smile", "url": BASE,
                 "username": "vps-user", "password": "vps-${literal}",
             }})
-        assert url == config.backend_url + "/api/v1/internal/smile-configuration"
+        assert url == config.backend_url + "/api/v2/internal/smile-configuration"
         assert kwargs["headers"]["Authorization"] == "Agent " + config.agent_token
         assert "verify" not in kwargs
         return httpx.Response(200, request=httpx.Request("GET", url), json={"data": profile})

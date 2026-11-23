@@ -64,7 +64,7 @@ def test_replays_in_order_retries_same_audio_and_reports_server_alert(monkeypatc
 
     def server(request):
         assert request.headers["Authorization"] == "Agent test.synthetic"
-        assert request.url.path.startswith(f"/api/v1/internal/audio-tests/{test_id}")
+        assert request.url.path.startswith(f"/api/v2/internal/audio-tests/{test_id}")
         if request.method != "POST":
             accepted, analyzed, state = next(statuses)
             return httpx.Response(200, json={"success": True, "data": {

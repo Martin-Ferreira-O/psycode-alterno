@@ -114,7 +114,7 @@ def _resume(target, intent, candidate):
     old = dotenv_values(stream=StringIO(original), interpolate=False)
     try:
         if not saved.get('agent_id'):
-            data = _post(saved['server'], '/api/v1/internal/pcs/vincular', json={
+            data = _post(saved['server'], '/api/v2/internal/pcs/vincular', json={
                 'code': saved['code'], 'installation_id': saved['installation_id'], 'secret': saved['secret'],
                 **({'expected_box': old['BOX_ID']} if old.get('BOX_ID') else {}),
             })
@@ -155,7 +155,7 @@ def _resume(target, intent, candidate):
             with os.fdopen(open_private(candidate, os.O_RDWR), 'r+') as stream:
                 os.fsync(stream.fileno())
         if saved['two_phase']:
-            confirmed = _post(saved['server'], '/api/v1/internal/pcs/confirmar',
+            confirmed = _post(saved['server'], '/api/v2/internal/pcs/confirmar',
                               json={'installation_id': saved['installation_id']}, headers={'Authorization': 'Agent ' + token})
             if confirmed.get('agent_id') != saved['agent_id'] or confirmed.get('box') != saved['box']:
                 raise PairingError('No se confirmó el equipo esperado. Reintenta para recuperar la instalación.')
