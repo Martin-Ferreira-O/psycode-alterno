@@ -39,12 +39,13 @@ class Stream:
         self.thread.start()
 
     def feed(self):
+        fault = os.environ.get("PSYCODE_TEST_MIC_FAULT")
         while self.active:
             time.sleep(0.05)
             try:
                 self.callback(b"\\x01\\x00" * 800, 800,
                     SimpleNamespace(currentTime=10, inputBufferAdcTime=9.95),
-                    SimpleNamespace(input_overflow=False, input_underflow=False))
+                    SimpleNamespace(input_overflow=fault == "overflow", input_underflow=fault == "underflow"))
             except CallbackAbort:
                 self.active = False
 
@@ -125,6 +126,21 @@ def test_capture_worker_cuts_and_releases_lock(tmp_path, monkeypatch, prepared, 
                 child.kill()
     assert (tmp_path / "closed").exists()
     microphone.wait_until_idle(tmp_path)
+
+
+@pytest.mark.parametrize(("fault", "exit_code"), [
+    ("overflow", microphone.INPUT_OVERFLOW_EXIT_CODE),
+    ("underflow", microphone.INPUT_UNDERFLOW_EXIT_CODE),
+])
+def test_worker_reports_portaudio_input_status(tmp_path, monkeypatch, prepared, fault, exit_code):
+    command, _ = prepared
+    monkeypatch.setenv("PSYCODE_TEST_MIC_FAULT", fault)
+    config = SimpleNamespace(box_id=command.box, audio_input="Synthetic mic")
+    with microphone.open_worker(config, tmp_path, command.command_id, command.session_id,
+                                time.monotonic() + 10) as child:
+        assert child.wait(timeout=5) == exit_code
+        assert child.stdout.read() == b""
+    assert (tmp_path / "closed").exists()
 
 
 def test_worker_does_not_open_without_prepared_order(tmp_path, prepared):

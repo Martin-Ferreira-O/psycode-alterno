@@ -376,17 +376,24 @@ def test_revocation_keeps_only_authorized_partial_with_new_audio(seconds_since_l
         assert runner.audio_ready.is_set()
 
 
-@pytest.mark.parametrize("fault", ["timestamp_gap", "driver_overflow", "worker_exit", "clean_eof", "truncated_pipe"])
-def test_pcm_fault_preserves_samples_before_the_interruption(tmp_path, monkeypatch, fault):
+@pytest.mark.parametrize(("fault", "exit_code", "detail"), [
+    ("timestamp_gap", 0, {"cause": "PCM_TIMESTAMP_GAP", "gap_ms": 25000.0}),
+    ("legacy_worker", 2, {"cause": "WORKER_DISCONTINUITY"}),
+    ("driver_overflow", 3, {"cause": "PORTAUDIO_INPUT_OVERFLOW"}),
+    ("driver_underflow", 4, {"cause": "PORTAUDIO_INPUT_UNDERFLOW"}),
+    ("queue_full", 5, {"cause": "PCM_QUEUE_FULL"}),
+    ("worker_exit", 1, None),
+    ("clean_eof", 0, None),
+    ("truncated_pipe", 0, None),
+])
+def test_pcm_fault_preserves_samples_before_the_interruption(tmp_path, monkeypatch, fault, exit_code, detail):
     import io
     import wave
     from psycode_agent import audio_chunker
 
     now = datetime.now(timezone.utc)
     sid = uuid4()
-    exit_code = {"driver_overflow": 2, "worker_exit": 1}.get(fault, 0)
     process = SimpleNamespace(stdout=io.BytesIO(), stdin=Mock(), wait=lambda timeout=None: exit_code)
-    discontinuity = fault in {"timestamp_gap", "driver_overflow"}
     late = (76.0, b"\1\0" * 16000) if fault == "timestamp_gap" else None
     packets = iter([(50.0, b"\0\0" * 16000), late])
 
@@ -398,17 +405,89 @@ def test_pcm_fault_preserves_samples_before_the_interruption(tmp_path, monkeypat
 
     monkeypatch.setattr(audio_chunker, "open_worker", lambda *args, **kwargs: process)
     monkeypatch.setattr(audio_chunker, "read_pcm", read)
+    if fault == "queue_full":
+        from psycode_agent.recovery import CaptureCheckpoint
+
+        append = CaptureCheckpoint.append
+
+        def slow_checkpoint(self, audio):
+            time.sleep(0.015)
+            return append(self, audio)
+
+        monkeypatch.setattr(CaptureCheckpoint, "append", slow_checkpoint)
     runner = SimpleNamespace(capture_started_tick=50, authorized_end=now + timedelta(seconds=10),
                              cut_at=None, audio_ready=threading.Event(), capture_deadline=time.monotonic() + 10)
-    cfg = SimpleNamespace(box_id="box-3", chunk_duration=10, chunk_overlap=1,
+    duration, overlap = (1, 0) if fault == "queue_full" else (10, 1)
+    cfg = SimpleNamespace(box_id="box-3", chunk_duration=duration, chunk_overlap=overlap,
                           agent_state_root=str(tmp_path), min_free_bytes=0)
-    code = "MICROPHONE_DISCONTINUITY" if discontinuity else "MICROPHONE_CAPTURE_FAILED"
-    with pytest.raises(audio_chunker.MicrophoneCaptureError, match=code):
+    code = "MICROPHONE_DISCONTINUITY" if detail is not None else "MICROPHONE_CAPTURE_FAILED"
+    with pytest.raises(audio_chunker.MicrophoneCaptureError, match=code) as error:
         audio_chunker.capture_audio(cfg, None, sid, now, runner=runner, stop_event=threading.Event())
+    if fault == "queue_full":
+        assert error.value.detail["cause"] == detail["cause"]
+        assert error.value.detail["max_pcm_lag_ms"] >= 0
+        timings = error.value.detail["timings_ms"]
+        assert timings["checkpoint_append"]["count"] == 1
+        assert timings["checkpoint_append"]["max"] >= 10
+        assert timings["fragment_publish"]["count"] == 1
+        assert timings["checkpoint_complete"]["count"] == 1
+        assert timings["packet_processing"]["max"] >= timings["checkpoint_append"]["max"]
+    else:
+        assert error.value.detail == detail
     wav, = (tmp_path / "fragments" / str(sid)).glob("*.wav")
     with wave.open(str(wav)) as audio:
         assert audio.getnframes() == 16000
         assert audio.readframes(16000) == b"\0\0" * 16000
+
+
+def test_pcm_capture_keeps_up_with_115ms_checkpoint_writes(tmp_path, monkeypatch):
+    import io
+    import wave
+    from psycode_agent import audio_chunker
+    from psycode_agent.recovery import CaptureCheckpoint
+
+    start = time.monotonic()
+    blocks = [number.to_bytes(2, "little") * 800 for number in range(83)]
+    simulated_ms = 0
+    consumed = 0
+    checkpoint_sizes = []
+    append = CaptureCheckpoint.append
+
+    def read(_stream):
+        nonlocal simulated_ms, consumed
+        if consumed == len(blocks):
+            return None
+        captured_ms = consumed * 50
+        simulated_ms = max(simulated_ms, captured_ms)
+        queued_blocks = min(len(blocks), simulated_ms // 50 + 1) - consumed
+        assert queued_blocks < 40, "La cola PCM se llenó durante la escritura"
+        packet = start + captured_ms / 1000, blocks[consumed]
+        consumed += 1
+        return packet
+
+    def slow_append(checkpoint, audio):
+        nonlocal simulated_ms
+        simulated_ms += 115
+        checkpoint_sizes.append(len(audio))
+        append(checkpoint, audio)
+
+    process = SimpleNamespace(stdout=io.BytesIO(), stdin=Mock(), wait=lambda timeout=None: 0)
+    monkeypatch.setattr(audio_chunker, "open_worker", lambda *args, **kwargs: process)
+    monkeypatch.setattr(audio_chunker, "read_pcm", read)
+    monkeypatch.setattr(CaptureCheckpoint, "append", slow_append)
+    config = SimpleNamespace(box_id="box-3", chunk_duration=2, chunk_overlap=0,
+                             agent_state_root=str(tmp_path), min_free_bytes=0)
+
+    output = audio_chunker.capture_audio(config, 5, uuid4(), datetime.now(timezone.utc))
+
+    assert checkpoint_sizes == [8000] * 16 + [4800]
+    fragments = sorted(output.glob("*.wav"))
+    assert len(fragments) == 3
+    recorded = []
+    for path in fragments:
+        with wave.open(str(path), "rb") as wav:
+            recorded.append(wav.readframes(wav.getnframes()))
+    assert b"".join(recorded) == b"".join(blocks)
 
 
 @pytest.mark.parametrize("code", ["AGENT_PCM_STALLED", "MICROPHONE_DISCONTINUITY", "MICROPHONE_CAPTURE_FAILED"])
@@ -426,13 +505,14 @@ def test_audio_fault_closes_durably_without_failing_central_interruption(tmp_pat
                   authorization_confirmed=threading.Event(), capture_finished=threading.Event(),
                   local_end_reason=None)
     fail_now = threading.Event()
+    detail = {"cause": "PCM_TIMESTAMP_GAP", "gap_ms": 410.5} if code == "MICROPHONE_DISCONTINUITY" else None
 
     def capture(_session_id, started_at):
         runner.first_audio_at = started_at
         runner.audio_ready.set()
         assert fail_now.wait(2)
         runner.capture_finished.set()
-        raise MicrophoneCaptureError(code)
+        raise MicrophoneCaptureError(code, detail=detail)
 
     runner.run.side_effect = capture
     runner.store.last_sequence.return_value = 0
@@ -447,9 +527,12 @@ def test_audio_fault_closes_durably_without_failing_central_interruption(tmp_pat
     assert not thread.is_alive()
     assert not coordinator.capture_in_progress
     assert coordinator.capture_observation()["capture_fault"] == code
-    assert read_last_fault(tmp_path, config.box_id)["code"] == code
+    fault = read_last_fault(tmp_path, config.box_id)
+    assert fault["code"] == code
+    assert fault.get("fault_detail") == detail
     state = coordinator.local_state.get(command.session_id)
     assert state["fault_code"] == code
+    assert state.get("fault_detail") == detail
     assert state["reason_code"] == "RECOVERY_STOPPED"
     assert state["final_sequence"] == 0
     client = Mock(config=config)

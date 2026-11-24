@@ -32,13 +32,16 @@ def read_observation(root, box):
         return None
 
 
-def record_fault(root, box, session_id, code):
+def record_fault(root, box, session_id, code, *, fault_detail=None):
     if code not in FAULT_LABELS:
         raise ValueError("CAPTURE_FAULT_INVALID")
-    atomic_write_json(root / box / "observations" / "last-fault.json", {
+    data = {
         "version": 1, "box": box, "session_id": str(session_id),
         "code": code, "observed_at": datetime.now(timezone.utc).isoformat(),
-    })
+    }
+    if fault_detail is not None:
+        data["fault_detail"] = fault_detail
+    atomic_write_json(root / box / "observations" / "last-fault.json", data)
 
 
 def read_last_fault(root, box):

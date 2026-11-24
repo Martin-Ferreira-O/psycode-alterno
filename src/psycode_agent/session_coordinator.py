@@ -53,6 +53,7 @@ class SessionCoordinator:
         self.thread = None
         self.capture_error = None
         self.capture_fault = None
+        self.capture_fault_detail = None
         self._interruption_reported = False
 
         self._start_command_id = None
@@ -94,11 +95,12 @@ class SessionCoordinator:
                 "latest_session_id": str(session) if session is not None else None,
             }
 
-    def _record_capture_fault(self, session_id, code):
+    def _record_capture_fault(self, session_id, code, *, fault_detail=None):
         with self._capture_state_lock:
             self.capture_fault = code
+            self.capture_fault_detail = fault_detail
         try:
-            record_fault(self.state_root, self.config.box_id, session_id, code)
+            record_fault(self.state_root, self.config.box_id, session_id, code, fault_detail=fault_detail)
         except OSError:
             pass
 
@@ -132,7 +134,8 @@ class SessionCoordinator:
             ended_at = self._now()
         if self.local_state is not None:
             return self.local_state.record(session_id, ended_at, final_sequence, reason_code,
-                                           fault_code=self.capture_fault if runner is not None else None)
+                                           fault_code=self.capture_fault if runner is not None else None,
+                                           fault_detail=self.capture_fault_detail if runner is not None else None)
         return {"capture_ended_at": ended_at.isoformat(), "final_sequence": final_sequence}
 
     def _release_capture(self, session_id):
@@ -412,6 +415,7 @@ class SessionCoordinator:
                 stopped = command.session_id in self._stopped_sessions or not self.start_allowed()
                 if not stopped:
                     self.capture_fault = None
+                    self.capture_fault_detail = None
                     self._starting_runner, self._starting_session = runner, command.session_id
                     self._latest_capture_session = command.session_id
             if stopped:
@@ -440,15 +444,17 @@ class SessionCoordinator:
                             self.capture_error = exc
                             if isinstance(exc, MicrophoneCaptureError):
                                 code = str(exc)
+                                fault_detail = exc.detail
                                 # El servidor puede emitir una orden nueva después de confirmar
                                 # el cierre. El WAV de esta sesión conserva su línea de tiempo.
                                 if not getattr(runner, "local_end_reason", None):
                                     runner.local_end_reason = "RECOVERY_STOPPED"
                             else:
                                 code = "DISK_LOW" if str(exc) == "DISK_LOW" else "LOCAL_CAPTURE_FAILED"
+                                fault_detail = None
                                 if not getattr(runner, "local_end_reason", None):
                                     runner.local_end_reason = "DISK_LOW" if code == "DISK_LOW" else "AGENT_INTERRUPTED"
-                        self._record_capture_fault(command.session_id, code)
+                        self._record_capture_fault(command.session_id, code, fault_detail=fault_detail)
                     finally:
                         try:
                             if runner.audio_ready.is_set():

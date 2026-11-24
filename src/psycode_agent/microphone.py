@@ -23,6 +23,9 @@ BLOCK_FRAMES = 800
 PCM_HEADER = struct.Struct("<dI")
 CLOSE_TIMEOUT = 2.0
 DISCONTINUITY_EXIT_CODE = 2
+INPUT_OVERFLOW_EXIT_CODE = 3
+INPUT_UNDERFLOW_EXIT_CODE = 4
+PCM_QUEUE_FULL_EXIT_CODE = 5
 
 
 def _wasapi_endpoint_id(audio, index):
@@ -210,6 +213,7 @@ def _stream_pcm(request, source, output):
     stop = threading.Event()
     finished = threading.Event()
     fault = threading.Event()
+    fault_code = 0
     blocks = queue.Queue(maxsize=40)
 
     def stop_and_enforce():
@@ -242,10 +246,12 @@ def _stream_pcm(request, source, output):
                 return 0
 
             def receive(data, frames, times, status):
+                nonlocal fault_code
                 now = time.monotonic()
                 if stop.is_set() or now >= deadline:
                     raise audio.CallbackAbort
                 if status.input_overflow or status.input_underflow:
+                    fault_code = INPUT_OVERFLOW_EXIT_CODE if status.input_overflow else INPUT_UNDERFLOW_EXIT_CODE
                     fault.set()
                     raise audio.CallbackAbort
                 # El reloj ADC comparte origen con currentTime, no con el reloj de pared.
@@ -261,6 +267,7 @@ def _stream_pcm(request, source, output):
                     blocks.put_nowait((first + skip / SAMPLE_RATE,
                                        bytes(data[skip * SAMPLE_WIDTH:end * SAMPLE_WIDTH])))
                 except queue.Full:
+                    fault_code = PCM_QUEUE_FULL_EXIT_CODE
                     fault.set()
                     raise audio.CallbackAbort
 
@@ -284,7 +291,7 @@ def _stream_pcm(request, source, output):
                 output.write(PCM_HEADER.pack(timestamp, len(pcm)) + pcm)
                 output.flush()
             if fault.is_set():
-                return DISCONTINUITY_EXIT_CODE
+                return fault_code
             return 0 if stop.is_set() or time.monotonic() >= deadline else 1
     finally:
         finished.set()

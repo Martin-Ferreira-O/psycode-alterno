@@ -58,7 +58,8 @@ class SessionState:
                             self._quarantine(destination)
                             previous = None
                         if previous is not None:
-                            immutable = ("version", "box", "session_id", "capture_ended_at", "reason_code", "fault_code")
+                            immutable = ("version", "box", "session_id", "capture_ended_at", "reason_code",
+                                         "fault_code", "fault_detail")
                             if any(candidate.get(key) != previous.get(key) for key in immutable):
                                 raise ValueError("LOCAL_SESSION_STATE_CONFLICT")
                             if previous["final_sequence"] is not None and candidate["final_sequence"] != previous["final_sequence"]:
@@ -82,11 +83,11 @@ class SessionState:
             self._quarantine(path)
             return None
 
-    def record(self, session_id, ended_at, final_sequence, reason_code, *, fault_code=None):
+    def record(self, session_id, ended_at, final_sequence, reason_code, *, fault_code=None, fault_detail=None):
         with _state_lock:
-            return self._record(session_id, ended_at, final_sequence, reason_code, fault_code)
+            return self._record(session_id, ended_at, final_sequence, reason_code, fault_code, fault_detail)
 
-    def _record(self, session_id, ended_at, final_sequence, reason_code, fault_code):
+    def _record(self, session_id, ended_at, final_sequence, reason_code, fault_code, fault_detail):
         session_id = str(UUID(str(session_id)))
         existing = self.get(session_id)
         if existing is not None:
@@ -106,6 +107,8 @@ class SessionState:
                     reason_code=reason_code)
         if fault_code is not None:
             data["fault_code"] = fault_code
+        if fault_detail is not None:
+            data["fault_detail"] = fault_detail
         atomic_write_json(self.root / (session_id + ".json"), data)
         return data
 

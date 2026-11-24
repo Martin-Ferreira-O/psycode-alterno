@@ -21,13 +21,25 @@ from .pcm_progress import PCMProgressMonitor
 
 
 from .microphone import (
-    BLOCK_FRAMES, CHANNELS, DISCONTINUITY_EXIT_CODE, PCM_HEADER, SAMPLE_RATE, SAMPLE_WIDTH,
-    close_worker, open_worker,
+    BLOCK_FRAMES, CHANNELS, DISCONTINUITY_EXIT_CODE, INPUT_OVERFLOW_EXIT_CODE,
+    INPUT_UNDERFLOW_EXIT_CODE, PCM_HEADER, PCM_QUEUE_FULL_EXIT_CODE, SAMPLE_RATE,
+    SAMPLE_WIDTH, close_worker, open_worker,
 )
+
+_DISCONTINUITY_CAUSES = {
+    DISCONTINUITY_EXIT_CODE: "WORKER_DISCONTINUITY",
+    INPUT_OVERFLOW_EXIT_CODE: "PORTAUDIO_INPUT_OVERFLOW",
+    INPUT_UNDERFLOW_EXIT_CODE: "PORTAUDIO_INPUT_UNDERFLOW",
+    PCM_QUEUE_FULL_EXIT_CODE: "PCM_QUEUE_FULL",
+}
 
 
 class MicrophoneCaptureError(RuntimeError):
     """Una interrupción del micrófono o del transporte PCM local."""
+
+    def __init__(self, code, *, detail=None):
+        super().__init__(code)
+        self.detail = detail
 
 
 def read_pcm(stream):
@@ -254,15 +266,43 @@ def capture_audio(
     acquisition_base = captured_at_start
     acquisition_end = None
     stream_fault = None
+    fault_detail = None
     reached_eof = False
     checkpoint = None
+    checkpoint_bytes = 0
+    checkpoint_interval = getattr(config, "checkpoint_interval", 1.0)
+    checkpoint_batch_bytes = int(SAMPLE_RATE * min(0.25, max(0.01, checkpoint_interval))) * SAMPLE_WIDTH
+    timings = {}
+    max_pcm_lag_ms = 0.0
+
+    def observe_timing(stage, started):
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        count, total_ms, max_ms = timings.get(stage, (0, 0.0, 0.0))
+        timings[stage] = (count + 1, total_ms + elapsed_ms, max(max_ms, elapsed_ms))
+
+    def timed(stage, operation, *args):
+        started = time.perf_counter()
+        result = operation(*args)
+        observe_timing(stage, started)
+        return result
 
     def open_checkpoint():
+        nonlocal checkpoint_bytes
         from .recovery import CaptureCheckpoint
+        checkpoint_bytes = 0
         return CaptureCheckpoint(output, config.box_id, session_id, sequence,
             fragment_timestamp(sequence), chunk_samples=int(duration * SAMPLE_RATE),
             overlap_samples=int(overlap * SAMPLE_RATE),
-            interval=getattr(config, "checkpoint_interval", 1.0))
+            interval=checkpoint_interval)
+
+    def flush_checkpoint(*, final=False):
+        nonlocal checkpoint_bytes
+        pending_bytes = len(buffer) - checkpoint_bytes
+        write_bytes = pending_bytes if final else pending_bytes // checkpoint_batch_bytes * checkpoint_batch_bytes
+        if write_bytes:
+            end = checkpoint_bytes + write_bytes
+            timed("checkpoint_append", checkpoint.append, buffer[checkpoint_bytes:end])
+            checkpoint_bytes = end
 
     def fragment_timestamp(number: int) -> datetime:
         offset = number * (duration - overlap)
@@ -320,6 +360,7 @@ def capture_audio(
             if packet is None:
                 reached_eof = True
                 break
+            processing_started = time.perf_counter()
             tick, block = packet
             first_block = received_bytes == 0
             if acquisition_end is not None and tick > acquisition_end + 0.35:
@@ -327,8 +368,13 @@ def capture_audio(
                 # Publicar el parcial anterior al salto y cerrar esta sesión.
                 if not stop_requested() and (deadline is None or time.monotonic() < deadline):
                     stream_fault = "MICROPHONE_DISCONTINUITY"
+                    fault_detail = {
+                        "cause": "PCM_TIMESTAMP_GAP",
+                        "gap_ms": round((tick - acquisition_end) * 1000, 3),
+                    }
                 break
             packet_end = tick + len(block) / (2 * SAMPLE_RATE)
+            max_pcm_lag_ms = max(max_pcm_lag_ms, (time.monotonic() - packet_end) * 1000)
             acquisition_end = max(packet_end, acquisition_end) if acquisition_end is not None else packet_end
             if first_block:
                 acquisition_base = captured_at_start + timedelta(seconds=max(0, tick - capture_tick))
@@ -351,18 +397,21 @@ def capture_audio(
                 take = min(chunk_size - len(buffer), len(block) - offset)
                 piece = block[offset:offset + take]
                 if checkpoint is None:
-                    checkpoint = open_checkpoint()
-                checkpoint.append(piece)
+                    checkpoint = timed("checkpoint_open", open_checkpoint)
                 buffer.extend(piece)
                 offset += take
                 if len(buffer) == chunk_size:
-                    publish_fragment(bytes(buffer))
-                    checkpoint.complete()
+                    flush_checkpoint(final=True)
+                    timed("fragment_publish", publish_fragment, bytes(buffer))
+                    timed("checkpoint_complete", checkpoint.complete)
                     checkpoint = None
                     del buffer[:step_size]
                     if buffer:
-                        checkpoint = open_checkpoint()
-                        checkpoint.append(bytes(buffer))
+                        checkpoint = timed("checkpoint_open", open_checkpoint)
+                if checkpoint is not None:
+                    flush_checkpoint()
+
+            observe_timing("packet_processing", processing_started)
 
             if limit_bytes is not None and received_bytes >= limit_bytes:
                 break
@@ -374,20 +423,29 @@ def capture_audio(
         capture_finished.set()
         exit_code = stop_process()
         if unexpected_eof:
-            if exit_code == DISCONTINUITY_EXIT_CODE:
+            if exit_code in _DISCONTINUITY_CAUSES:
                 stream_fault = "MICROPHONE_DISCONTINUITY"
+                fault_detail = {"cause": _DISCONTINUITY_CAUSES[exit_code]}
+                if exit_code == PCM_QUEUE_FULL_EXIT_CODE:
+                    # Excluir el guardado del parcial tras el cierre del micrófono.
+                    fault_detail["max_pcm_lag_ms"] = round(max_pcm_lag_ms, 3)
+                    fault_detail["timings_ms"] = {
+                        stage: {"count": count, "avg": round(total / count, 3), "max": round(peak, 3)}
+                        for stage, (count, total, peak) in timings.items()
+                    }
             elif exit_code != 0 or (deadline is not None and seconds is None):
                 stream_fault = "MICROPHONE_CAPTURE_FAILED"
 
         # Guardar el último fragmento cuando contenga audio nuevo.
         if buffer and (sequence == 0 or len(buffer) > overlap_size):
+            flush_checkpoint(final=True)
             publish_fragment(bytes(buffer))
             if checkpoint is not None:
                 checkpoint.complete()
                 checkpoint = None
 
         if stream_fault or watchdog_fault:
-            raise MicrophoneCaptureError(stream_fault or watchdog_fault)
+            raise MicrophoneCaptureError(stream_fault or watchdog_fault, detail=fault_detail)
         if (runner is not None and deadline is not None and time.monotonic() >= deadline
                 and not getattr(runner, "local_end_reason", None)):
             runner.local_end_reason = "AUTHORIZATION_ENDED"
