@@ -1,4 +1,3 @@
-"""Asistente local de configuración y operación para Windows."""
 
 from hashlib import sha256
 from importlib.metadata import version

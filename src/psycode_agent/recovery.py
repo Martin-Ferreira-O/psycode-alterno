@@ -1,4 +1,3 @@
-"""Recuperación local sin autorización nueva ni tiempos inferidos del filesystem."""
 import hashlib
 import errno
 import io
@@ -44,7 +43,6 @@ def validate_identity(metadata, folder, sequence):
 
 
 def quarantine(folder, paths, code="LOCAL_STATE_INVALID", *, block=True):
-    """Conservar evidencia y marcar solo esta sesión como no finalizable."""
     folder = Path(folder)
     target = folder / "quarantine"
     private_directory(target)
@@ -63,7 +61,6 @@ def quarantine(folder, paths, code="LOCAL_STATE_INVALID", *, block=True):
 
 
 class CaptureCheckpoint:
-    """PCM aún no publicado; identidad previa a muestras y commit <= un segundo."""
     def __init__(self, folder, box, session_id, sequence, captured_at, *,
                  chunk_samples, overlap_samples, interval=1.0):
         self.folder = Path(folder)
@@ -78,7 +75,6 @@ class CaptureCheckpoint:
         }
         if self.state_path.exists() or self.pcm_path.exists():
             raise RuntimeError("CAPTURE_RECOVERY_REQUIRED")
-        # La identidad durable existe antes del primer byte PCM.
         atomic_write_json(self.state_path, self.state)
         self.stream = os.fdopen(open_private(self.pcm_path, os.O_CREAT | os.O_EXCL | os.O_RDWR), "w+b")
         self.digest = hashlib.sha256()
@@ -101,7 +97,6 @@ class CaptureCheckpoint:
 
     def complete(self):
         self.close()
-        # Si cae entre bajas, manifiesto publicado prevalece al recuperar.
         durable_unlink(self.state_path)
         durable_unlink(self.pcm_path)
 
@@ -134,7 +129,6 @@ def _recover_intent(folder, path):
         if any(saved.get(k) != metadata.get(k) for k in
                ("box", "session_id", "sequence", "captured_at", "checksum_sha256", "temporal")):
             raise ValueError("LOCAL_PUBLICATION_CONFLICT")
-        # Un WAV aceptado puede haber sido retirado tras el recibo durable.
         if wav.exists():
             _valid_wav(wav, metadata)
         elif saved.get("status") != "accepted":
@@ -145,7 +139,6 @@ def _recover_intent(folder, path):
                 _valid_wav(part, metadata)
             except (ValueError, FileNotFoundError, wave.Error, EOFError):
                 if (folder / f".{seq:06d}.checkpoint").exists():
-                    # El checkpoint original reconstruye la publicación aún no visible.
                     return 0
                 raise
             publish_file(part, wav)
@@ -166,7 +159,6 @@ def _recover_checkpoint(folder, path):
     pcm = folder / f".{seq:06d}.pcm"
     manifest = folder / f"{seq:06d}.json"
     if manifest.exists():
-        # Validar evidencia durable antes de retirar el único checkpoint original.
         existing = read_json(manifest)
         validate_identity(existing, folder, seq)
         if (any(existing.get(k) != state.get(k) for k in ("box", "session_id"))
@@ -199,7 +191,6 @@ def _recover_checkpoint(folder, path):
             or len(audio) > chunk * 2):
         raise ValueError("LOCAL_CHECKPOINT_PROFILE_INVALID")
     if seq and len(audio) <= overlap * 2:
-        # Solo solapamiento; no hay audio nuevo para publicar.
         durable_unlink(path)
         durable_unlink(pcm)
         return 0, 0
@@ -257,7 +248,6 @@ def _recover_manifest_part(folder, part):
 
 
 def recover_session(folder):
-    """Reconciliar exclusivamente bytes e identidades locales previamente guardados."""
     folder = Path(folder)
     result = {"recovered": 0, "quarantined": 0, "busy": 0, "recovered_samples": 0}
     if folder.is_symlink():
@@ -266,7 +256,6 @@ def recover_session(folder):
         return result
     try:
         with session_lock(folder):
-            # Un .part de estado completo es recuperable sin fechas del filesystem.
             for part in sorted(folder.glob("*.intent.part")) + sorted(folder.glob(".*.checkpoint.part")):
                 target = part.with_name(part.name[:-5])
                 try:
@@ -274,7 +263,6 @@ def recover_session(folder):
                     if not target.exists():
                         durable_replace(part, target)
                     elif target.suffix == ".checkpoint":
-                        # El estado previo durable es suficiente; no promover bytes sin commit.
                         durable_unlink(part)
                 except (ValueError, OSError, TypeError) as exc:
                     preserve_on_storage_failure(exc)
@@ -316,7 +304,6 @@ def recover_session(folder):
                         preserve_on_storage_failure(exc)
                         quarantine(folder, [pcm], "LOCAL_CHECKPOINT_ORPHAN")
                         result["quarantined"] += 1
-            # Archivos históricos sin identidad original no se asignan usando mtime.
             for wav in folder.glob("*.wav"):
                 if not wav.with_suffix(".json").exists():
                     quarantine(folder, [wav], "LOCAL_MANIFEST_MISSING")

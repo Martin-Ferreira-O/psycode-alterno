@@ -1,4 +1,3 @@
-"""Perfil Smile recibido por el canal HTTPS autenticado del agente."""
 from dataclasses import dataclass
 import re
 from urllib.parse import urlsplit

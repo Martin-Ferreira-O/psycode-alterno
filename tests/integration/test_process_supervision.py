@@ -1,4 +1,3 @@
-"""Supervisión real de subprocesos sintéticos, sin OBS ni conectividad externa."""
 import json
 from pathlib import Path
 import sys

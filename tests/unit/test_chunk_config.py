@@ -1,4 +1,3 @@
-"""Configuración operativa local; no requiere OBS ni proveedores."""
 import pytest
 
 from psycode_agent.config import AgentConfig
@@ -140,8 +139,6 @@ def test_local_file_edit_is_detected_without_resetting_unchanged_remote_values(t
     stage_configuration(cfg,dict(config_id=str(uuid4()),version=1,base_local_revision=0,
         desired_config={'heartbeat_interval': 15}))
     apply_configuration(cfg,lambda updated:None)
-    # Saving an unrelated preference (microphone, Smile) must preserve the
-    # remotely applied profile rather than restore defaults from the file.
     note_local_configuration(cfg,force=True)
     restored=restore_configuration(cfg)
     assert restored.heartbeat_interval==15 and restored.chunk_duration==60 and restored.chunk_overlap==1

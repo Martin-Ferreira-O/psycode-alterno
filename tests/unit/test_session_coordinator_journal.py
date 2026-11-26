@@ -74,7 +74,6 @@ class SessionCoordinatorJournalTests(unittest.TestCase):
         self.assertEqual(saved["state"], "executed")
         self.assertIsNotNone(saved["occurred_at"])
 
-        # Simula reconstruir el almacenamiento.
         restarted = CommandJournal(
             self.temp.name,
             "box-5",
@@ -86,7 +85,6 @@ class SessionCoordinatorJournalTests(unittest.TestCase):
             recovered["occurred_at"],
             saved["occurred_at"],
         )
-
 
 
 if __name__ == "__main__":

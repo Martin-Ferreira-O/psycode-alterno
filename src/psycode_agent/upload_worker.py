@@ -1,4 +1,3 @@
-"""Subidor independiente de la duración y el cierre de la captura."""
 import random
 import threading
 import time
@@ -65,7 +64,6 @@ class UploadWorker:
             except OSError:
                 self._end_storage_failed = True
             except Exception:
-                # El fin se reenvía con los mismos datos; otras sesiones siguen avanzando.
                 continue
 
     def _run(self):
@@ -112,19 +110,16 @@ class UploadWorker:
                     except Exception:
                         pass
                 except Exception:
-                    # Los eventos mantienen su outbox; su envío no gobierna el audio.
                     pass
             if finishing_this_pass:
                 return
             if transient:
                 self._consecutive_failures += 1
-                # El jitter completo queda acotado, incluida su última espera.
                 ceiling = min(60.0, self.interval_seconds * 2 ** min(self._consecutive_failures, 16))
                 delay = random.uniform(ceiling / 2, ceiling)
             else:
                 self._consecutive_failures = 0
                 delay = self.interval_seconds
-            # Un archivo nuevo no elimina el backoff de una red caída.
             if transient:
                 deadline = time.monotonic() + delay
                 while not self._stop_event.is_set() and not self._finish_requested.is_set():
@@ -138,7 +133,6 @@ class UploadWorker:
                 self._wake_event.clear()
 
     def finish(self, timeout: float = 20.0) -> bool:
-        """Solicita una pasada final; los pendientes conservan su identidad."""
         self._finish_requested.set()
         self._wake_event.set()
         if self._thread is None:

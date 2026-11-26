@@ -176,7 +176,6 @@ def test_invalid_negotiated_profile_is_rejected_before_upload(duration):
 def test_profile_cannot_change_during_demo():
     identity = {"test_id": "synthetic", "box": "box-3", "scenario": "neutral", "samples": 30 * 16000,
                 "fragment_profile_version": 1, "audio_chunk_duration": 20}
-    # Both profiles produce two fragments: count alone cannot detect the change.
     data = {**identity, "audio_chunk_duration": 21, "started_at": "2026-11-11T00:00:00Z", "state": "receiving",
             "accepted": 0, "analyzed": 0, "indeterminate": 0, "expected": 2, "alerts": []}
     with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"success": True, "data": data}))) as client:

@@ -1,4 +1,3 @@
-"""Los uploads recuperados también necesitan un inicio confirmado durable."""
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -20,7 +19,6 @@ def test_recovery_upload_requires_confirmed_start_for_its_own_session(tmp_path, 
     journal = CommandJournal(tmp_path, config.box_id)
     session = uuid4()
     command = Command(uuid4(), session, config.box_id, "inicio", now, now + timedelta(minutes=1))
-    # Un inicio de otra sesión no habilita este WAV.
     other = Command(uuid4(), uuid4(), config.box_id, "inicio", now, now + timedelta(minutes=1))
     journal.prepare(other)
     journal.mark_executed(other, now)

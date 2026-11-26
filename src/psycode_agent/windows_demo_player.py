@@ -1,4 +1,3 @@
-"""Controles del reproductor de audio de prueba del asistente Windows."""
 
 from queue import Empty, Queue
 from threading import Event, Thread

@@ -1,4 +1,3 @@
-"""Cola persistente: cada sesión conserva su orden sin bloquear las demás."""
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -18,7 +17,6 @@ def _audio_v2_ready_at(metadata: dict) -> datetime:
         sample_rate = temporal["sample_rate"]
         if captured_at.utcoffset() is None or samples <= 0 or sample_rate <= 0:
             raise ValueError
-        # Margen breve antes de que el servidor evalúe el fin del intervalo.
         return captured_at + timedelta(seconds=samples / sample_rate, milliseconds=200)
     except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise FragmentStoreError("Intervalo de audio v2 inválido") from exc
@@ -34,7 +32,6 @@ class UploadQueue:
         self.network_attempted = False
 
     def process_pending(self) -> int:
-        # También protege al subidor global frente al de una captura.
         if not isinstance(self.store, FragmentStore):
             return self._process_pending()
         fd = open_private(self.store.root / "upload.lock", os.O_CREAT | os.O_RDWR)
@@ -81,10 +78,8 @@ class UploadQueue:
 
             try:
                 if _audio_v2_ready_at(metadata) > datetime.now(timezone.utc):
-                    # Reconsiderar en la próxima pasada sin bloquear otras sesiones.
                     blocked_sessions.add(session_id)
                     continue
-                # MAX_RETRIES limita una solicitud, nunca la vida de un pendiente.
                 self.store.record_attempt(metadata_path)
                 self.network_attempted = True
                 receipt = self.client.upload_fragment(
@@ -105,7 +100,6 @@ class UploadQueue:
                     self.intervention_sessions.add(session_id)
                 continue
             except FragmentStoreError:
-                # Un intervalo o recibo inválido conserva bytes y aísla la sesión.
                 updated = self.store._read_metadata(metadata_path)
                 updated["operational_status"] = "intervention"
                 self.store._write_metadata(metadata_path, updated)

@@ -1,4 +1,3 @@
-"""Caídas abruptas de procesos con audio sintético y estado local real."""
 import hashlib
 import json
 import os
@@ -64,7 +63,6 @@ a.save_fragment(folder,'box-3',UUID(sys.argv[3]),0,b'\\x01\\x00'*16000,datetime(
     assert recover_session(folder)["recovered"] == 0
 
 
-# Cortes antes/después del commit, al inicio y alrededor de dos publicaciones.
 @pytest.mark.parametrize("sequence,seconds,after_commit", [
     (0, 1, False), (0, 5, False), (0, 10, False), (0, 10, True),
     (1, 2, False), (1, 9, True), (1, 10, False), (2, 2, False),
@@ -119,7 +117,6 @@ a.capture_audio(config,None,sid,datetime(2026,1,2,3,4,5,123456,tzinfo=timezone.u
     end = max((m["temporal"]["session_end_sample"] for m in manifests), default=0)
     lost_samples = produced - end
     assert 0 <= lost_samples <= 2 * 16000, {"produced_samples": produced, "lost_samples": lost_samples}
-    # Cada muestra conservada mantiene su offset original; no renumerar audio.
     for metadata in manifests:
         with wave.open(str(folder / metadata["filename"]), "rb") as wav:
             import struct
@@ -215,7 +212,6 @@ def test_damaged_wav_is_quarantined_without_blocking_other_sessions(tmp_path, da
         save_fragment(tmp_path / str(sid), "box-3", sid, 0, b"\0\0" * 16000, datetime.now(timezone.utc))
     wav = tmp_path / str(first) / "000000.wav"
     wav.write_bytes(damage)
-    # Incluso si coincide el hash, la estructura WAV debe verificarse.
     path = wav.with_suffix(".json")
     metadata = json.loads(path.read_text())
     metadata["checksum_sha256"] = hashlib.sha256(damage).hexdigest()
@@ -242,7 +238,6 @@ def test_disk_full_during_receipt_persistence_preserves_pending_bytes(tmp_path, 
     assert wav.read_bytes() == original
     assert (folder / "000000.json").read_bytes() == original_manifest
     monkeypatch.undo()
-    # Si el temporal completo sobrevivió, su recibo idéntico se recupera.
     assert recover_session(folder)["quarantined"] == 0
     assert FragmentStore(tmp_path).pending() == []
     assert not wav.exists()

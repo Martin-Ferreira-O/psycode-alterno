@@ -1,4 +1,3 @@
-"""Prueba solicitada por Gestión de PCs; no descarga ni publica agendas."""
 
 import os
 import re
@@ -28,7 +27,7 @@ class SmileCheckWorker:
             timeout=min(10, self.config.http_timeout),
         )
         if response.status_code in {403, 409} and data["action"] == "finish":
-            return None  # Solicitud vencida, sustituida o sin alcance vigente.
+            return None
         response.raise_for_status()
         result = response.json()["data"]
         if data["action"] == "finish" and (
@@ -59,7 +58,6 @@ class SmileCheckWorker:
         if self.result is not None:
             self._request(self.result)
             self.result = None
-        # El login de prueba no debe intercalarse con una recolección en curso.
         lock = self.collector.check_lock if self.collector else None
         if lock is not None and not lock.acquire(blocking=False):
             return
@@ -85,5 +83,5 @@ class SmileCheckWorker:
             try:
                 self.step()
             except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError):
-                pass  # Nunca escribir respuestas, configuración ni datos de Smile.
+                pass
             self.stop.wait(10)

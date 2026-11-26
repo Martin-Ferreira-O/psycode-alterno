@@ -1,4 +1,3 @@
-"""Fin físico local independiente de las confirmaciones y los envíos."""
 import json
 import threading
 from datetime import datetime

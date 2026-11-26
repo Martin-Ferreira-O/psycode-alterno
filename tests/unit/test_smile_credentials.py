@@ -1,4 +1,3 @@
-"""Aprovisionamiento sintético y límites del almacén privado de Smile."""
 import json
 import os
 from types import SimpleNamespace
@@ -34,7 +33,7 @@ def setup(tmp_path, monkeypatch):
 def test_remote_credentials_persist_with_scope_and_private_permissions(setup, monkeypatch):
     vault.sync_credentials(setup, PROFILE)
     path, protected = vault._location()
-    assert not protected  # Este caso se ejecuta en POSIX.
+    assert not protected
     assert path.stat().st_mode & 0o777 == 0o600
     assert vault.load_credentials(setup, PROFILE) == (DATA["username"], DATA["password"])
     previous = path.stat().st_mtime_ns
@@ -53,7 +52,6 @@ def test_remote_credentials_persist_with_scope_and_private_permissions(setup, mo
 def test_windows_store_is_dpapi_and_never_reads_legacy_plaintext(setup, monkeypatch, tmp_path):
     monkeypatch.setenv("PSYCODE_ENV_FILE", str(tmp_path / "agent.dpapi"))
     (tmp_path / ".env").write_text("USUARIO=legacy\nPASSWORD=legacy-secret\n")
-    # Verifica la integración con DPAPI sin afirmar ejecución nativa de Windows.
     def crypto(data, *, encrypt):
         return b"encrypted:" + data.hex().encode() if encrypt else bytes.fromhex(data.removeprefix(b"encrypted:").decode())
     monkeypatch.setattr("psycode_agent.settings_file._dpapi", crypto)

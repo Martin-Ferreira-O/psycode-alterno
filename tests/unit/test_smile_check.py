@@ -68,7 +68,7 @@ def test_check_does_not_contact_smile_without_matching_builtin_profile(monkeypat
     monkeypatch.setattr("psycode_agent.smile_check.subprocess.run", lambda *args, **kw: pytest.fail("Smile consultado"))
     with collector.check_lock:
         worker.step()
-    assert not requests  # Espera si hay una recolección normal en curso.
+    assert not requests
     worker.step()
     assert requests[-1]["result"] == result
 

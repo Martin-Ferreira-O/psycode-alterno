@@ -1,4 +1,3 @@
-"""Consulta y descarga del instalador publicado en Psycode."""
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -116,7 +115,7 @@ def _record_update(config, operation, version, code, *, request_id=None, http_st
     try:
         atomic_write_json(config.parent / f"update-{operation}.json", diagnostic)
     except OSError:
-        pass  # Un fallo del diagnóstico no impide mostrar el error original.
+        pass
 
 
 def update_diagnostic_lines(config):
@@ -201,7 +200,7 @@ def _prepare_download(directory):
             if time() - previous.stat().st_mtime > 86400:
                 previous.unlink()
         except OSError:
-            pass  # Un instalador abierto puede conservar su archivo hasta otro intento.
+            pass
 
 
 def download_update(config, update, client):

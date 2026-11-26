@@ -1,4 +1,3 @@
-"""Selección de micrófono por box en la instalación de Windows."""
 
 import sqlite3
 from contextlib import closing

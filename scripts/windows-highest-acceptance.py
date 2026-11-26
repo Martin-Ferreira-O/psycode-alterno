@@ -1,4 +1,3 @@
-"""Verificación de la tarea de Windows en un runner desechable."""
 
 import json
 from pathlib import Path

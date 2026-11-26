@@ -32,7 +32,6 @@ class CommandJournalTests(unittest.TestCase):
     def test_recupera_orden_tras_reinicio(self):
         self.journal.prepare(self.command)
 
-        # Simula crear el agente nuevamente.
         restarted = CommandJournal(self.root, "box-5")
 
         recovered = restarted.get(self.command.command_id)

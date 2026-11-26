@@ -1,4 +1,3 @@
-"""Identificadores de salas, compatibles con los boxes del despliegue inicial."""
 import re
 
 

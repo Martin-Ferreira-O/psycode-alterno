@@ -15,12 +15,10 @@ from .upload_worker import UploadWorker
 
 
 class CaptureRunner:
-    """Coordina captura continua y envío HTTP."""
 
     def __init__(self, config: AgentConfig):
         self.config = config
 
-        # Debe coincidir con la ruta de audio_chunker.py.
         self.fragments_root = (
             state_root(config) / "fragments"
         )
@@ -50,9 +48,7 @@ class CaptureRunner:
         captured_at_start: datetime,
         seconds: int | None = None,
     ) -> Path:
-        """Captura audio y envía fragmentos en paralelo."""
 
-        # El audio puede empezar antes del ACK; uploads esperan confirmación.
         if not getattr(self.config, "autonomous", False):
             self.authorization_confirmed.set()
         self.worker.start()
@@ -73,7 +69,6 @@ class CaptureRunner:
         finally:
             self.capture_finished.set()
             if getattr(self.config, "autonomous", False):
-                # El subidor global conserva los pendientes; cerrar captura no espera HTTPS.
                 self.worker.stop(timeout=0)
             else:
                 self.worker.finish(timeout=20)
@@ -81,7 +76,6 @@ class CaptureRunner:
         return output
 
     def diagnostics(self):
-        """Estado local observado sin consultar al backend."""
         monitor = getattr(self, "pcm_progress", None)
         progress = monitor.snapshot() if monitor is not None else None
 
@@ -102,7 +96,6 @@ class CaptureRunner:
         }
 
     def stop(self):
-        """Solicita detener la captura."""
 
         with self._stop_lock:
             if self.cut_at is None:

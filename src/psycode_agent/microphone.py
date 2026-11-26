@@ -1,4 +1,3 @@
-"""Descubrimiento de entradas y proceso aislado que posee el micrófono."""
 import ctypes
 import json
 import math
@@ -30,7 +29,6 @@ PCM_QUEUE_FULL_EXIT_CODE = 5
 
 def _wasapi_endpoint_id(audio, index):
     try:
-        # Usar la misma DLL que inicializó sounddevice para resolver su índice.
         get_device = ctypes.CDLL(audio._libname).PaWasapi_GetIMMDevice
     except (AttributeError, OSError):
         return ""
@@ -40,8 +38,6 @@ def _wasapi_endpoint_id(audio, index):
     if get_device(index, ctypes.byref(device)) != 0 or not device:
         return ""
 
-    # PortAudio conserva la propiedad de IMMDevice. GetId es el método 5
-    # de su tabla COM y devuelve una cadena que el llamador debe liberar.
     methods = ctypes.cast(device, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
     get_id = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(methods[5])
     value = ctypes.c_void_p()
@@ -65,8 +61,6 @@ def _devices(audio, *, include_endpoint_ids=False):
         if device["max_input_channels"] < 1:
             continue
         if sys.platform == "win32":
-            # Las versiones de PortAudio que enumeran loopback identifican esas
-            # salidas con este sufijo. La DLL 19.7 incluida enumera solo entradas reales.
             if api["name"] != "Windows WASAPI" or device["name"].endswith(" [Loopback]"):
                 continue
         item = {"index": index, "name": device["name"], "api": api["name"],
@@ -122,7 +116,6 @@ def _process_options():
 
 
 def microphone_status(name="", *, endpoint_id=""):
-    """Enumerar dispositivos en un proceso nuevo sin abrir un stream de captura."""
     try:
         request = {"name": name, "endpoint_id": endpoint_id}
         result = subprocess.run([*_worker_command(), "--devices"], input=json.dumps(request).encode() + b"\n",
@@ -140,7 +133,6 @@ def _microphone_lock(root):
 
 
 def wait_until_idle(root):
-    """Esperar la liberación del dispositivo si acaba de morir el proceso padre."""
     limit = time.monotonic() + CLOSE_TIMEOUT + 1
     while True:
         try:
@@ -172,7 +164,6 @@ def open_worker(config, root, command_id, session_id, deadline, *, clock=None):
 
 
 def close_worker(child):
-    """Cerrar el canal de vida y cortar incluso si el controlador de audio no responde."""
     try:
         child.stdin.close()
     except OSError:
@@ -223,7 +214,6 @@ def _stream_pcm(request, source, output):
 
     def watch_parent():
         try:
-            # No dejar un lector con el bloqueo del buffer de Python durante la salida.
             os.read(source.fileno(), 1)
         finally:
             stop_and_enforce()
@@ -254,7 +244,6 @@ def _stream_pcm(request, source, output):
                     fault_code = INPUT_OVERFLOW_EXIT_CODE if status.input_overflow else INPUT_UNDERFLOW_EXIT_CODE
                     fault.set()
                     raise audio.CallbackAbort
-                # El reloj ADC comparte origen con currentTime, no con el reloj de pared.
                 age = times.currentTime - times.inputBufferAdcTime
                 if not 0 < age <= 2:
                     age = frames / SAMPLE_RATE
@@ -301,7 +290,6 @@ def _stdio(index, mode):
     stream = sys.stdin if index == 0 else sys.stdout
     if stream is not None:
         return stream.buffer
-    # El ejecutable windowed no crea sys.std*, incluso con pipes heredados.
     import ctypes
     import msvcrt
     from ctypes import wintypes

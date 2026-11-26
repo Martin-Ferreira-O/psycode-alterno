@@ -1,4 +1,3 @@
-"""Mover fragmentos históricos explícitos conservando bytes y manifiestos; sin sobreescribir."""
 import argparse
 import hashlib
 import shutil

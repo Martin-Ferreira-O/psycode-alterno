@@ -55,7 +55,6 @@ class StopJournalTests(unittest.TestCase):
 
             coordinator.handle_command(stop)
 
-            # La detencion debe persistir su secuencia final.
             restarted = CommandJournal(directory, "box-5")
             saved = restarted.get(stop.command_id)
 

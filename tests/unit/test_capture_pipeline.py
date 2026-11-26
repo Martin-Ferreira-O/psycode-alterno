@@ -69,7 +69,6 @@ class CapturePipelineTests(unittest.TestCase):
         return json.loads(path.read_text(encoding="utf-8"))
 
     def test_recuperar_pipeline_tras_fallo(self):
-        """Conserva pendientes y reanuda tras un reinicio."""
 
         enviados = []
 
@@ -102,7 +101,6 @@ class CapturePipelineTests(unittest.TestCase):
         self.assertEqual(queue.process_pending(), 1)
         self.assertTrue(queue.transient_failure)
 
-        # Fragmento 0 aceptado: WAV eliminado.
         self.assertFalse(
             (self.folder / "000000.wav").exists()
         )
@@ -111,7 +109,6 @@ class CapturePipelineTests(unittest.TestCase):
             "accepted",
         )
 
-        # Fragmento 1 fallido: WAV conservado.
         self.assertTrue(
             (self.folder / "000001.wav").exists()
         )
@@ -120,7 +117,6 @@ class CapturePipelineTests(unittest.TestCase):
             "pending",
         )
 
-        # Simular reinicio del agente.
         recovered_store = FragmentStore(self.root)
         pending = recovered_store.pending()
 
@@ -156,7 +152,6 @@ class CapturePipelineTests(unittest.TestCase):
 
         self.assertEqual(uploaded, 1)
 
-        # Ambos fragmentos confirmados.
         self.assertEqual(recovered_store.pending(), [])
 
         for sequence in range(2):
@@ -168,8 +163,6 @@ class CapturePipelineTests(unittest.TestCase):
                 "accepted",
             )
 
-        # Secuencia 0 enviada una vez;
-        # secuencia 1 reintentada con timestamp idéntico.
         self.assertEqual(
             [sequence for sequence, _ in enviados],
             [0, 1, 1],

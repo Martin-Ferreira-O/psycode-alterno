@@ -15,17 +15,13 @@ from psycode_agent.config import AgentConfig
 
 
 class BackendClientTests(unittest.TestCase):
-    """Pruebas del cliente HTTP del agente SCRUM-72."""
 
     def setUp(self):
         self.session_id = "11111111-1111-4111-8111-111111111111"
         self.captured_at = "2026-10-24T15:00:10Z"
 
-        # Configuración simulada. No utiliza credenciales reales.
         self.config = AgentConfig(
             box_id="box-5",
-
-
 
 
             chunk_duration=10,
@@ -42,7 +38,6 @@ class BackendClientTests(unittest.TestCase):
 
         self.path = Path(self.temp_dir.name) / "fragmento.wav"
 
-        # Generar WAV sintético: PCM 16-bit, mono, 16 kHz.
         with wave.open(str(self.path), "wb") as wav:
             wav.setnchannels(1)
             wav.setsampwidth(2)
@@ -59,7 +54,6 @@ class BackendClientTests(unittest.TestCase):
         self.client = BackendClient(self.config)
 
     def crear_respuesta(self, status_code=201):
-        """Construir una confirmación válida de SCRUM-73."""
 
         response = Mock()
         response.status_code = status_code
@@ -81,7 +75,6 @@ class BackendClientTests(unittest.TestCase):
         return response
 
     def enviar_fragmento(self):
-        """Enviar el fragmento usando los datos de prueba."""
 
         return self.client.upload_fragment(
             file_path=self.path,
@@ -93,7 +86,6 @@ class BackendClientTests(unittest.TestCase):
         )
 
     def comprobar_archivo_intacto(self):
-        """Comprobar que el cliente no alteró ni eliminó el WAV."""
 
         self.assertTrue(self.path.exists())
         self.assertEqual(
@@ -102,7 +94,6 @@ class BackendClientTests(unittest.TestCase):
         )
 
     def comprobar_metadatos_reintento(self, mock_post):
-        """Comprobar que ambos intentos conservan su identidad."""
 
         self.assertEqual(mock_post.call_count, 2)
 
@@ -178,7 +169,6 @@ class BackendClientTests(unittest.TestCase):
             self.assertIsNone(client.session_fragment_counts("wrong-session"))
             get.assert_not_called()
         self.comprobar_archivo_intacto()
-
 
 
     def test_timeout_then_200(self):

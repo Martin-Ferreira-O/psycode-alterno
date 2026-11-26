@@ -17,8 +17,6 @@ class StartAcknowledgementRecoveryTests(unittest.TestCase):
         runner = Mock()
         runner.store.last_sequence.return_value = -1
 
-        # Primer intento: se pierde la respuesta.
-        # Segundo intento: confirmacion exitosa.
         control.acknowledge.side_effect = [
             TimeoutError("Respuesta perdida"),
             SimpleNamespace(state="activa"),
@@ -43,14 +41,11 @@ class StartAcknowledgementRecoveryTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             coordinator.handle_command(command)
 
-        # La misma orden vuelve a entregarse.
         coordinator.handle_command(command)
 
-        # No debe volver a ejecutar fisicamente el inicio.
         coordinator.thread.join(timeout=1)
         runner.run.assert_called_once()
 
-        # Ambos intentos deben conservar el mismo instante real.
         calls = control.acknowledge.call_args_list
         self.assertEqual(len(calls), 2)
         self.assertEqual(

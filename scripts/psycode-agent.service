@@ -1,4 +1,3 @@
-# Ejemplo POSIX: requiere que el micrófono esté accesible bajo esta cuenta.
 [Unit]
 Description=Psycode room agent
 After=network-online.target

@@ -1,4 +1,3 @@
-"""Fallos de red, cierres y sesiones siguientes con audio sintético."""
 import json
 import threading
 from dataclasses import replace

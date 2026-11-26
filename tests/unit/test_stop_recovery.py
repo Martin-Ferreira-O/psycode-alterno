@@ -71,10 +71,8 @@ class StopRecoveryTests(unittest.TestCase):
         )
 
 
-
     def test_no_confirma_si_el_micrófono_sigue_activo(self):
         self.mark_executed()
-
 
 
         coordinator = self.make_coordinator()
@@ -107,7 +105,6 @@ class StopRecoveryTests(unittest.TestCase):
             "executed",
         )
 
-        # Reintentar con un coordinador nuevo.
         self.control.acknowledge.side_effect = None
 
         restarted = self.make_coordinator()
@@ -145,7 +142,6 @@ class StopRecoveryTests(unittest.TestCase):
 
         self.assertEqual(result, -1)
         self.control.acknowledge.assert_not_called()
-
 
 
 if __name__ == "__main__":

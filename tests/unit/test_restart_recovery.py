@@ -14,7 +14,6 @@ from psycode_agent.upload_queue import UploadQueue
 
 
 class FakeBackendClient:
-    """Simula fallo o aceptación del backend."""
 
     def __init__(self, fail=False):
         self.config = SimpleNamespace(box_id="box-5")
@@ -57,7 +56,6 @@ class FakeBackendClient:
 class RestartRecoveryTests(unittest.TestCase):
 
     def test_reenvio_tras_reinicio(self):
-        """Recupera y envía el mismo WAV tras un fallo."""
 
         session_id = uuid4()
         captured_at = datetime.now(timezone.utc) - timedelta(minutes=1)
@@ -66,7 +64,6 @@ class RestartRecoveryTests(unittest.TestCase):
             root = Path(temp)
             folder = root / str(session_id)
 
-            # Generar un WAV sintético.
             metadata = save_fragment(
                 folder=folder,
                 box="box-5",
@@ -81,7 +78,6 @@ class RestartRecoveryTests(unittest.TestCase):
             wav_path = folder / "000000.wav"
             original_bytes = wav_path.read_bytes()
 
-            # Primer intento: falla el backend.
             store = FragmentStore(root)
             failing_client = FakeBackendClient(fail=True)
 
@@ -96,7 +92,6 @@ class RestartRecoveryTests(unittest.TestCase):
                 original_bytes,
             )
 
-            # Simular reinicio: crear nuevos objetos.
             recovered_store = FragmentStore(root)
             recovered_client = FakeBackendClient(
                 fail=False
@@ -107,7 +102,6 @@ class RestartRecoveryTests(unittest.TestCase):
                 recovered_client,
             )
 
-            # Recuperar el fragmento pendiente.
             pending = recovered_store.pending()
 
             self.assertEqual(len(pending), 1)
@@ -131,18 +125,15 @@ class RestartRecoveryTests(unittest.TestCase):
                 metadata["checksum_sha256"],
             )
 
-            # Segundo intento: el backend acepta.
             uploaded = recovered_queue.process_pending()
 
             self.assertEqual(uploaded, 1)
 
-            # Ambos intentos usaron la misma identidad.
             self.assertEqual(
                 failing_client.received,
                 recovered_client.received,
             )
 
-            # La confirmación permite eliminar el WAV.
             self.assertFalse(wav_path.exists())
             self.assertEqual(
                 recovered_store.pending(),

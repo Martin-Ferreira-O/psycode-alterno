@@ -1,4 +1,3 @@
-"""Instalación recuperable: guardar la credencial antes de activar su reemplazo."""
 import getpass
 from io import StringIO
 import json
@@ -138,7 +137,6 @@ def _resume(target, intent, candidate):
             saved.update({'agent_id': agent_id, 'box': box})
             write_private_text(intent, json.dumps(saved), protected=protected)
         token = saved['api_key']
-        # Publicar primero la configuración candidata con bytes y permisos durables.
         updates = {'BOX_ID': saved['box'], 'PSYCODE_INTERNAL_BASE_URL': saved['server'], 'PSYCODE_AGENT_TOKEN': token,
                    'PSYCODE_WEBSOCKET_URL': saved['server'].replace('https://', 'wss://', 1) + '/ws/v1/agents'}
         if saved.get('validate_settings') or saved.get('automatic_audio'):

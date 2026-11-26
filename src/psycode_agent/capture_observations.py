@@ -1,4 +1,3 @@
-"""Diagnóstico local de la captura para el asistente y la CLI."""
 
 import json
 from datetime import datetime, timezone

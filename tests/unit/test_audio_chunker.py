@@ -34,7 +34,6 @@ class AudioChunkerTests(unittest.TestCase):
             tzinfo=timezone.utc,
         )
 
-        # Audio sintético: 10 segundos de silencio PCM.
         self.audio = b"\x00\x00" * (16000 * 10)
 
     def guardar(self, sequence, captured_at):
@@ -48,7 +47,6 @@ class AudioChunkerTests(unittest.TestCase):
         )
 
     def test_generar_wav_y_metadata(self):
-        """Genera WAV válido y manifiesto completo."""
 
         metadata = self.guardar(0, self.start_time)
 
@@ -91,11 +89,9 @@ class AudioChunkerTests(unittest.TestCase):
         self.assertEqual(saved_metadata, metadata)
 
     def test_fragmentos_compatibles_con_store(self):
-        """FragmentStore reconoce los WAV generados."""
 
         self.guardar(0, self.start_time)
 
-        # fragmentos de 10 s con 1 s de solapamiento.
         self.guardar(
             1,
             self.start_time + timedelta(seconds=9),
@@ -117,7 +113,6 @@ class AudioChunkerTests(unittest.TestCase):
         )
 
     def test_rechazar_timestamp_sin_zona_horaria(self):
-        """No permite timestamps sin zona horaria."""
 
         naive_time = datetime(2026, 10, 24, 15, 0, 0)
 

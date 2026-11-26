@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""Smile: sesión HTTP, consulta de boxes y exportación JSON o XLSX.
-
-No modifica citas ni envía datos a Psycode. Ver docs/SMILE-ORIGEN.md.
-"""
 from __future__ import annotations
 
 import argparse
@@ -24,7 +20,6 @@ BOX_IDS = {3: "8", 4: "9", 5: "10", 6: "11", 7: "12"}
 
 
 def parse_rows(data: bytes, box_id: str, box: int | None = None) -> list[dict]:
-    """Conserva las comprobaciones y ocho campos del extractor JavaScript previo."""
     doc = Document(data).root
     forms = doc.find_all('form', id='buscar')
     if len(forms) != 1:
@@ -40,7 +35,7 @@ def parse_rows(data: bytes, box_id: str, box: int | None = None) -> list[dict]:
         raise ScraperError('La sala de la respuesta no coincide con la solicitada.')
     tables = doc.find_all(id='citas')
     if not tables:
-        return []  # Smile omite la tabla cuando no hay citas.
+        return []
     if len(tables) != 1:
         raise ScraperError('La respuesta contiene tablas de citas duplicadas.')
     table = tables[0]
@@ -138,7 +133,6 @@ def arguments() -> argparse.Namespace:
     parser.add_argument('--boxes', type=int, nargs='+', help='Números de salas físicas descubiertas en Smile')
     parser.add_argument('--catalogo', action='store_true', help='Consultar solo las salas físicas de Smile')
     parser.add_argument('--room-map', type=Path, help='Correspondencia de salas autorizada por el servidor')
-    # Compatibilidad con invocaciones anteriores; ya no se abre un navegador.
     parser.add_argument('--headless', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--ca-file', type=Path, help='CA institucional PEM para verificar HTTPS')
     parser.add_argument('--sin-tls', '--sin-verificar-tls', action='store_true',
@@ -223,7 +217,6 @@ def write_output(target, raw):
 
 
 def main() -> int:
-    # Facilita logs UTF-8 tanto en PowerShell como en tareas programadas.
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, 'reconfigure'):
             stream.reconfigure(encoding='utf-8')
@@ -232,7 +225,6 @@ def main() -> int:
         if args.env_file is not None:
             from dotenv import load_dotenv
 
-            # No interpolar ${...}: una contraseña puede contener esos caracteres.
             load_dotenv(args.env_file, override=False, interpolate=False)
         if args.fecha:
             first = iso_date(args.fecha)

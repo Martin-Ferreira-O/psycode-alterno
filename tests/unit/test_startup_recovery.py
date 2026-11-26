@@ -126,6 +126,5 @@ class StartupRecoveryTests(unittest.TestCase):
         self.assertTrue((self.journal.root / "quarantine" / corrupted.name).exists())
 
 
-
 if __name__ == "__main__":
     unittest.main()

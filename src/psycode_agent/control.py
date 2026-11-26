@@ -1,4 +1,3 @@
-"""Cliente WS con lector independiente, cola acotada y ACK durable."""
 from importlib.metadata import version
 import json
 import asyncio
@@ -39,7 +38,7 @@ class ControlUnavailable(ConnectionError):
 
 
 class AckRejected(ControlRejected):
-    """El servidor rechazó una orden; las otras siguen siendo utilizables."""
+    pass
 
 
 @dataclass(frozen=True)
@@ -200,8 +199,6 @@ class WebSocketControl:
             if not ca_file:
                 ca_file = os.environ.get("SSL_CERT_FILE") or certifi.where()
                 ca_path = os.environ.get("SSL_CERT_DIR") or None
-            # Un cafile explícito evita importar intermediarios vencidos de CA/ROOT
-            # de Windows. CONTROL_CA_FILE conserva su bundle privado exclusivo.
             return ssl.create_default_context(cafile=ca_file, capath=ca_path)
         except (OSError, ValueError) as exc:
             raise ControlUnavailable("CONTROL_CA_INVALID") from exc
@@ -247,8 +244,6 @@ class WebSocketControl:
         skew = abs((server_time - datetime.now(timezone.utc)).total_seconds() + rtt / 2)
         if skew > self.config.max_clock_skew + rtt / 2:
             raise ControlRejected("CLOCK_SKEW")
-        # ready se fechó entre ambos ticks. Usar el extremo inferior para
-        # las marcas UTC y el superior para calcular el fin de autorización.
         ctx.clock = ControlClock(server_time, after, rtt)
         asyncio.create_task(self._receive(ctx))
 
@@ -290,7 +285,7 @@ class WebSocketControl:
             commands = ctx.commands if ctx is not None else self._commands
             if len(commands) >= 64 and command.command_id not in commands:
                 if command.kind == "inicio":
-                    return  # El servidor reentrega; los cortes tienen prioridad.
+                    return
                 start = next((key for key, item in commands.items() if item.kind == "inicio"), None)
                 if start is not None:
                     commands.pop(start)
@@ -412,8 +407,6 @@ class WebSocketControl:
         return report is not None and report[0] is ctx and report[1:] == (state["local_revision"], state["effective"])
 
     def _reconcile_configuration(self, config, snapshot, conflict, install, *, capturing):
-        # Only an authenticated, newer effective version can supersede this
-        # local revision. A divergent revision needs an explicit resolution.
         if capturing or not isinstance(conflict, dict) or set(conflict) != {
             "version", "local_revision", "effective_config", "source"
         }:
@@ -439,11 +432,6 @@ class WebSocketControl:
         return updated
 
     def configure(self, config, install, *, capturing=False):
-        """Durable config receipts reuse the bounded request transport.
-
-        Disk/application work stays out of the independent WSS reader. The
-        runtime invokes this before consuming another capture start command.
-        """
         with self._lock:
             ctx = self._active
             if ctx is None or not ctx.usable or CONFIG_CAPABILITY not in ctx.ready["capabilities"]:
@@ -523,8 +511,6 @@ class WebSocketControl:
         return config
 
     def authorize_start(self, command):
-        # Una orden encolada puede pertenecer a un lease reemplazado o haber
-        # sido cancelada antes de que el runtime la consumiera.
         snapshot = self.sync()
         with self._lock:
             ctx = self._active
@@ -553,7 +539,6 @@ class WebSocketControl:
 
     def _acknowledge(self, box, command_id, *, success, last_sequence, error_code, occurred_at):
         self._check_box(box)
-        # Obtener session_id de la orden durable; no adivinar desde una sesión global.
         from .command_journal import CommandJournal
         record = CommandJournal(state_root(self.config), box).get(command_id)
         if record is None:
@@ -580,8 +565,6 @@ class WebSocketControl:
                 persist = True
             if saved != data:
                 if saved["success"] is False and success:
-                    # Persistir el resultado nuevo antes de esperar a la red.
-                    # El servidor admite el éxito aunque no haya recibido el fallo.
                     persist = True
                 else:
                     data = saved
@@ -600,7 +583,6 @@ class WebSocketControl:
         except ControlRejected as exc:
             if not exc.correlated or str(exc) in {"CONNECTION_REPLACED", "CONTROL_CREDENTIAL_INVALID"}:
                 raise
-            # Un cierre histórico puede quedar validado al reconciliarse por HTTPS.
             retry = exc.recoverable or (record["kind"] == "detencion" and str(exc) == "INVALID_TIMESTAMP")
             if retry:
                 self._ack_retry_at[path.name] = time.monotonic() + 10
@@ -648,7 +630,6 @@ class WebSocketControl:
             if (instant(record["occurred_at"]) != instant(data["occurred_at"])
                     or record.get("last_sequence") != data.get("last_sequence")):
                 raise RuntimeError("AGENT_ACK_CONFLICT")
-            # Cerrar la ventana: el ACK local sobrevive ANTES de borrar el outbox.
             record["state"] = "acknowledged"
             journal._write(data["command_id"], record)
 
@@ -709,8 +690,6 @@ class WebSocketControl:
             except (ValueError, KeyError, TypeError, RuntimeError):
                 self._quarantine_ack(part)
 
-        # El journal es la evidencia original aunque el proceso haya caído
-        # antes de escribir el outbox. No volver a derivar la hora o secuencia.
         for record in journal._records():
             if record["state"] != "executed":
                 continue
@@ -763,8 +742,6 @@ class WebSocketControl:
         return self._request("interrupted", {"session_id": str(session_id), "error_code": error_code}, "interruption_receipt")
 
     def status(self, **diagnostics):
-        # La autonomía es opcional, pero el contrato no admite null. El monitor
-        # puede desconocerla tras un fallo de disco; conservar el aviso DISK_LOW.
         if diagnostics.get("remaining_seconds") is None:
             diagnostics.pop("remaining_seconds", None)
         return self._request("status", diagnostics, "state")

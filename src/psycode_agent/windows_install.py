@@ -1,4 +1,3 @@
-"""Operaciones del instalador y del asistente bajo la cuenta que usa el micrófono."""
 
 import base64
 from contextlib import contextmanager
@@ -54,7 +53,7 @@ def assistant_exit_event(*, create):
         open_event = kernel.OpenEventW
         open_event.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
         open_event.restype = wintypes.HANDLE
-        handle = open_event(0x0002, False, ASSISTANT_EXIT_EVENT)  # EVENT_MODIFY_STATE
+        handle = open_event(0x0002, False, ASSISTANT_EXIT_EVENT)
     try:
         yield kernel, handle
     finally:
@@ -102,7 +101,7 @@ def assistant_lock():
     if not handle:
         raise ctypes.WinError(error)
     try:
-        yield error != 183  # ERROR_ALREADY_EXISTS
+        yield error != 183
     finally:
         close(handle)
 
@@ -166,7 +165,6 @@ if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
 }}
 """
     try:
-        # La respuesta al UAC depende del usuario. No interrumpir el registro a medias.
         _powershell(script, timeout=None)
     except OSError:
         raise PairingError(
@@ -192,7 +190,6 @@ def _quiesce(env_file):
 def _wait_stop(env_file, task):
     if not request_stop(env_file, wait_seconds=45):
         raise PairingError("La detención coordinada sigue en curso. Espera y vuelve a intentarlo.")
-    # La tarea puede tardar algo más que los locks en observar el fin del proceso.
     _powershell(TASK + rf"""
 if ({task}) {{
     $scheduler = New-Object -ComObject 'Schedule.Service'
@@ -244,7 +241,6 @@ def stop_for_update(env_file):
 
 
 def maintenance(env_file, action):
-    """Conservar la intención de arranque y bloquear reemplazos si no se pudo cerrar."""
     marker = env_file.parent / "resume-after-update"
     with operation(env_file):
         if action == "maintenance-resume":
@@ -265,8 +261,6 @@ def maintenance(env_file, action):
         except (PairingError, OSError, subprocess.SubprocessError):
             if action == "maintenance-stop" and marker.exists():
                 _resume_registered_task()
-                # Si la instancia vieja sigue cerrando, su petición de parada
-                # se conserva; el próximo inicio coordinado retira el marcador.
             raise
         if action == "maintenance-remove":
             _powershell(TASK + "if ($task) { Unregister-ScheduledTask -InputObject $task -Confirm:$false }")
@@ -305,7 +299,6 @@ else {{ 'Unprotected' }}
 
 
 def stage_profile(env_file, *, box, audio_input=None):
-    """Preparar una sala sin tocar los ajustes del agente que está en ejecución."""
     with operation(env_file):
         if not is_box(box):
             raise PairingError("Indica el box del perfil tal como aparece en Gestión de PCs.")
@@ -329,7 +322,6 @@ def _pending(env_file):
 
 
 def _retained_box(values):
-    """Una credencial vacía conserva la asignación para recuperar los datos del box."""
     if values.get("PSYCODE_AGENT_TOKEN") == "" and values.get("PSYCODE_INTERNAL_BASE_URL"):
         return values.get("BOX_ID")
     return None
@@ -416,7 +408,6 @@ def apply(env_file, server="", code="", *, recover=False, audio_input=None, audi
             if audio_input is not None:
                 save_microphone_preference(env_file, box, audio_input, audio_input_id)
             else:
-                # La recuperación reutiliza estos ajustes y conserva la identidad.
                 _save(env_file, merged)
             if profile:
                 durable_unlink(profile_path)
@@ -427,8 +418,6 @@ def apply(env_file, server="", code="", *, recover=False, audio_input=None, audi
             installed = read_settings(env_file)
             if not installed.get("PSYCODE_AGENT_TOKEN"):
                 raise PairingError("Aún falta confirmar la instalación con el servidor.")
-            # This runs only after the existing coordinated stop/save path.
-            # Record local edits even offline; never snapshot machine secrets.
             note_local_configuration(AgentConfig.from_values(installed), force=audio_input is not None)
             start_agent(env_file)
         except Exception:
@@ -524,7 +513,6 @@ def diagnostic_sections(env_file):
 def _diagnostic_report(env_file):
     with operation(env_file):
         values = read_settings(env_file)
-        # La prueba confirma acceso efectivo y cifrado DPAPI con la cuenta actual.
         path = env_file.parent / "dpapi-probe"
         try:
             write_private_text(path, "probe", protected=True)

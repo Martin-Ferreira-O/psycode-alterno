@@ -1,4 +1,3 @@
-"""Outbox técnica durable; un corte conserva identidad al reconectar/reiniciar."""
 import json
 import os
 import threading
@@ -59,7 +58,6 @@ class ConnectivityJournal:
                 if previous.get("boot_id") == _boot_id:
                     duration = max(0, int((tick - previous["started_monotonic"]) * 1000))
                 else:
-                    # UTC sobrevive reinicios; no inventar duración si el reloj retrocedió.
                     delta = (now - datetime.fromisoformat(previous["started_at"])).total_seconds()
                     duration = int(delta * 1000) if delta >= 0 else None
             event_id = str(uuid4())
@@ -84,7 +82,6 @@ class ConnectivityJournal:
         response = httpx.post(self.config.backend_url.rstrip("/") + "/api/v2/internal/agent-events",
             headers={"Authorization": "Agent " + self.config.agent_token},
             json={"version": "1.0", "events": events}, timeout=self.config.http_timeout)
-        # Un servidor antiguo no soporta el endpoint: retener eventos sin alterar audio/control.
         if response.status_code not in (200, 201):
             return 0
         try:
@@ -99,7 +96,6 @@ class ConnectivityJournal:
             data = self._read()
             for event_id in expected:
                 data["events"].pop(event_id, None)
-            # Una caída antes de publicar repite los mismos event_id; el servidor deduplica.
             atomic_write_json(self.path, data)
         self._locked(acknowledge)
         return len(expected)

@@ -11,7 +11,6 @@ from psycode_agent.session_coordinator import SessionCoordinator
 
 
 class FakeRunner:
-    """Simula captura continua con muestras simuladas."""
 
     def __init__(self):
         self.started = threading.Event()
@@ -45,7 +44,6 @@ class SessionCoordinatorTests(unittest.TestCase):
         self.session_id = uuid4()
 
     def tearDown(self):
-        # Evitar dejar un hilo de prueba ejecutandose.
         self.runner.stop()
 
         thread = self.coordinator.thread
@@ -162,7 +160,6 @@ class SessionCoordinatorTests(unittest.TestCase):
 
         with self.assertRaises(RuntimeError):
             self.coordinator.handle_command(stop)
-
 
 
 if __name__ == "__main__":

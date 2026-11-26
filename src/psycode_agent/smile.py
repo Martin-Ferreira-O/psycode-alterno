@@ -1,4 +1,3 @@
-"""Recolección de agenda con el perfil central y el descargador incluido."""
 import hashlib
 import json
 import os

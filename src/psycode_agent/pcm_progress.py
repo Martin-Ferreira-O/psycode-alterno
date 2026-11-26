@@ -1,4 +1,3 @@
-"""Vigilancia del avance de muestras PCM mediante reloj monotónico."""
 
 import threading
 import time

@@ -15,7 +15,6 @@ from psycode_agent.microphone import PCM_HEADER, BLOCK_FRAMES
 
 
 class FakeStdout:
-    """Simula audio y luego una lectura bloqueada."""
 
     def __init__(self):
         self.read_count = 0
@@ -37,7 +36,6 @@ class FakeStdout:
 
 
 class FakeProcess:
-    """Simula un proceso de micrófono controlable."""
 
     def __init__(self):
         self.stdout = FakeStdout()
@@ -63,8 +61,6 @@ class CaptureStopTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        # Estas pruebas inyectan PCM a máxima velocidad. La persistencia de
-        # checkpoints se verifica por separado con archivos reales.
         checkpoint = patch("psycode_agent.recovery.CaptureCheckpoint", autospec=True)
         checkpoint.start()
         self.addCleanup(checkpoint.stop)
@@ -146,7 +142,6 @@ class CaptureStopTests(unittest.TestCase):
         self.assertTrue(process.stdout.closed)
 
     def test_captura_continua_hasta_stop_event(self):
-        """El modo continuo no fija duración."""
 
         stop_event = threading.Event()
         fragment_created = threading.Event()
@@ -216,7 +211,6 @@ class CaptureStopTests(unittest.TestCase):
         self.assertTrue(process.stdout.closed)
 
     def test_callback_notifica_fragmento_guardado(self):
-        """Notifica el fragmento después de guardarlo."""
 
         stop_event = threading.Event()
         fragment_created = threading.Event()
@@ -285,10 +279,8 @@ class CaptureStopTests(unittest.TestCase):
         self.assertFalse(capture_thread.is_alive())
         self.assertEqual(errors, [])
 
-        # El fragmento se guarda una sola vez.
         self.assertEqual(saved_sequences, [0])
 
-        # El callback recibe sus metadatos.
         self.assertEqual(len(notifications), 1)
         self.assertEqual(
             notifications[0]["sequence"],

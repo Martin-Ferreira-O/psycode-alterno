@@ -1,7 +1,3 @@
-"""Sesión HTTP Smile, adaptada del descargador entregado por el laboratorio.
-
-Cookies, HTML y XLSX permanecen en memoria. Nunca se registran respuestas.
-"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -50,7 +46,6 @@ class Element:
 
 
 class Document(HTMLParser):
-    """DOM mínimo para los formularios y columnas ya usados por el extractor."""
     VOID = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'}
 
     def __init__(self, data):
@@ -65,7 +60,6 @@ class Document(HTMLParser):
         self.close()
 
     def handle_starttag(self, tag, attrs):
-        # HTML permite omitir estos cierres; no mezclar columnas ni opciones.
         if tag in {'td', 'th', 'tr', 'option'}:
             closing = {'td', 'th'} if tag in {'td', 'th'} else {tag}
             for index in range(len(self.stack) - 1, 0, -1):
@@ -118,7 +112,7 @@ def origin(url):
 def validate_url(url):
     try:
         parts = urlsplit(str(url))
-        origin(url)  # También valida el puerto.
+        origin(url)
         valid = parts.scheme == 'https' and parts.hostname and not parts.username and not parts.password and not parts.fragment
     except ValueError:
         valid = False
@@ -127,7 +121,6 @@ def validate_url(url):
 
 
 def validate_excel(data):
-    """Comprobación ZIP/XML del laboratorio, con límite de descompresión."""
     try:
         with zipfile.ZipFile(BytesIO(data)) as archive:
             entries = archive.infolist()
@@ -214,14 +207,12 @@ class SmileClient:
         if form is None:
             raise ScraperError('No se encontró el formulario de acceso Smile.')
         values = fields(form)
-        # El laboratorio verificó la conversión del onkeyup de ambos campos.
         values.update(login=username.upper(), password=password.upper())
         data, _ = self.request(self.form_action(form, actual), values, referer=actual)
         if is_login(Document(data).root):
             raise ScraperError('Smile no aceptó el acceso; revisar credenciales.')
 
     def catalogue(self):
-        """Leer las salas físicas y sus IDs reales, sin consultar citas."""
         data, actual = self.request(urljoin(self.base, 'agenda/citasxclinicafisica/admin'), attempts=3)
         doc = Document(data).root
         if is_login(doc):
@@ -277,7 +268,6 @@ def physical_box(label):
 
 
 def validate_excel_room(raw, expected):
-    """Verificar A2 del XLSX original sin modificarlo ni extraer datos clínicos."""
     import io
     from zipfile import ZipFile
     from xml.etree import ElementTree as ET
@@ -285,7 +275,6 @@ def validate_excel_room(raw, expected):
     namespace = {'s': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
     try:
         with ZipFile(io.BytesIO(raw)) as archive:
-            # La primera hoja es la cabecera del informe original descargado por Smile.
             workbook = ET.fromstring(archive.read('xl/workbook.xml'))
             relation_ns = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
             first = workbook.find('s:sheets/s:sheet', namespace)

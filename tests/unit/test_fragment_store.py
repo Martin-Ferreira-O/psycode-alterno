@@ -24,7 +24,6 @@ class FragmentStoreTests(unittest.TestCase):
         self.wav_path = self.session_folder / "000000.wav"
         self.metadata_path = self.session_folder / "000000.json"
 
-        # Generar un WAV sintético sin datos clínicos.
         with wave.open(str(self.wav_path), "wb") as wav:
             wav.setnchannels(1)
             wav.setsampwidth(2)
@@ -67,10 +66,8 @@ class FragmentStoreTests(unittest.TestCase):
         }
 
     def test_recuperar_pendientes_tras_reinicio(self):
-        # Registrar un intento de envío.
         self.store.record_attempt(self.metadata_path)
 
-        # Simular reinicio: crear otra instancia.
         recovered_store = FragmentStore(self.root)
 
         pendientes = recovered_store.pending()
@@ -92,10 +89,8 @@ class FragmentStoreTests(unittest.TestCase):
             confirmacion,
         )
 
-        # El WAV se elimina después de confirmar.
         self.assertFalse(self.wav_path.exists())
 
-        # El manifiesto permanece como registro.
         self.assertTrue(self.metadata_path.exists())
 
         metadata = json.loads(
@@ -108,13 +103,11 @@ class FragmentStoreTests(unittest.TestCase):
             confirmacion["job_id"],
         )
 
-        # Ya no aparece entre los pendientes.
         self.assertEqual(self.store.pending(), [])
 
     def test_no_eliminar_wav_con_confirmacion_invalida(self):
         confirmacion = self.crear_confirmacion()
 
-        # Simular una confirmación de otro box.
         confirmacion["box"] = "box-3"
 
         with self.assertRaises(FragmentStoreError):
@@ -123,7 +116,6 @@ class FragmentStoreTests(unittest.TestCase):
                 confirmacion,
             )
 
-        # El archivo sigue disponible.
         self.assertTrue(self.wav_path.exists())
         self.assertEqual(len(self.store.pending()), 1)
 

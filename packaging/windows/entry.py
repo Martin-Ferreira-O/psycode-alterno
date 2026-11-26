@@ -1,4 +1,3 @@
-"""Punto de entrada del ejecutable Windows y sus subprocesos internos."""
 
 import argparse
 import ctypes
@@ -26,7 +25,6 @@ def open_assistant(arguments):
     if not shell.IsUserAnAdmin():
         if arguments:
             return 1
-        # Pedir UAC antes de crear la ventana o cargar el perfil local.
         execute = shell.ShellExecuteW
         execute.argtypes = (wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR,
                             wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_int)
@@ -86,7 +84,6 @@ def main():
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w")
 
-    # Restaurar la búsqueda de DLL de Windows para PowerShell.
     if not ctypes.windll.kernel32.SetDllDirectoryW(None):
         raise ctypes.WinError()
     if not arguments or arguments[0] == ELEVATED_ASSISTANT:
@@ -112,7 +109,6 @@ def main():
         from psycode_agent.microphone import microphone_status
 
         assert find_spec("_psycode_update_token") is None, "Se empaquetó el módulo de credenciales antiguo."
-        # El instalador aún no está vinculado: las credenciales llegan después desde el VPS.
         assert find_spec("psycode_agent.smile_credentials") is not None, "Falta el almacén de credenciales Smile."
         version("psycode-agent")
         ZoneInfo("America/Santiago")
@@ -177,9 +173,7 @@ if __name__ == "__main__":
 
                 record_background_failure(Path(arguments[2]), arguments[0], exc)
             except Exception:
-                # Si el diagnóstico falla, conservar el resultado original de la tarea.
                 pass
-        # Registrar únicamente la comprobación sintética pedida al empaquetar.
         build_log = os.environ.get("PSYCODE_BUILD_CHECK_LOG")
         if build_log and sys.argv[1:] in (["self-check"], ["self-check-ui"]):
             import traceback

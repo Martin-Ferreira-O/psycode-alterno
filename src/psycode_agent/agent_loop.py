@@ -1,4 +1,3 @@
-"""Ciclo de consulta de ordenes y heartbeat del agente SCRUM-72."""
 
 import threading
 import time
@@ -68,7 +67,6 @@ class AgentLoop:
 
 
     def check_startup_recovery(self):
-        """Verifica el journal y recupera el audio antes de arrancar."""
 
         journal = getattr(self.coordinator, "journal", None)
 
@@ -77,14 +75,11 @@ class AgentLoop:
 
         unresolved = journal.unresolved_sessions()
 
-        # La reconciliación corta restos físicos y conserva todos los pendientes.
-        # Un registro corrupto jamás se interpreta como autorización nueva.
         self.coordinator.reconcile_startup(unresolved)
         return unresolved
 
 
     def tick(self):
-        """Consulta ordenes y comunica actividad de la sesion."""
 
         pending_error = None
         try:
@@ -96,7 +91,6 @@ class AgentLoop:
         for command in orders:
             try:
                 if not self.configuration_ready and command.kind == "inicio":
-                    # El servidor vuelve a entregar la orden mientras siga vigente.
                     continue
                 if not self.capture_allowed and command.kind == "inicio":
                     self.coordinator.reject_start(command)
@@ -133,9 +127,7 @@ class AgentLoop:
             raise pending_error
 
     def run(self, stop_event=None):
-        """Ejecuta el ciclo y tolera fallos temporales de transporte."""
 
-        # Revisar sesiones anteriores antes de aceptar ordenes.
         self.check_startup_recovery()
 
         stop_event = (
@@ -163,12 +155,9 @@ class AgentLoop:
                     httpx.RequestError,
                 ) as exc:
                     consecutive_failures += 1
-                    # La vigilancia local del término autorizado sigue activa.
-                    # El transporte puede recuperarse sin terminar la captura.
                 else:
                     consecutive_failures = 0
 
                 stop_event.wait(self.poll_interval)
         finally:
-            # También cerrar ante stop_event, errores de captura o Ctrl+C.
             self.coordinator.shutdown_after_control_failure()

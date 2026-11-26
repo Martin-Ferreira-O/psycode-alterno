@@ -1,7 +1,7 @@
 {
   "source": "/Users/martin/Downloads/smile_codigo_y_documentacion",
   "source_file": "descargar_agenda_smile.py",
-  "sha256": "efcb3d0ef576b5b91e80d700621d6b32e4d69523194db15b61dc731364bbeb54",
+  "sha256": "fcf2d4dd08192865aff656c3fec94d441ee193b7027dc33346e58052e5d2bd48",
   "integration": "adapted HTTP session and XLSX export from laboratory; HTTP HTML extraction preserves native JSON contract; no browser",
   "fields": [
     "smile_cita_id",
@@ -26,7 +26,7 @@
     "referencia_smile.json": "40846fb69ca7edcbdef5ce728a7266998d91c367b939dbe4dcd52a0f37003583",
     "test_smile_offline.py": "98fe41cadd1f29782ea18b0c9c3c79d8da6ef50eed7c2259c736189842564f88"
   },
-  "http_sha256": "3b19bbd689f6a00d1236ddd4e62e17f1d2f7efe5d667d12a30858d3b478c8be9",
+  "http_sha256": "c3f8cf41566e52cbfeb163970fb33bacf4aac5b01917a27c4055db5347344eed",
   "integrated_files": [
     "src/psycode_agent/smile_scraper.py",
     "src/psycode_agent/smile_http.py"

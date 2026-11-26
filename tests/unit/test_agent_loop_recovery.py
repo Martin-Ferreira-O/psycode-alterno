@@ -9,7 +9,6 @@ from psycode_agent.session_coordinator import StopCaptureError
 
 
 class FakeStopEvent:
-    """Permite probar el ciclo sin esperas reales."""
 
     def __init__(self, stop_after):
         self.stop_after = stop_after
@@ -59,7 +58,6 @@ class AgentLoopRecoveryTests(unittest.TestCase):
 
         self.assertEqual(self.control.commands.call_count, 3)
 
-        # La orden se ejecuta solo cuando realmente llega.
         self.coordinator.handle_command.assert_called_once_with(
             command
         )

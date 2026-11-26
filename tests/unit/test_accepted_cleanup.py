@@ -1,4 +1,3 @@
-"""ACK durable + borrado bloqueado/disco lleno: nunca reenviar ni aislar sesión."""
 import errno
 import json
 from unittest.mock import patch
@@ -88,7 +87,6 @@ class AcceptedCleanupTests(UploadQueueTests):
                 self.assertEqual(validate.call_count, 1)
             self.assertEqual(self.leer_metadata()['cleanup']['attempts'], 2)
             self.assertGreater(self.leer_metadata()['cleanup']['retry_at'], now + 3)
-        # El segundo fallo usa 2 ** intentos: con 2 intentos la espera es 4 s.
         with patch('psycode_agent.fragment_store.time.time', return_value=now + 4):
             with patch.object(self.store, '_validate_receipt', side_effect=PermissionError(errno.EACCES, 'private')) as validate_later:
                 self.assertEqual(self.store.pending(), [])

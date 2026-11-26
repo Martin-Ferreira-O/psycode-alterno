@@ -22,7 +22,6 @@ class AgentConfig:
     chunk_overlap: int
     audio_input: str = ""
 
-    # Configuración de SCRUM-73
     backend_url: str = ""
     agent_token: str = ""
     http_timeout: float = 15.0
@@ -81,7 +80,6 @@ class AgentConfig:
                 "CHUNK_OVERLAP debe ser menor que la duración"
             )
 
-        # Configuración HTTP
         backend_url = get(
             "PSYCODE_INTERNAL_BASE_URL", ""
         ).strip().rstrip("/")
@@ -201,16 +199,11 @@ def configuration_values(config):
 
 def configuration_path(config):
     scope = hashlib.sha256((config.backend_url + "\0" + config.agent_token.split(".")[0]).encode()).hexdigest()[:24]
-    # The box root belongs to CommandJournal, which quarantines non-command
-    # JSON files during recovery. Keep configuration records in their own
-    # subdirectory without changing command recovery or capture persistence.
     return state_root(config) / config.box_id / "configuration" / (scope + ".json")
 
 
 @contextmanager
 def configuration_journal(config):
-    # Stable PC/endpoint scope; credential rotation must never restore an old
-    # secret. This journal intentionally contains no credentials or URLs.
     path = configuration_path(config)
     root = path.parent
     private_directory(root)
@@ -265,8 +258,6 @@ def note_local_configuration(config, *, force=False):
             state["local_revision"] += 1
             state["effective"] = state["last_valid"] = {**state["effective"], **changed}
             state["phase"] = "stable"
-            # Retain a staged web change so it can be rejected explicitly
-            # against the new local revision after reconnecting.
         state["local_values"] = values
 
 
@@ -277,8 +268,6 @@ def stage_configuration(config, candidate):
             or type(candidate["base_local_revision"]) is not int or candidate["base_local_revision"] < 0):
         raise ValueError("INVALID_CONFIGURATION")
     identifier(candidate["config_id"])
-    # Stage invalid settings too, so the authenticated server receives a
-    # durable failure rather than an endless unacknowledged retry.
     with configuration_journal(config) as state:
         if state["last_ack"] and state["last_ack"]["config_id"] == candidate["config_id"]:
             state["ack"] = state["last_ack"]
@@ -300,7 +289,6 @@ def apply_configuration(config, install, *, capturing=False):
                 desired = configuration(candidate["desired_config"])
                 updated = configured(config, desired)
                 state["phase"] = "applying"
-                # Persist intent before invoking an application callback.
                 atomic_write_json(configuration_path(config), state)
                 install(updated)
                 state["last_valid"] = state["effective"]

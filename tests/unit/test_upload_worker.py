@@ -6,7 +6,6 @@ from psycode_agent.upload_worker import UploadWorker
 
 
 class FakeUploadQueue:
-    """Simula una cola sin conexiones HTTP."""
 
     def __init__(self):
         self.calls = 0
@@ -16,7 +15,6 @@ class FakeUploadQueue:
         self.calls += 1
         self.processed.set()
 
-        # Simula un fragmento enviado.
         if self.calls == 1:
             return 1
 
@@ -50,7 +48,6 @@ class UploadWorkerTests(unittest.TestCase):
 
 
     def test_finish_procesa_ultimo_pendiente(self):
-        """El cierre realiza una última revisión de la cola."""
 
         class FakeQueue:
             def __init__(self):
@@ -88,10 +85,8 @@ class UploadWorkerTests(unittest.TestCase):
                 "No se realizó la primera revisión",
             )
 
-            # Simulamos que aparece un último WAV después de la primera revisión.
             queue.has_pending = True
 
-            # finish() debe despertar el worker y procesarlo antes de terminar.
             finished = worker.finish(timeout=3)
 
             self.assertTrue(
@@ -105,7 +100,6 @@ class UploadWorkerTests(unittest.TestCase):
 
         finally:
             worker.stop(timeout=3)
-
 
 
 if __name__ == "__main__":

@@ -1,4 +1,3 @@
-"""Registro persistente de ordenes del agente SCRUM-72."""
 
 import json
 import os
@@ -11,7 +10,6 @@ from psycode_agent.filesystem import (private_directory, atomic_write_json, dura
                                       durable_unlink, open_private, file_mutation_lock)
 
 class CommandJournal:
-    """Conserva el estado de cada orden en archivos JSON."""
 
     def __init__(self, root, box_id):
         if not is_box(box_id):
@@ -30,7 +28,6 @@ class CommandJournal:
             return json.load(stream)
 
     def _write(self, command_id, data):
-        """Escritura atomica para evitar JSON parcialmente escrito."""
         path = self._path(command_id)
         with file_mutation_lock(path):
             if path.exists():
@@ -80,7 +77,6 @@ class CommandJournal:
             suffix += 1
             target = folder / f"{path.name}.{suffix}"
         durable_replace(path, target)
-        # Un UUID legible permite bloquear solo esa sesión; nunca habilita captura.
         try:
             session_id = str(UUID(data["session_id"]))
         except (ValueError, KeyError, TypeError):
@@ -92,7 +88,6 @@ class CommandJournal:
         return (self.root / "quarantine").exists() and any((self.root / "quarantine").iterdir())
 
     def recover(self):
-        # Compatibilidad con temporales de versiones previas y el nombre actual.
         for path in sorted(self.root.glob("*.json.part")) + sorted(self.root.glob(".pending-*.tmp")):
             data = None
             try:
@@ -121,7 +116,6 @@ class CommandJournal:
                 preserve_on_storage_failure(exc)
                 if path.exists():
                     self._quarantine(path, data)
-        # Validar todas las entradas para que una corrupta no detenga otras sesiones.
         for _ in self._records():
             pass
 
@@ -151,7 +145,6 @@ class CommandJournal:
 
 
     def prepare(self, command):
-        """Registra la intención antes de abrir el micrófono."""
 
         if command.box != self.root.name:
             raise ValueError("La orden pertenece a otro box")
@@ -198,7 +191,6 @@ class CommandJournal:
         *,
         error_code=None,
     ):
-        """Persiste el resultado local que se confirmará al servidor."""
 
         data = self.get(command.command_id)
 
@@ -256,7 +248,6 @@ class CommandJournal:
         return data
 
     def mark_acknowledged(self, command):
-        """Registra una confirmacion exitosa del backend."""
 
         data = self.get(command.command_id)
 
@@ -288,7 +279,6 @@ class CommandJournal:
                    for data in self._records())
 
     def start_confirmed(self, session_id):
-        """Solo un inicio con ACK durable habilita los envíos de esa sesión."""
         session_id = str(UUID(str(session_id)))
         records = list(self._records())
         if (self.root / "quarantine" / f"{session_id}.blocked").exists():
@@ -304,7 +294,6 @@ class CommandJournal:
         return False
 
     def stop_requested(self, session_id):
-        """Una intención central de corte impide reabrir la misma sesión."""
         session_id = str(UUID(str(session_id)))
         if (self.root / "quarantine" / f"{session_id}.blocked").exists():
             return True
@@ -328,11 +317,9 @@ class CommandJournal:
                 yield command, data
 
     def unresolved_sessions(self):
-        """Identifica sesiones persistidas sin una detencion ejecutada."""
 
         records = list(self._records())
 
-        # Una detención ejecutada indica que el micrófono ya se cerró.
         completed_sessions = {
             record["session_id"]
             for record in records

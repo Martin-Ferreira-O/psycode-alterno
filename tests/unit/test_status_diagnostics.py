@@ -1,4 +1,3 @@
-"""Un disco ilegible no debe impedir que el servidor reciba su aviso crítico."""
 from unittest.mock import Mock
 
 from psycode_agent.control import WebSocketControl

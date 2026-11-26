@@ -41,7 +41,6 @@ class AgentLoopTests(unittest.TestCase):
         self.coordinator.session_id = session_id
         self.control.commands.return_value = ()
 
-        # Primer heartbeat.
         self.loop.tick()
 
         self.now[0] = 110.0
@@ -85,7 +84,6 @@ class AgentLoopTests(unittest.TestCase):
             2,
         )
 
-        # No debe informar actividad tras la detencion.
         self.coordinator.heartbeat.assert_called_once()
 
     def test_intervalos_invalidos(self):

@@ -10,7 +10,6 @@ $Root = Split-Path $PSScriptRoot -Parent
 $BuildWorkspace = $null
 Push-Location $Root
 try {
-    # Setuptools reutiliza build/lib y puede copiar módulos retirados de src.
     $StalePackage = Join-Path $Root 'build\lib\psycode_agent'
     if (Test-Path -LiteralPath $StalePackage) {
         Remove-Item -LiteralPath $StalePackage -Recurse -Force

@@ -16,7 +16,6 @@ from psycode_agent.upload_queue import UploadQueue
 
 
 class UploadQueueTests(unittest.TestCase):
-    """Pruebas de integración local de la cola de envío."""
 
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -31,7 +30,6 @@ class UploadQueueTests(unittest.TestCase):
         self.wav_path = self.folder / "000000.wav"
         self.metadata_path = self.folder / "000000.json"
 
-        # WAV sintético de 1 segundo, sin audio clínico.
         with wave.open(str(self.wav_path), "wb") as wav:
             wav.setnchannels(1)
             wav.setsampwidth(2)
@@ -64,7 +62,6 @@ class UploadQueueTests(unittest.TestCase):
 
         self.store = FragmentStore(self.root)
 
-        # Simulación del backend: no realiza solicitudes HTTP.
         self.client = Mock()
         self.client.config.box_id = "box-5"
 
@@ -87,7 +84,6 @@ class UploadQueueTests(unittest.TestCase):
         )
 
     def test_envio_exitoso_elimina_wav(self):
-        """La confirmación válida permite eliminar el WAV."""
         self.client.upload_fragment.return_value = self.receipt
 
         uploaded = self.queue.process_pending()
@@ -111,7 +107,6 @@ class UploadQueueTests(unittest.TestCase):
         self.assertEqual(self.store.pending(), [])
 
     def test_error_backend_conserva_wav(self):
-        """Un fallo de envío conserva el archivo pendiente."""
         self.client.upload_fragment.side_effect = (
             FragmentUploadError("Error HTTP simulado")
         )
@@ -129,7 +124,6 @@ class UploadQueueTests(unittest.TestCase):
         self.assertEqual(metadata["status"], "pending")
         self.assertEqual(metadata["attempts"], 1)
 
-        # Simular un reinicio: crear un almacén nuevo.
         recovered_store = FragmentStore(self.root)
 
         pendientes = recovered_store.pending()
@@ -178,7 +172,6 @@ class UploadQueueTests(unittest.TestCase):
         self.assertEqual(self.wav_path.read_bytes(), self.original_bytes)
 
     def test_rechaza_fragmento_de_otro_box(self):
-        """Un agente no debe enviar fragmentos de otro box."""
         self.metadata["box"] = "box-3"
 
         self.metadata_path.write_text(

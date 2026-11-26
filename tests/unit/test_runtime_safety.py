@@ -277,7 +277,6 @@ def test_production_urls_require_secure_transport_but_loopback_is_supported():
     with pytest.raises(ValueError):validate_config(cfg)
 
 
-
 def test_stop_command_cuts_microphone_while_start_ack_is_blocked():
     cfg = SimpleNamespace(box_id='box-3', autonomous=True)
     now = datetime.now(timezone.utc)
@@ -332,7 +331,6 @@ def test_start_delivered_after_stop_cannot_reopen_same_session(tmp_path):
     journal = CommandJournal(tmp_path, cfg.box_id)
     coordinator = SessionCoordinator(cfg, control, runner_factory=factory, journal=journal)
     coordinator.handle_command(stop)
-    # Otra instancia reproduce también el límite tras reinicio.
     restarted = SessionCoordinator(cfg, control, runner_factory=factory, journal=journal)
     try:
         with pytest.raises(RuntimeError, match='AGENT_SESSION_STOPPED'):

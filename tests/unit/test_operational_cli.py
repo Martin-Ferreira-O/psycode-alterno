@@ -24,7 +24,6 @@ def configuration(tmp_path, monkeypatch, action):
     return config
 
 
-
 def test_retry_uploads_negotiates_v2_before_resetting_attempts(tmp_path, monkeypatch, capsys):
     config = configuration(tmp_path, monkeypatch, 'retry-uploads')
     now = datetime.now(timezone.utc) - timedelta(minutes=2)

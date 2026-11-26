@@ -1,4 +1,3 @@
-"""Bloqueos y publicación durable de archivos en POSIX y Windows."""
 import errno
 import os
 import stat
@@ -8,10 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
-
-
 def private_directory(path):
-    """Restringir también directorios existentes antes de escribir audio."""
     path = Path(path)
     if path.is_symlink() or path.is_junction():
         raise OSError(errno.ELOOP, "No se admite un directorio enlazado.")
@@ -49,14 +45,12 @@ def private_directory(path):
     free.argtypes = [ctypes.c_void_p]
     free.restype = ctypes.c_void_p
 
-    # ACL protegida y heredable: sistema, administradores y propietario.
     if not convert("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)",
                    1, ctypes.byref(descriptor), None):
         raise ctypes.WinError(ctypes.get_last_error())
     try:
         if not get_acl(descriptor, ctypes.byref(present), ctypes.byref(acl), ctypes.byref(defaulted)):
             raise ctypes.WinError(ctypes.get_last_error())
-        # SE_FILE_OBJECT; DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION.
         error = set_acl(str(path.absolute()), 1, 0x80000004, None, None, acl, None)
         if error:
             raise ctypes.WinError(error)
@@ -82,7 +76,6 @@ def lock_file(file, *, exclusive=True, blocking=True):
 
 
 def open_private(path, flags):
-    """Abrir un archivo regular sin seguir enlaces ni puntos de reanálisis."""
     if os.name == "nt":
         fd = _open_windows(path, flags)
     else:
@@ -109,13 +102,9 @@ def _open_windows(path, flags):
                        wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
     create.restype = wintypes.HANDLE
     if flags & os.O_CREAT:
-        # CREATE_NEW, CREATE_ALWAYS u OPEN_ALWAYS.
         disposition = 1 if flags & os.O_EXCL else (2 if flags & os.O_TRUNC else 4)
     else:
-        # TRUNCATE_EXISTING u OPEN_EXISTING.
         disposition = 5 if flags & os.O_TRUNC else 3
-    # GENERIC_READ | GENERIC_WRITE; FILE_SHARE_READ | FILE_SHARE_WRITE.
-    # OPEN_REPARSE_POINT abre el enlace mismo para rechazarlo con fstat.
     handle = create(str(Path(path).absolute()), 0xC0000000, 0x3, None,
                     disposition, 0x00200080, None)
     if handle == wintypes.HANDLE(-1).value:
@@ -140,7 +129,6 @@ def _windows_move_path(path):
 
 
 def publish_file(source, destination):
-    """El llamador cierra el archivo y conserva el bloqueo de asignación."""
     if os.name == "nt":
         import ctypes
         from ctypes import wintypes
@@ -148,11 +136,9 @@ def publish_file(source, destination):
         move = ctypes.WinDLL("kernel32", use_last_error=True).MoveFileExW
         move.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
         move.restype = wintypes.BOOL
-        # MOVEFILE_WRITE_THROUGH; no reemplazar un destino existente.
         if not move(_windows_move_path(source), _windows_move_path(destination), 0x8):
             raise ctypes.WinError(ctypes.get_last_error())
     else:
-        # link falla si el destino ya existe; nunca sobrescribir otro blob.
         os.link(source, destination, follow_symlinks=False)
         os.unlink(source)
         directory = os.open(Path(destination).parent, os.O_RDONLY | os.O_DIRECTORY)
@@ -163,9 +149,7 @@ def publish_file(source, destination):
 
 
 def sync_directory(path):
-    """Hacer durables altas, reemplazos y bajas en el directorio POSIX."""
     if os.name == "nt":
-        # MoveFileExW(WRITE_THROUGH) se encarga de la publicación en Windows.
         return
     fd = os.open(Path(path), os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -175,7 +159,6 @@ def sync_directory(path):
 
 
 def durable_replace(source, destination):
-    """Reemplazar estado mutable después de sincronizar sus bytes."""
     source, destination = Path(source), Path(destination)
     if os.name == "nt":
         import ctypes
@@ -183,8 +166,6 @@ def durable_replace(source, destination):
         move = ctypes.WinDLL("kernel32", use_last_error=True).MoveFileExW
         move.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
         move.restype = wintypes.BOOL
-        # REPLACE_EXISTING | WRITE_THROUGH.
-        # Un lector de otro proceso puede bloquear brevemente el reemplazo.
         import time
         deadline = time.monotonic() + 0.5
         while not move(str(source.absolute()), str(destination.absolute()), 0x1 | 0x8):
@@ -216,7 +197,6 @@ _mutation_locks = weakref.WeakValueDictionary()
 
 @contextmanager
 def file_mutation_lock(path):
-    # Un proceso posee la raíz; varios threads pueden confirmar la misma orden.
     key = str(Path(path).absolute())
     with _mutation_guard:
         lock = _mutation_locks.setdefault(key, threading.RLock())
@@ -225,7 +205,6 @@ def file_mutation_lock(path):
 
 
 def atomic_write_json(path, data):
-    """Publicar JSON completo; conservar .part recuperable si falla el rename."""
     import json
     path = Path(path)
     private_directory(path.parent)

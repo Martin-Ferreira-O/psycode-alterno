@@ -1,4 +1,3 @@
-"""Preferencia de destino y copia WAV de las muestras publicadas de una sesión."""
 
 import json
 import os
@@ -77,8 +76,6 @@ class _SessionRecording:
     def append(self, audio, skip, captured_at):
         if self.failed.is_set():
             return
-        # Un destino lento puede perder la copia local, sin bloquear la
-        # publicación de los fragmentos que usa el análisis.
         if self.pending.qsize() >= 4:
             self.failed.set()
             return

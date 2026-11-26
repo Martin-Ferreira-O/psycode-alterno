@@ -1,5 +1,4 @@
 
-"""Ejecucion local de ordenes SCRUM-71 dentro del agente SCRUM-72."""
 
 from dataclasses import replace
 import threading
@@ -20,15 +19,14 @@ from .microphone import wait_until_idle
 
 
 class StopCaptureError(RuntimeError):
-    """Una detención fallida puede reintentarse con la misma orden."""
+    pass
 
 
 class StaleCommand(RuntimeError):
-    """La orden ya no puede abrir el micrófono."""
+    pass
 
 
 class SessionCoordinator:
-    """Ejecuta órdenes de captura y conserva sus confirmaciones."""
 
     def __init__(
         self,
@@ -122,7 +120,6 @@ class SessionCoordinator:
         try:
             final_sequence = store.last_sequence(session_id) if recovered else None
         except FragmentStoreError:
-            # La evidencia de cierre físico existe aunque el final requiera revisión.
             final_sequence = None
         if existing:
             ended_at = datetime.fromisoformat(existing["capture_ended_at"])
@@ -163,7 +160,6 @@ class SessionCoordinator:
             self._release_capture(session_id)
 
     def reconcile_startup(self, unresolved):
-        """Esperar el cierre del proceso de audio previo y recuperar sus WAV."""
         wait_until_idle(self.state_root)
         if self.journal is not None:
             self._pending_start_failures.update(
@@ -175,7 +171,6 @@ class SessionCoordinator:
         return unresolved
 
     def request_stop(self, command):
-        """El lector WSS puede cortar durante la espera del ACK de inicio."""
         with self._capture_state_lock:
             self._stopped_sessions.add(command.session_id)
             if self.session_id == command.session_id:
@@ -195,7 +190,6 @@ class SessionCoordinator:
 
 
     def inspect_recovery(self, command: Command):
-        """Inspecciona una orden persistida después de comprobar el cierre local."""
 
         if not isinstance(command, Command):
             raise TypeError("Se esperaba un Command de SCRUM-71")
@@ -238,7 +232,6 @@ class SessionCoordinator:
 
 
     def handle_command(self, command: Command):
-        """Ejecuta una orden previamente recibida del backend."""
 
         if not isinstance(command, Command):
             raise TypeError("Se esperaba un Command de SCRUM-71")
@@ -287,7 +280,6 @@ class SessionCoordinator:
         raise ValueError("Tipo de orden desconocido")
 
     def retry_pending_confirmation(self):
-        """Reintenta el ACK aunque el backend ya no reentregue la orden."""
         for command, saved in tuple(self._pending_start_failures.values()):
             try:
                 self._confirm_start_failure(command, saved)
@@ -343,7 +335,6 @@ class SessionCoordinator:
         return self._confirm_start_failure(command, saved)
 
     def _start(self, command):
-        """Abre el micrófono una vez y confirma al recibir las primeras muestras."""
 
         if self._pending_start is None and (
                 command.session_id in self._stopped_sessions
@@ -445,8 +436,6 @@ class SessionCoordinator:
                             if isinstance(exc, MicrophoneCaptureError):
                                 code = str(exc)
                                 fault_detail = exc.detail
-                                # El servidor puede emitir una orden nueva después de confirmar
-                                # el cierre. El WAV de esta sesión conserva su línea de tiempo.
                                 if not getattr(runner, "local_end_reason", None):
                                     runner.local_end_reason = "RECOVERY_STOPPED"
                             else:
@@ -487,7 +476,6 @@ class SessionCoordinator:
             else:
                 started_at = runner.capture_started_at
 
-            # Un reintento envía el mismo instante y no reabre el micrófono.
             self._pending_start = (
                 command.command_id,
                 command.session_id,
@@ -495,14 +483,12 @@ class SessionCoordinator:
                 runner,
             )
 
-        # Registrar la ejecucion antes de confirmar al backend.
         if self.journal is not None:
             self.journal.mark_executed(
                 command,
                 occurred_at=started_at,
             )
 
-        # Confirmar el inicio con SCRUM-71.
         self._pending_confirmation = command
         try:
             self.control.acknowledge(self.config.box_id, command.command_id,
@@ -518,7 +504,6 @@ class SessionCoordinator:
                 self._completed_commands[command.command_id] = None
             raise
 
-        # Guardar la confirmacion en el registro persistente.
         if self.journal is not None:
             self.journal.mark_acknowledged(command)
 
@@ -528,7 +513,6 @@ class SessionCoordinator:
                     runner.stop()
                 if (runner.stop_event.is_set() or runner.capture_finished.is_set()
                         or self.capture_error is not None or time.monotonic() >= self._deadline):
-                    # Confirmar tarde habilita recuperar pendientes, nunca reinicia audio.
                     self._pending_start = None
                     self._pending_confirmation = None
                     self._completed_commands[command.command_id] = command.session_id
@@ -552,7 +536,6 @@ class SessionCoordinator:
             except Exception as exc:
                 self.capture_error = exc
 
-                # Comunicar solamente un codigo tecnico.
                 try:
                     self.control.interrupted(
                         self.config.box_id,
@@ -593,7 +576,6 @@ class SessionCoordinator:
         return last
 
     def _stop(self, command, runner, thread):
-        """Cerrar el micrófono y el último WAV antes de confirmar la secuencia."""
         if self.journal is not None:
             self.journal.prepare(command)
         self._stop_command_id = command.command_id
@@ -628,7 +610,6 @@ class SessionCoordinator:
             raise RuntimeError("AGENT_RECOVERY_REQUIRED")
         self.journal.prepare(command)
         if not self.journal.has_start(command.session_id):
-            # Una raíz nueva no puede afirmar que la instalación anterior generó cero WAV.
             self._unknown_stops.setdefault(command.command_id, (command, time.monotonic() + 10))
             return None
         local = self.local_state.get(command.session_id)
@@ -648,7 +629,6 @@ class SessionCoordinator:
         return self._send_stop_confirmation(command, local)
 
     def recover_start_interruption(self, command: Command):
-        """Detecta inicios persistidos sin captura activa en el proceso."""
 
         if not isinstance(command, Command):
             raise TypeError("Se esperaba un Command de SCRUM-71")
@@ -680,7 +660,6 @@ class SessionCoordinator:
         wait_until_idle(self.state_root)
         self._local_end(command.session_id, reason_code="RECOVERY_STOPPED")
         if saved["state"] == "prepared":
-            # No hay primera muestra durable: cerrar sin volver a abrir.
             return self.reject_start(command)
         if saved["state"] == "executed":
             self.control.acknowledge(self.config.box_id, command.command_id,
@@ -690,7 +669,6 @@ class SessionCoordinator:
         return command.session_id
 
     def recover_stop_confirmation(self, command: Command):
-        """Recupera la confirmacion de una detencion ya ejecutada."""
 
         if not isinstance(command, Command):
             raise TypeError("Se esperaba un Command de SCRUM-71")
@@ -716,7 +694,6 @@ class SessionCoordinator:
         ):
             raise ValueError("Los datos de la orden no coinciden")
 
-        # Verificar el estado antes de validar la secuencia.
         if saved["state"] not in ("executed", "acknowledged"):
             raise RuntimeError("La detencion requiere reconciliacion")
 
@@ -736,7 +713,6 @@ class SessionCoordinator:
 
         local = self.local_state.get(command.session_id) if self.local_state is not None else None
         if local is None:
-            # Journals anteriores siguen requiriendo comprobar el cierre físico.
             wait_until_idle(self.state_root)
 
         occurred_at = datetime.fromisoformat(saved["occurred_at"])
@@ -744,7 +720,6 @@ class SessionCoordinator:
         if occurred_at.tzinfo is None:
             raise ValueError("La fecha persistida requiere zona horaria")
 
-        # Reutilizar los datos originales de la detencion.
         self.control.acknowledge(
             self.config.box_id,
             command.command_id,
@@ -761,7 +736,6 @@ class SessionCoordinator:
 
 
     def shutdown_after_control_failure(self):
-        """Cierre del proceso; las caídas transitorias no llaman este método."""
         with self._capture_state_lock:
             closing_session = self.session_id or self._starting_session
             runner = self.runner or self._starting_runner
@@ -779,7 +753,6 @@ class SessionCoordinator:
         self._release_capture(closing_session)
 
     def heartbeat(self):
-        """Informa actividad mediante el adaptador de SCRUM-71."""
 
         with self._capture_state_lock:
             session_id = self.session_id
@@ -788,8 +761,6 @@ class SessionCoordinator:
             return None
         if error is not None:
             if getattr(self.config, "autonomous", False):
-                # El cierre durable informa el motivo después de liberar el
-                # micrófono. La interrupción WSS forzaría un fallo antes del cierre.
                 return None
             if not self._interruption_reported:
                 self.control.interrupted(self.config.box_id, session_id, error_code="AGENT_INTERRUPTED")

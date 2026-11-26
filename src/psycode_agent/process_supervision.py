@@ -1,4 +1,3 @@
-"""Arranque permanente y parada coordinada; no ejecuta captura desde la interfaz."""
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import errno
@@ -38,7 +37,6 @@ def process_options():
 
 
 def record_background_failure(env_file, action, error):
-    """Conservar el origen técnico del código 1 sin guardar mensajes de excepción."""
     sample = {
         "observed_at": datetime.now(timezone.utc).isoformat(),
         "error_type": type(error).__name__,
@@ -66,7 +64,6 @@ def supervisor_lock(root):
 
 @contextmanager
 def update_gate(root):
-    """Excluir nuevas órdenes mientras el instalador solicita la parada."""
     with os.fdopen(open_private(root / 'update.lock', os.O_CREAT | os.O_RDWR), 'r+b') as stream:
         try:
             lock_file(stream, blocking=False)
@@ -84,8 +81,6 @@ def _status(root, state):
             'version': 1, 'state': state, 'observed_at': datetime.now(timezone.utc).isoformat(),
         })
     except OSError:
-        # El diagnóstico es secundario: disco lleno no debe dejar huérfano al
-        # agente ni impedir su cierre coordinado o la recuperación del proceso.
         pass
 
 
@@ -96,7 +91,6 @@ def request_stop(env_file, *, wait_seconds=0):
     while True:
         os.close(open_private(root / 'stop.request', os.O_CREAT | os.O_WRONLY))
         try:
-            # Ambos locks deben estar libres; nunca matar el proceso para actualizar.
             with supervisor_lock(root):
                 with os.fdopen(open_private(root / 'agent.lock', os.O_CREAT | os.O_RDWR), 'r+b') as stream:
                     lock_file(stream, blocking=False)
@@ -108,8 +102,6 @@ def request_stop(env_file, *, wait_seconds=0):
 
 
 def _wait_for_child(child, root):
-    # Dar tiempo al cierre del micrófono y su journal. Si el hijo no progresa,
-    # el cierre del pipe de vida también detiene el subproceso de audio.
     try:
         child.wait(timeout=70)
     except subprocess.TimeoutExpired:
@@ -145,7 +137,6 @@ def supervise(env_file, stop=None):
                     _status(root, 'running')
                     if stop.wait(1) or (root / 'stop.request').exists():
                         os.close(open_private(root / 'stop.request', os.O_CREAT | os.O_WRONLY))
-                        # El agente cierra el micrófono y persiste el WAV final.
                         _wait_for_child(child, root)
                         break
             finally:
@@ -158,7 +149,6 @@ def supervise(env_file, stop=None):
             pending_installation = env_file.with_name('.' + env_file.name + '.installation.json').exists()
             if child.returncode == 78 and not pending_installation:
                 _status(root, 'access_disabled')
-                # Una clave rechazada no produce intentos de autenticación sin fin.
                 while not stop.wait(1) and not (root / 'stop.request').exists():
                     if hashlib.sha256(env_file.read_bytes()).digest() != fingerprint:
                         break

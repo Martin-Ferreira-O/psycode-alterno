@@ -1,4 +1,3 @@
-"""Proceso real de captura con un controlador de audio sintético."""
 import io
 import subprocess
 import sys
@@ -105,8 +104,6 @@ def test_capture_worker_cuts_and_releases_lock(tmp_path, monkeypatch, prepared, 
         try:
             first = reader.submit(read_pcm, child.stdout).result(timeout=5)
             assert first is not None
-            # Vaciar el pipe mientras corre el proceso. En el caso de plazo,
-            # stdin debe quedar abierto para que el cierre lo active el reloj.
             remaining = reader.submit(child.stdout.read)
             with pytest.raises(OSError):
                 with microphone._microphone_lock(tmp_path):
@@ -198,7 +195,6 @@ def test_unavailable_input_replays_identical_failure_without_authorizing_uploads
     from psycode_agent.session_coordinator import SessionCoordinator
 
     command, journal = prepared
-    # Una orden nueva debe llegar a preparar e intentar abrir el dispositivo.
     command = Command(uuid4(), uuid4(), command.box, "inicio", command.scheduled_start, command.scheduled_end)
     config = AgentConfig(command.box, 10, 1, audio_input="Missing mic", agent_state_root=str(tmp_path),
                          backend_url="https://synthetic.example", agent_token="synthetic")

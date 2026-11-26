@@ -39,7 +39,6 @@ class LastSequenceTests(unittest.TestCase):
         self.save_metadata(1, "accepted")
         self.save_metadata(2, "pending")
 
-        # Los fragmentos aceptados ya no tienen WAV.
         self.assertEqual(
             self.store.last_sequence(self.session_id),
             2,
@@ -49,7 +48,6 @@ class LastSequenceTests(unittest.TestCase):
         self.save_metadata(0, "accepted")
         self.save_metadata(1, "accepted")
 
-        # Simulamos otra instancia del agente.
         recovered_store = FragmentStore(self.temp.name)
 
         self.assertEqual(

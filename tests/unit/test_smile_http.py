@@ -1,4 +1,3 @@
-"""Protocolo Smile sintético; sin navegador, red ni credenciales reales."""
 from datetime import date
 import json
 import os
@@ -86,7 +85,7 @@ def test_full_http_session_preserves_scope_ids_and_contract(monkeypatch, tmp_pat
     assert all(r['duracion_minutos'] == 90 for r in result)
     schema = json.loads((ROOT / 'contracts/smile-native-v1.schema.json').read_text())
     Draft202012Validator(schema, format_checker=FormatChecker()).validate(result)
-    assert len(calls) == 6  # Login GET/POST, redirect, selector y dos POST.
+    assert len(calls) == 6
 
 
 def test_collects_with_provisioned_credentials_and_server_profile_despite_legacy_settings(monkeypatch, tmp_path):

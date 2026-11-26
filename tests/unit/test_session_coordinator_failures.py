@@ -11,7 +11,6 @@ from psycode_agent.session_coordinator import SessionCoordinator
 
 
 class FailingRunner:
-    """Simula una falla inmediata de FFmpeg."""
 
     def __init__(self):
         self.finished = Event()
@@ -58,7 +57,6 @@ class SessionCoordinatorFailureTests(unittest.TestCase):
 
         self.assertIsNotNone(coordinator.capture_error)
 
-        # El fallo debe notificarse sin llamar manualmente a heartbeat.
         control.interrupted.assert_called_once_with(
             "box-5",
             session_id,

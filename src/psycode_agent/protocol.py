@@ -1,4 +1,3 @@
-"""Control v1: límites y representación explícita sin dependencias de dominio."""
 import json
 import math
 from datetime import datetime, timezone

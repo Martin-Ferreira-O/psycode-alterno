@@ -59,7 +59,6 @@ def test_lost_activation_response_recovers_after_restart_from_durable_candidate(
     monkeypatch.setattr(pairing.httpx, 'post', post)
     with pytest.raises(pairing.PairingError):
         pairing.pair(server='https://example.test', code='ABCDE', env_file=env)
-    # No se entrega otro código: un proceso nuevo retoma el mismo secreto.
     assert pairing.resume_pairing(env_file=env) == 'box-3'
     assert confirmations[0] == confirmations[1]
     assert dotenv_values(env)['PSYCODE_AGENT_TOKEN'].endswith('s' * 43)

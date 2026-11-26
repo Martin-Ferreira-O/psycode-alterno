@@ -1,4 +1,3 @@
-"""Captura, red, agenda y vigilancia progresan separadamente."""
 import math
 import os
 import random
@@ -78,7 +77,6 @@ def run(config, stop):
         loop = None
         failures = 0
         effective = config
-        # La reconciliación física es local y precede cualquier espera de WSS.
         loop = AgentLoop(effective, control)
         loop.check_startup_recovery()
         recover_local_state(config)
@@ -166,7 +164,6 @@ def run(config, stop):
                                       "operational_code": "DISK_LOW"}
                 local_stop = (state_root(config) / "stop.request").exists()
 
-                # Sólo escritura local: la sincronización vive en el hilo de red.
                 try:
                     code = storage_status.get("operational_code", "")
                     connectivity.record("storage", not bool(code), cause=code)
@@ -217,8 +214,6 @@ def run(config, stop):
                         except Exception:
                             pass
                         effective = replace(config,
-                            # ready carries the server-wide legacy default;
-                            # the negotiated per-PC profile remains authoritative.
                             heartbeat_interval=config.heartbeat_interval if CONFIG_CAPABILITY in ready["capabilities"]
                             else float(ready["heartbeat_interval"]))
                         control.config = upload_queue.client.config = effective

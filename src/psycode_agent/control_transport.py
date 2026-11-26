@@ -1,4 +1,3 @@
-"""Un único dueño asíncrono por WebSocket; el runtime nunca espera al TCP sin plazo."""
 import asyncio
 import concurrent.futures
 import threading
@@ -10,7 +9,7 @@ class ControlTransport:
     def __init__(self):
         self.loop = asyncio.new_event_loop()
         self.socket = None
-        self._stopping = False  # Solo lo modifica el hilo del bucle.
+        self._stopping = False
         self.thread = threading.Thread(target=self._run, name="control-transport", daemon=True)
         self.thread.start()
 
@@ -35,7 +34,6 @@ class ControlTransport:
 
     def abort(self):
         def shutdown():
-            # El lector y el runtime pueden pedir el cierre de la misma conexión.
             if self._stopping:
                 return
             self._stopping = True
@@ -45,7 +43,7 @@ class ControlTransport:
 
         try:
             self.loop.call_soon_threadsafe(shutdown)
-        except RuntimeError:  # Ya terminó.
+        except RuntimeError:
             pass
 
     @staticmethod

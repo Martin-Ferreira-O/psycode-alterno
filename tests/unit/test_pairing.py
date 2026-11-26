@@ -30,7 +30,7 @@ def test_code_exchange_saves_key_without_overwriting_obs_and_other_settings(tmp_
     assert 'ABCDE' not in target.read_text()
     assert '# Synthetic configuration' in target.read_text()
     assert post.call_args.kwargs['follow_redirects'] is False
-    assert 'verify' not in post.call_args.kwargs  # Mantiene verificación TLS por defecto.
+    assert 'verify' not in post.call_args.kwargs
     if os.name != 'nt':
         assert target.stat().st_mode & 0o777 == 0o600
 

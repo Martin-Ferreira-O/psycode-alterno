@@ -1,4 +1,3 @@
-"""TLS real en loopback y CA efímeras: sin DPAPI, VPS ni credenciales reales."""
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -38,7 +37,6 @@ def config(tmp_path):
     (ssl.SSLZeroReturnError, "CONTROL_TLS_ERROR"),
 ])
 def test_tls_exception_crosses_transport_future_without_becoming_handshake_error(config, monkeypatch, kind, code):
-    # SSLCertVerificationError también es ValueError: esta era la regresión.
     assert issubclass(ssl.SSLCertVerificationError, ValueError)
     original = kind(1, "synthetic TLS failure")
     connect = AsyncMock(side_effect=original)

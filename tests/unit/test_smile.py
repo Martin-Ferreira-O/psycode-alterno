@@ -14,7 +14,6 @@ EXCEL = SmileProfile(**{**JSON.__dict__, "format": "smile.excel.v1"})
 
 @pytest.fixture(autouse=True)
 def private_credentials(monkeypatch, tmp_path):
-    # Las pruebas de persistencia/cifrado están en test_smile_credentials.py.
     env_file = tmp_path / ".env"
     env_file.write_text("", encoding="utf-8")
     monkeypatch.setenv("PSYCODE_ENV_FILE", str(env_file))
@@ -83,7 +82,6 @@ def test_restart_after_update_replays_pending_excel_with_same_identity(tmp_path)
     def download(argv,**kwargs):Path(argv[-1]).write_bytes(raw)
     with patch('psycode_agent.smile.subprocess.run',side_effect=download):
         with pytest.raises(TimeoutError):collector.collect_once(EXCEL)
-    # La actualización cambia al HTTP/JSON predeterminado, pero no el pendiente.
     restarted=SmileCollector(cfg)
     (tmp_path / ".env").unlink()
     def receipt(endpoint,**kwargs):

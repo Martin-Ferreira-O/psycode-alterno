@@ -1,4 +1,3 @@
-"""Configuración dotenv privada y variante Windows protegida por DPAPI."""
 
 import os
 from io import StringIO
@@ -32,7 +31,6 @@ def _dpapi(data, *, encrypt):
     free.restype = ctypes.c_void_p
     buffer = ctypes.create_string_buffer(data)
     source, result = Blob(len(data), ctypes.addressof(buffer)), Blob()
-    # CRYPTPROTECT_UI_FORBIDDEN y alcance del usuario actual.
     try:
         if not crypt(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(result)):
             raise ctypes.WinError(ctypes.get_last_error())
@@ -63,8 +61,6 @@ def read_settings(path):
 
 
 def with_settings(original, values):
-    # Las últimas definiciones prevalecen. Sustituir al guardar para no
-    # acumular versiones antiguas de las credenciales dentro del cifrado.
     current = dotenv_values(stream=StringIO(original), interpolate=False)
     current.update(values)
     lines = []

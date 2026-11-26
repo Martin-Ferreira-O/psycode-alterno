@@ -35,7 +35,6 @@ _DISCONTINUITY_CAUSES = {
 
 
 class MicrophoneCaptureError(RuntimeError):
-    """Una interrupción del micrófono o del transporte PCM local."""
 
     def __init__(self, code, *, detail=None):
         super().__init__(code)
@@ -76,7 +75,6 @@ def save_fragment(
     captured_at: datetime,
     temporal: dict | None = None,
 ):
-    """Guarda un WAV y su manifiesto local."""
 
     if captured_at.tzinfo is None or captured_at.utcoffset() is None:
         raise ValueError("captured_at debe incluir zona horaria")
@@ -116,7 +114,6 @@ def save_fragment(
         saved = json.loads(intent.read_text(encoding="utf-8"))["metadata"]
         if saved != metadata:
             raise RuntimeError("LOCAL_PUBLICATION_CONFLICT")
-    # Identidad, fechas y checksum existen antes de publicar el WAV.
     atomic_write_json(intent, {"version": 1, "metadata": metadata})
     if destination.exists():
         if destination.read_bytes() != wav_bytes:
@@ -143,22 +140,6 @@ def capture_audio(
     on_fragment_saved: Callable[[dict], None] | None = None,
     runner=None,
 ):
-    """
-    Captura y fragmenta audio PCM del micrófono local.
-
-    seconds:
-        Duración limitada en segundos, o None para captura continua.
-
-    stop_event:
-        Permite solicitar una detención externa.
-
-    on_fragment_saved:
-        Notifica después de guardar un fragmento completo.
-
-    captured_at_start:
-        Referencia temporal de captura y límite inferior para estimar
-        el inicio del primer bloque PCM en modo autónomo.
-    """
 
     if seconds is not None and seconds <= 0:
         raise ValueError("La duración debe ser positiva")
@@ -241,7 +222,6 @@ def capture_audio(
 
     def watch_capture():
         nonlocal watchdog_fault
-        # Cerrar el micrófono aunque el hilo principal esté escribiendo a disco.
         while not capture_finished.wait(0.05):
             if stop_requested() or (deadline is not None and time.monotonic() >= deadline):
                 break
@@ -309,7 +289,6 @@ def capture_audio(
         return acquisition_base + timedelta(seconds=offset)
 
     def publish_fragment(audio: bytes):
-        """Guarda y notifica un fragmento."""
 
         nonlocal sequence
 
@@ -364,8 +343,6 @@ def capture_audio(
             tick, block = packet
             first_block = received_bytes == 0
             if acquisition_end is not None and tick > acquisition_end + 0.35:
-                # No comprimir una pausa en una línea de tiempo PCM continua.
-                # Publicar el parcial anterior al salto y cerrar esta sesión.
                 if not stop_requested() and (deadline is None or time.monotonic() < deadline):
                     stream_fault = "MICROPHONE_DISCONTINUITY"
                     fault_detail = {
@@ -391,8 +368,6 @@ def capture_audio(
             received_bytes += len(block)
             pcm_monitor.observe_pcm(block)
             offset = 0
-            # Un read puede cruzar el límite del WAV (p.ej. checkpoints de 0,7 s).
-            # Publicar esa frontera antes de persistir muestras de la siguiente secuencia.
             while offset < len(block):
                 take = min(chunk_size - len(buffer), len(block) - offset)
                 piece = block[offset:offset + take]
@@ -416,8 +391,6 @@ def capture_audio(
             if limit_bytes is not None and received_bytes >= limit_bytes:
                 break
 
-        # Registrar el motivo antes de que el cierre o la escritura del parcial
-        # crucen el plazo autorizado. Un EOF normal solo se espera al detenerse.
         within_window = deadline is None or time.monotonic() < deadline
         unexpected_eof = reached_eof and not stop_requested() and within_window
         capture_finished.set()
@@ -427,7 +400,6 @@ def capture_audio(
                 stream_fault = "MICROPHONE_DISCONTINUITY"
                 fault_detail = {"cause": _DISCONTINUITY_CAUSES[exit_code]}
                 if exit_code == PCM_QUEUE_FULL_EXIT_CODE:
-                    # Excluir el guardado del parcial tras el cierre del micrófono.
                     fault_detail["max_pcm_lag_ms"] = round(max_pcm_lag_ms, 3)
                     fault_detail["timings_ms"] = {
                         stage: {"count": count, "avg": round(total / count, 3), "max": round(peak, 3)}
@@ -436,7 +408,6 @@ def capture_audio(
             elif exit_code != 0 or (deadline is not None and seconds is None):
                 stream_fault = "MICROPHONE_CAPTURE_FAILED"
 
-        # Guardar el último fragmento cuando contenga audio nuevo.
         if buffer and (sequence == 0 or len(buffer) > overlap_size):
             flush_checkpoint(final=True)
             publish_fragment(bytes(buffer))

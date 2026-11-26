@@ -1,4 +1,3 @@
-"""Regresiones de vinculación cifrada y mantenimiento del instalador."""
 
 import base64
 import ctypes
@@ -183,12 +182,12 @@ def test_uninstall_requests_assistant_exit_and_waits_for_mutex_release(monkeypat
         yield not running[0]
 
     monkeypatch.setattr(windows_install, "assistant_lock", assistant_lock)
-    assert not windows_install.request_assistant_exit(timeout=.2)  # Asistente de una versión anterior.
+    assert not windows_install.request_assistant_exit(timeout=.2)
     with windows_install.assistant_exit_event(create=True) as (kernel, handle):
         wait = kernel.WaitForSingleObject
         wait.argtypes = [wintypes.HANDLE, wintypes.DWORD]
         wait.restype = wintypes.DWORD
-        assert not windows_install.request_assistant_exit(timeout=.02)  # Aún en uso.
+        assert not windows_install.request_assistant_exit(timeout=.02)
         assert wait(handle, 0) == 0
         result = []
         request = Thread(target=lambda: result.append(windows_install.request_assistant_exit(timeout=2)))
@@ -441,8 +440,8 @@ def test_scheduled_agent_uses_highest_privileges_for_the_operating_account(
 
 
 @pytest.mark.parametrize(("is_admin", "launch_result", "origin", "expected", "opens"), [
-    (False, 5, None, 1, False),  # UAC cancelado
-    (False, 42, None, 0, False),  # Windows inició otro proceso
+    (False, 5, None, 1, False),
+    (False, 42, None, 0, False),
     (False, None, "S-1-5-21-100", 1, False),
     (True, None, "S-1-5-21-200", 1, False),
     (True, None, "S-1-5-21-100", 0, True),

@@ -1,4 +1,3 @@
-"""Secretos entregados por el VPS, ligados a la instalación y al origen Smile."""
 import hashlib
 import json
 import os
@@ -51,7 +50,6 @@ def clear_credentials(*, env_file=None):
 
 
 def sync_credentials(config, profile=None, *, env_file=None):
-    """Sin respaldo silencioso ante fallos: se reintenta sin consultar Smile."""
     url = urlsplit(config.backend_url)
     if (url.scheme != "https" or not url.hostname or url.username is not None or url.password is not None
             or url.path not in ("", "/") or url.query or url.fragment):

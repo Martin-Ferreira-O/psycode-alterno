@@ -1,4 +1,3 @@
-"""Reproduce los clips incluidos con el perfil de fragmentación del agente."""
 
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import replace
@@ -207,7 +206,7 @@ def _status(client, method, url, identity, expected, **kwargs):
                 raise ValueError
             duration = data["audio_chunk_duration"]
         else:
-            duration = 10  # Servidor anterior: el diagnóstico usa el perfil legado.
+            duration = 10
         calculated = 1 + max(0, (identity["samples"] - overlap - 1) // (duration * SAMPLE_RATE - overlap))
         if expected is None:
             expected = calculated

@@ -113,10 +113,8 @@ class AutoStopRecoveryTests(unittest.TestCase):
         self.control.acknowledge.assert_not_called()
 
 
-
     def test_no_confirma_si_el_micrófono_continua_activo(self):
         self.executed()
-
 
 
         coordinator = self.make_coordinator()
@@ -126,7 +124,6 @@ class AutoStopRecoveryTests(unittest.TestCase):
             coordinator.handle_command(self.command)
 
         self.control.acknowledge.assert_not_called()
-
 
 
 if __name__ == "__main__":

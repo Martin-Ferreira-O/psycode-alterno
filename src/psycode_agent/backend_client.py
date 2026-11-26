@@ -14,7 +14,6 @@ from .pairing import _validate_server
 
 
 class FragmentUploadError(Exception):
-    """Error al enviar o confirmar un fragmento."""
     def __init__(self, message, *, retryable=True):
         super().__init__(message)
         self.retryable = retryable
@@ -35,7 +34,6 @@ class BackendClient:
         self.url = config.backend_url.rstrip("/") + self.ENDPOINT
 
     def session_fragment_counts(self, session_id):
-        """Devuelve los fragmentos aceptados y con análisis completado, si están disponibles."""
         try:
             session_id = str(UUID(str(session_id)))
             base_url = self.config.backend_url.rstrip("/")
@@ -74,7 +72,6 @@ class BackendClient:
             except (ValueError, TypeError, KeyError):
                 legacy = False
             if legacy:
-                # El servidor anterior rechaza el campo adicional antes de guardar.
                 payload = {key: value for key, value in payload.items() if key != "fault_code"}
                 response = httpx.post(url, **options, json=payload)
         if response.status_code in (404, 405):
@@ -128,7 +125,6 @@ class BackendClient:
         if not captured_at:
             raise FragmentUploadError("captured_at es obligatorio")
 
-        # Verificar los bytes antes de enviar.
         sha256 = hashlib.sha256()
 
         with path.open("rb") as audio:
@@ -174,7 +170,6 @@ class BackendClient:
 
         for attempt in range(1, self.config.max_retries + 1):
             try:
-                # Se abre nuevamente el MISMO WAV en cada intento.
                 with open_audio() as audio:
                     response = post(
                         url,

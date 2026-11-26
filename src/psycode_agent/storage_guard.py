@@ -1,4 +1,3 @@
-"""Autonomía estimada y reserva física, separada de WAV pendientes."""
 import os
 import math
 import shutil
@@ -22,7 +21,6 @@ class StorageGuard:
         if self.reserve.exists() and self.reserve.stat().st_size == size:
             self._prepared = True
             return
-        # No usar truncate: un archivo disperso no reserva bloques para ENOSPC.
         fd = open_private(self.reserve, os.O_CREAT | os.O_TRUNC | os.O_WRONLY)
         try:
             with os.fdopen(fd, "wb") as stream:
@@ -42,7 +40,6 @@ class StorageGuard:
         self._prepared = True
 
     def release_for_close(self):
-        # Sólo esta reserva es descartable. Nunca eliminar audio para hacer espacio.
         durable_unlink(self.reserve)
         self._prepared = False
 
@@ -65,7 +62,6 @@ class StorageGuard:
         wav_rate = 32000 * duration / (duration - overlap)
         budget = int(getattr(self.config, "wav_budget_bytes", 5 * 1024**3))
         wav_remaining = max(0, budget - wav_size) / wav_rate
-        # Además de la reserva física, dejar margen para al menos un minuto de cierre.
         closing_margin = max(int(getattr(self.config, "min_free_bytes", 100 * 1024**2)),
                              int(wav_rate * 60))
         remaining = min(wav_remaining, max(0, free - closing_margin) / wav_rate)

@@ -1,4 +1,3 @@
-"""CLI sin comandos manuales de inicio de captura."""
 import argparse
 import os
 import json
@@ -81,7 +80,6 @@ def main():
         result = {"box": config.box_id, "pending": len(store.pending()),
                   "recovery": journal.unresolved_sessions(), "storage": StorageGuard(config).check(),
                   "accepted_cleanup": store.cleanup}
-        # Diagnósticos locales sin modificar el contrato de status WebSocket.
         observations = read_observation(state_root(config), config.box_id)
         if observations is not None:
             result["capture_observations"] = observations
@@ -101,16 +99,13 @@ def main():
             validate_config(config)
             control = WebSocketControl(config)
             try:
-                # Reenviar ACK pendientes antes de tocar los manifiestos.
                 control.open()
                 for local in SessionState(config).pending():
                     try:
                         store.recover_session(local["session_id"])
                     except Exception:
-                        # Los dañados conservan evidencia; otras sesiones continúan.
                         continue
                 pending = store.pending()
-                # Intervención explícita: nunca cambiar identidad ni bytes.
                 for item in pending:
                     m = item["metadata"]
                     m["attempts"] = 0
@@ -123,7 +118,6 @@ def main():
             finally:
                 control.close()
             return
-        # Recupera el estado propio y confirma cortes pendientes.
         from .agent_loop import AgentLoop
         from .backend_client import BackendClient
         from .upload_queue import UploadQueue
@@ -135,7 +129,6 @@ def main():
             control.open()
             loop = AgentLoop(config, control)
             loop.check_startup_recovery()
-            # Permite enriquecer un fin desconocido después de una reparación explícita.
             for local in SessionState(config).pending():
                 loop.coordinator._local_end(UUID(local["session_id"]))
             for command in control.commands(config.box_id):

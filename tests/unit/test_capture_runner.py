@@ -17,7 +17,6 @@ from psycode_agent.capture_runner import CaptureRunner
 
 
 class SlowUploadQueue:
-    """Simula un envío HTTP que tarda en finalizar."""
 
     def __init__(self):
         self.pending = threading.Event()
@@ -42,7 +41,6 @@ class SlowUploadQueue:
 class CaptureRunnerTests(unittest.TestCase):
 
     def test_captura_continua_mientras_envia(self):
-        """La captura puede avanzar durante un envío pendiente."""
 
         queue = SlowUploadQueue()
 
@@ -66,15 +64,12 @@ class CaptureRunnerTests(unittest.TestCase):
             stop_event,
             on_fragment_saved,
         ):
-            # Simula la generación del primer fragmento.
             queue.pending.set()
             on_fragment_saved({"sequence": 0})
 
             if not queue.upload_started.wait(timeout=5):
                 raise RuntimeError("El envío no comenzó")
 
-            # La captura sigue avanzando aunque el
-            # envío HTTP todavía no termina.
             capture_advanced.set()
 
             if not finish_capture.wait(timeout=5):
@@ -130,14 +125,11 @@ class CaptureRunnerTests(unittest.TestCase):
                     "La captura no avanzó",
                 )
 
-                # La captura avanzó mientras el
-                # envío todavía estaba pendiente.
                 self.assertFalse(
                     queue.upload_finished.is_set()
                 )
 
             finally:
-                # Permitir finalizar ambos componentes.
                 queue.release_upload.set()
                 finish_capture.set()
                 agent_thread.join(timeout=5)
@@ -152,7 +144,6 @@ class CaptureRunnerTests(unittest.TestCase):
 
 
     def test_cierre_envia_ultimo_fragmento(self):
-        """El runner procesa el último pendiente antes de terminar."""
 
         class FakeQueue:
             def __init__(self):
@@ -164,12 +155,10 @@ class CaptureRunnerTests(unittest.TestCase):
             def process_pending(self):
                 self.calls += 1
 
-                # Primera revisión: todavía no hay WAV.
                 if self.calls == 1:
                     self.first_scan_done.set()
                     return 0
 
-                # Segunda revisión: aparece el último WAV.
                 if self.pending_fragment:
                     self.pending_fragment = False
                     self.uploaded = True
@@ -189,17 +178,14 @@ class CaptureRunnerTests(unittest.TestCase):
             stop_event,
             on_fragment_saved,
         ):
-            # Esperar la primera revisión del worker.
             if not queue.first_scan_done.wait(timeout=3):
                 raise RuntimeError(
                     "El worker no realizó su primera revisión"
                 )
 
-            # Simular que FFmpeg guarda el último WAV.
             queue.pending_fragment = True
             on_fragment_saved({"sequence": 0})
 
-            # La captura termina inmediatamente después.
             return Path("test/closing-session")
 
         with (
@@ -231,20 +217,16 @@ class CaptureRunnerTests(unittest.TestCase):
             Path("test/closing-session"),
         )
 
-        # El último fragmento fue procesado.
         self.assertTrue(queue.uploaded)
         self.assertFalse(queue.pending_fragment)
 
-        # Hubo al menos una revisión adicional.
         self.assertGreaterEqual(queue.calls, 2)
 
-        # El worker terminó sin errores.
         self.assertEqual(runner.worker.uploaded, 1)
         self.assertIsNone(runner.worker.failure)
 
 
     def test_conserva_ultimo_wav_si_falla_backend(self):
-        """Un fallo HTTP no debe eliminar un WAV pendiente."""
 
         class FakeBackendClient:
             def __init__(self):
@@ -276,8 +258,6 @@ class CaptureRunnerTests(unittest.TestCase):
             ):
                 folder = root / str(session_id)
 
-                # Audio sintético: 10 segundos,
-                # PCM mono de 16 kHz y 16 bits.
                 audio = b"\x00\x00" * (16000 * 10)
 
                 metadata = save_fragment(
@@ -291,11 +271,9 @@ class CaptureRunnerTests(unittest.TestCase):
                                   sample_rate=16000, chunk_samples=160000, overlap_samples=16000),
                 )
 
-                # Notificar al worker.
                 on_fragment_saved(metadata)
 
                 self.assertTrue(client.failed.wait(timeout=2))
-                # La red caída conserva pendientes y la captura continúa.
                 self.assertFalse(stop_event.is_set())
 
                 return folder
@@ -324,11 +302,9 @@ class CaptureRunnerTests(unittest.TestCase):
                     seconds=None,
                 )
 
-            # El cliente intentó enviar el WAV.
             self.assertGreaterEqual(client.calls, 1)
             self.assertFalse(runner.stop_event.is_set())
 
-            # El WAV debe seguir pendiente en disco.
             pending = store.pending()
 
             self.assertEqual(len(pending), 1)
@@ -353,7 +329,6 @@ class CaptureRunnerTests(unittest.TestCase):
                 runner.worker.failure,
                 "UPLOAD_UNAVAILABLE",
             )
-
 
 
 if __name__ == "__main__":

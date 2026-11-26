@@ -1,4 +1,3 @@
-"""Runtime real con PCM y servidor simulados; sin captura institucional."""
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path

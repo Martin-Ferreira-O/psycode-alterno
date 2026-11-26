@@ -1,4 +1,3 @@
-"""Reunir avisos de los componentes incluidos en el ejecutable Windows."""
 
 from importlib.metadata import distribution
 from pathlib import Path
@@ -6,11 +5,10 @@ import shutil
 import sys
 from urllib.request import urlopen
 
-# Paquetes importados en ejecución, incluidos los datos TLS y de husos horarios.
 RUNTIME_PACKAGES = (
     "anyio", "av", "certifi", "cffi", "h11", "httpcore", "httpx", "idna", "pycparser",
     "python-dotenv", "sounddevice", "typing-extensions", "tzdata", "websockets",
-    "pyinstaller",  # Bootloader con excepción de distribución.
+    "pyinstaller",
 )
 
 

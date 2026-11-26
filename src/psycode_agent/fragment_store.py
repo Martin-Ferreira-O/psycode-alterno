@@ -10,7 +10,7 @@ from uuid import UUID
 from psycode_agent.filesystem import private_directory, atomic_write_json, durable_unlink, open_private
 
 class FragmentStoreError(Exception):
-    """Error al gestionar el estado local de un fragmento."""
+    pass
 
 
 class FragmentStore:
@@ -20,7 +20,6 @@ class FragmentStore:
         self.cleanup = {"removed": 0, "failed": 0, "pending": 0, "intervention": 0}
 
     def _write_metadata(self, path: Path, metadata: dict):
-        """Guardar cambios sin reemplazar un JSON con datos parciales."""
         atomic_write_json(path, metadata)
 
     def _read_metadata(self, metadata_path: Path):
@@ -40,12 +39,10 @@ class FragmentStore:
         return metadata
 
     def pending(self):
-        """Recuperar fragmentos pendientes después de reiniciar."""
         fragments = []
         self.cleanup = {"removed": 0, "failed": 0, "pending": 0, "intervention": 0}
 
         from .recovery import quarantine, validate_identity, _valid_wav
-        # Aislar una sesión dañada sin detener el escaneo de las restantes.
         sessions = {}
         for metadata_path in sorted(self.root.glob("*/*.json")):
             if metadata_path.parent.is_symlink() or metadata_path.parent.name == "quarantine" or (metadata_path.parent / ".quarantined").exists():
@@ -58,7 +55,6 @@ class FragmentStore:
                 if metadata_path.name != f"{sequence:06d}.json" or metadata.get("filename") != filename:
                     raise FragmentStoreError("Nombre de fragmento inconsistente")
                 if metadata.get("status", "pending") == "accepted":
-                    # Recibo ya durable: limpieza pendiente tras una caída.
                     audio_path = metadata_path.parent / filename
                     cleanup = metadata.get("cleanup") or {}
                     try:
@@ -66,8 +62,6 @@ class FragmentStore:
                     except (TypeError, ValueError):
                         retry_at = 0
                     try:
-                        # No abrir el WAV durante la espera. En Windows un bloqueo
-                        # al leer ya es un error y no debe consumir otro intento.
                         if retry_at > time.time() and not (
                             cleanup.get("state") == "deleted" and not audio_path.exists()
                         ):
@@ -79,8 +73,6 @@ class FragmentStore:
                             self._validate_receipt(metadata, metadata.get("receipt", {}), audio_path)
                         self._cleanup_accepted(metadata_path, metadata, audio_path)
                     except (OSError, FragmentStoreError):
-                        # Incluye sharing violation al abrir un WAV aceptado en Windows
-                        # y un checksum que ya no coincide. No aislar el resto de la sesión.
                         self._record_cleanup_failure(metadata_path, metadata)
                     continue
                 audio_path = metadata_path.parent / filename
@@ -104,7 +96,6 @@ class FragmentStore:
         )
 
     def record_attempt(self, metadata_path: str | Path):
-        """Registrar un nuevo intento de envío."""
         path = Path(metadata_path)
         metadata = self._read_metadata(path)
 
@@ -124,7 +115,6 @@ class FragmentStore:
         metadata_path: str | Path,
         receipt: dict,
     ):
-        """Guardar confirmación antes de eliminar el WAV."""
         path = Path(metadata_path)
         metadata = self._read_metadata(path)
 
@@ -137,16 +127,13 @@ class FragmentStore:
         metadata["receipt"] = receipt
         metadata["cleanup"] = {"state": "pending", "attempts": 0, "retry_at": 0}
 
-        # Primero persistir la confirmación.
         self._write_metadata(path, metadata)
 
-        # Solo después retirar el audio.
         self._cleanup_accepted(path, metadata, audio_path)
 
         return metadata
 
     def _cleanup_accepted(self, path, metadata, audio_path):
-        """El recibo durable gobierna el borrado; un fallo nunca habilita reenvío."""
         cleanup = metadata.setdefault("cleanup", {"state": "pending", "attempts": 0, "retry_at": 0})
         if cleanup.get("state") == "deleted" and not audio_path.exists():
             return
@@ -157,7 +144,6 @@ class FragmentStore:
             return
         cleanup["attempts"] = cleanup.get("attempts", 0) + 1
         try:
-            # Si ya falta, sincroniza igualmente: pudo caer tras unlink y antes de fsync.
             durable_unlink(audio_path)
             from .filesystem import sync_directory
             sync_directory(audio_path.parent)
@@ -169,7 +155,6 @@ class FragmentStore:
         try:
             self._write_metadata(path, metadata)
         except OSError:
-            # La aceptación original sigue durable. Reconciliar en la siguiente pasada.
             self.cleanup["failed"] += 1
 
     def _record_cleanup_failure(self, path, metadata, *, increment=True):
@@ -185,7 +170,6 @@ class FragmentStore:
         try:
             self._write_metadata(path, metadata)
         except OSError:
-            # El recibo original ya está guardado; no habilitar reenvío ni cuarentena.
             pass
 
     @staticmethod
@@ -218,12 +202,6 @@ class FragmentStore:
         return report
 
     def last_sequence(self, session_id: str | UUID) -> int:
-        """
-        Devuelve la última secuencia generada en una sesión.
-
-        Incluye fragmentos aceptados y pendientes.
-        Devuelve -1 si no existen fragmentos.
-        """
         try:
             session_id = str(UUID(str(session_id)))
         except (ValueError, TypeError, AttributeError) as exc:

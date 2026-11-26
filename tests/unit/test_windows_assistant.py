@@ -12,7 +12,6 @@ import pytest
 def app(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     if sys.platform == "win32":
-        # El plugin offscreen usa FreeType y no descubre las fuentes de Windows por sí solo.
         monkeypatch.setenv("QT_QPA_FONTDIR", str(Path(os.environ["WINDIR"]) / "Fonts"))
     pytest.importorskip("PySide6.QtWidgets")
     from psycode_agent.windows_ui import application
